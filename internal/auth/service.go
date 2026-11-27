@@ -65,6 +65,15 @@ type Service struct {
 	argonSlots  chan struct{}
 	auditFn     func(ctx context.Context, event store.AuditEvent)
 
+	// bearerVerifier verifies provider-issued Bearer JWTs (access tokens and
+	// on-behalf-of agent tickets) when AcceptBearerTokens is configured; nil
+	// keeps the classic API-key-only Bearer path. Signature, issuer, and
+	// expiry checks live in the verifier; audience membership is enforced in
+	// code against bearerAudiences so both aud shapes (client_id and endpoint
+	// URL) are accepted from one config list.
+	bearerVerifier  *oidc.IDTokenVerifier
+	bearerAudiences map[string]bool
+
 	setupMu    sync.RWMutex
 	setupToken string
 }
@@ -204,7 +213,28 @@ func (s *Service) configureOIDC(ctx context.Context) error {
 		}
 	}
 	s.provider = provider
-	s.verifier = provider.Verifier(&oidc.Config{ClientID: s.cfg.OIDC.ClientID})
+	// go-oidc defaults to RS256 only; ES256 providers (e.g. zitadel-based
+	// issuer) fail every verification. Both asymmetric algorithms are listed
+	// explicitly — the verifier's algorithm whitelist stays the confusion
+	// defense, and key selection still follows the JWKS kid.
+	s.verifier = provider.Verifier(&oidc.Config{
+		ClientID:             s.cfg.OIDC.ClientID,
+		SupportedSigningAlgs: []string{"RS256", "ES256"},
+	})
+	if s.cfg.OIDC.AcceptBearerTokens {
+		// Config validation requires at least one entry: there is no
+		// client_id default, so an operator cannot silently accept every
+		// token the provider minted for this OAuth client.
+		s.bearerAudiences = make(map[string]bool, len(s.cfg.OIDC.BearerAudiences))
+		for _, aud := range s.cfg.OIDC.BearerAudiences {
+			s.bearerAudiences[aud] = true
+		}
+		s.bearerVerifier = provider.Verifier(&oidc.Config{
+			ClientID:             s.cfg.OIDC.ClientID,
+			SupportedSigningAlgs: []string{"RS256", "ES256"},
+			SkipClientIDCheck:    true,
+		})
+	}
 	s.oauth = &oauth2.Config{
 		ClientID: s.cfg.OIDC.ClientID, ClientSecret: s.cfg.OIDC.ClientSecret,
 		RedirectURL: s.cfg.OIDC.RedirectURL, Endpoint: provider.Endpoint(), Scopes: scopes,
@@ -311,13 +341,19 @@ func (s *Service) WaitCleanup() {
 // trusted-proxy resolution as the login limiter buckets. user is nil for
 // unauthenticated outcomes such as failed logins.
 func (s *Service) audit(r *http.Request, user *store.User, action, target string, status int) {
+	s.auditMethod(r, user, "session", action, target, status)
+}
+
+// auditMethod is audit with an explicit credential method; browser surfaces
+// go through audit, token surfaces pass their own.
+func (s *Service) auditMethod(r *http.Request, user *store.User, authMethod, action, target string, status int) {
 	if s.auditFn == nil {
 		return
 	}
 	event := store.AuditEvent{Action: action, Target: target, Status: status,
 		SourceIP: s.clientIPs.clientKey(r)}
 	if user != nil {
-		event.ActorID, event.ActorEmail, event.AuthMethod = user.ID, user.Email, "session"
+		event.ActorID, event.ActorEmail, event.AuthMethod = user.ID, user.Email, authMethod
 	}
 	s.auditFn(r.Context(), event)
 }

@@ -722,7 +722,7 @@ func newHTTPHandler(authService *auth.Service, apiHandler, mcpHandler, metricsHa
 	protectedAPI := authService.Require(apiHandler)
 	identifiedAPI := authService.Identify(apiHandler)
 	mux.Handle("/api/auth/", authService.LoadAndSave(authService.Handler()))
-	mux.Handle("/api/mcp", authService.LoadAndSave(authService.Require(mcpHandler)))
+	mux.Handle("/api/mcp", authService.LoadAndSave(authService.RequireMCP(mcpHandler)))
 	mux.Handle("/api/", authService.LoadAndSave(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if api.IsAuthenticationExempt(r.URL.Path) {
 			if r.URL.Path == "/api/version" {

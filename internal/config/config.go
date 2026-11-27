@@ -415,6 +415,32 @@ type OIDC struct {
 	ClientSecret string   `yaml:"client_secret"`
 	RedirectURL  string   `yaml:"redirect_url"`
 	Scopes       []string `yaml:"scopes"`
+	// AcceptBearerTokens enables Bearer JWT authentication at the MCP
+	// endpoint (/api/mcp) beside phebs API keys. A token starting with
+	// the JWT "eyJ" prefix is verified against the provider's JWKS
+	// (signature, iss, exp), must be an access token (JOSE header typ
+	// "at+jwt"; ID tokens are refused even from the same issuer) and must
+	// carry one of BearerAudiences in aud. It must map to an existing,
+	// enabled issuer+subject user binding, so browser OIDC login provisions
+	// the account before its tokens authenticate anything. Nothing in this
+	// path falls back to a browser session or an API key.
+	AcceptBearerTokens bool `yaml:"accept_bearer_tokens"`
+	// BearerAudiences lists accepted JWT audience values — the Phebs MCP
+	// resource identifier(s) the provider issues access tokens for. OIDC
+	// access tokens usually name the client_id while on-behalf-of agent
+	// tickets name the destination endpoint URL, so both forms go here.
+	// Required (non-empty) when AcceptBearerTokens is true; there is no
+	// default so an operator cannot silently accept every token the
+	// provider minted for this client. Ignored unless AcceptBearerTokens
+	// is true.
+	BearerAudiences []string `yaml:"bearer_audiences"`
+	// AllowInsecureHTTP admits plain-HTTP issuer and redirect URLs for
+	// intranet deployments without TLS termination (the provider side usually
+	// runs its own dev/insecure mode in that case). The fail-closed default
+	// requires HTTPS except loopback; enabling this sends OIDC credentials
+	// over unencrypted HTTP, so pair it with cookie_secure: false only on a
+	// network you control end to end.
+	AllowInsecureHTTP bool `yaml:"allow_insecure_http"`
 }
 
 // IsZero reports whether OIDC login is disabled.
@@ -766,10 +792,10 @@ func (c *Config) validate(lines []int) error {
 		if oidc.IssuerURL == "" || oidc.ClientID == "" || oidc.ClientSecret == "" || oidc.RedirectURL == "" {
 			errs = append(errs, errors.New("auth.oidc requires issuer_url, client_id, client_secret, and redirect_url"))
 		} else {
-			if err := validateAuthURL("issuer_url", oidc.IssuerURL); err != nil {
+			if err := validateAuthURL("issuer_url", oidc.IssuerURL, oidc.AllowInsecureHTTP); err != nil {
 				errs = append(errs, err)
 			}
-			if err := validateAuthURL("redirect_url", oidc.RedirectURL); err != nil {
+			if err := validateAuthURL("redirect_url", oidc.RedirectURL, oidc.AllowInsecureHTTP); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -777,6 +803,18 @@ func (c *Config) validate(lines []int) error {
 			if strings.TrimSpace(scope) == "" || strings.ContainsAny(scope, " \t\r\n") {
 				errs = append(errs, fmt.Errorf("auth.oidc scope %q must be one non-empty token", scope))
 			}
+		}
+		if oidc.AcceptBearerTokens {
+			if len(oidc.BearerAudiences) == 0 {
+				errs = append(errs, errors.New("auth.oidc.accept_bearer_tokens requires at least one bearer_audiences entry (the Phebs MCP resource identifier)"))
+			}
+			for _, aud := range oidc.BearerAudiences {
+				if strings.TrimSpace(aud) == "" || strings.ContainsAny(aud, " \t\r\n") {
+					errs = append(errs, fmt.Errorf("auth.oidc bearer_audiences entry %q must be one non-empty token", aud))
+				}
+			}
+		} else if len(oidc.BearerAudiences) > 0 {
+			errs = append(errs, errors.New("auth.oidc.bearer_audiences requires accept_bearer_tokens: true"))
 		}
 	}
 
@@ -1296,7 +1334,7 @@ func validateExcludes(fail func(int, string, ...any), i int, ex Exclude) {
 	}
 }
 
-func validateAuthURL(field, raw string) error {
+func validateAuthURL(field, raw string, allowInsecure bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return fmt.Errorf("auth.oidc.%s must be an absolute URL without credentials, query, or fragment", field)
@@ -1305,10 +1343,10 @@ func validateAuthURL(field, raw string) error {
 		return nil
 	}
 	host := strings.Trim(u.Hostname(), "[]")
-	if u.Scheme == "http" && (host == "localhost" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()) {
+	if u.Scheme == "http" && (allowInsecure || host == "localhost" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()) {
 		return nil
 	}
-	return fmt.Errorf("auth.oidc.%s must use HTTPS (HTTP is allowed only for loopback testing)", field)
+	return fmt.Errorf("auth.oidc.%s must use HTTPS (HTTP is allowed only for loopback testing; set allow_insecure_http for intranet HTTP)", field)
 }
 
 func (c *Config) applyDefaults(expandSecrets bool) error {

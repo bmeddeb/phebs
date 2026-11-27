@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -21,6 +23,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/coreos/go-oidc/v3/oidc/oidctest"
+	"github.com/go-jose/go-jose/v4"
 
 	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/store"
@@ -41,6 +44,18 @@ type memoryAuthStore struct {
 
 func newMemoryAuthStore() *memoryAuthStore {
 	return &memoryAuthStore{users: map[string]store.User{}, keys: map[string]store.APIKey{}, sessions: map[string]memorySession{}}
+}
+
+// bearerRequest wraps a fresh background request for authenticateBearer call
+// sites, which thread *http.Request for audit source attribution.
+// bearerRequest builds a request with an optional Bearer credential.
+func bearerRequest(authorization ...string) *http.Request {
+	req := httptest.NewRequest(http.MethodGet, "/api/mcp", nil)
+	req.RemoteAddr = "192.0.2.1:1234"
+	if len(authorization) > 0 {
+		req.Header.Set("Authorization", authorization[0])
+	}
+	return req
 }
 
 func (m *memoryAuthStore) AuthStats(context.Context) (store.AuthStats, error) {
@@ -99,6 +114,18 @@ func (m *memoryAuthStore) GetUserByEmail(_ context.Context, email string) (*stor
 	defer m.mu.Unlock()
 	for _, user := range m.users {
 		if user.NormalizedEmail == email {
+			copy := user
+			return &copy, nil
+		}
+	}
+	return nil, store.ErrNotFound
+}
+
+func (m *memoryAuthStore) GetUserByOIDCIdentity(_ context.Context, issuer, subject string) (*store.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, user := range m.users {
+		if user.OIDCIssuer == issuer && user.OIDCSubject == subject {
 			copy := user
 			return &copy, nil
 		}
@@ -382,7 +409,7 @@ func TestSetupLoginSessionAPIKeyAndCSRF(t *testing.T) {
 	if storedKey.Hash == created.Token || storedKey.Hash != bearerHash(created.Token) {
 		t.Fatalf("API key was not hashed: %+v", storedKey)
 	}
-	readPrincipal, err := service.authenticateBearer(ctx, created.Token)
+	readPrincipal, err := service.authenticateBearer(bearerRequest().Context(), created.Token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,14 +658,14 @@ func TestNamedBearerPreservesDisabledRevokedAndExpiryChecks(t *testing.T) {
 	}
 	st.mu.Unlock()
 
-	readPrincipal, err := service.authenticateBearer(ctx, "phebs_read.secret")
+	readPrincipal, err := service.authenticateBearer(bearerRequest().Context(), "phebs_read.secret")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if readPrincipal.APIKeyID != "read" || readPrincipal.User == nil || readPrincipal.User.ID != "owner" {
 		t.Fatalf("read bearer identity = %+v", readPrincipal)
 	}
-	secondPrincipal, err := service.authenticateBearer(ctx, "phebs_second.secret")
+	secondPrincipal, err := service.authenticateBearer(bearerRequest().Context(), "phebs_second.secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +677,7 @@ func TestNamedBearerPreservesDisabledRevokedAndExpiryChecks(t *testing.T) {
 		"phebs_expired.secret",
 		"phebs_disabled-key.secret",
 	} {
-		if _, authErr := service.authenticateBearer(ctx, token); !errors.Is(
+		if _, authErr := service.authenticateBearer(bearerRequest().Context(), token); !errors.Is(
 			authErr,
 			ErrUnauthenticated,
 		) {
@@ -909,4 +936,383 @@ func mustURL(t *testing.T, raw string) *url.URL {
 		t.Fatal(err)
 	}
 	return value
+}
+
+// newBearerIDP builds an ES256 test IdP (the provider shape baobao-work
+// issues) and returns the issuer URL plus a claim signer for that issuer.
+// Variadic extra fragments are spliced verbatim into the claim JSON.
+func newBearerIDP(t *testing.T) (string, *ecdsa.PrivateKey, func(sub string, aud []string, exp time.Time, extra ...string) string) {
+	t.Helper()
+	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testIDP := &oidctest.Server{PublicKeys: []oidctest.PublicKey{{
+		PublicKey: privateKey.Public(), KeyID: "bearer-key", Algorithm: oidc.ES256,
+	}}}
+	idp := httptest.NewServer(testIDP)
+	t.Cleanup(idp.Close)
+	issuer := idp.URL
+	testIDP.SetIssuer(issuer)
+	sign := func(sub string, aud []string, exp time.Time, extra ...string) string {
+		t.Helper()
+		audJSON, err := json.Marshal(aud)
+		if err != nil {
+			t.Fatal(err)
+		}
+		additional := ""
+		for _, fragment := range extra {
+			additional += "," + fragment
+		}
+		claims := fmt.Sprintf(`{"iss":%q,"aud":%s,"sub":%q,"exp":%d,"iat":%d%s}`,
+			issuer, audJSON, sub, exp.Unix(), time.Now().Unix(), additional)
+		return oidctest.SignIDToken(privateKey, "bearer-key", oidc.ES256, claims)
+	}
+	return issuer, privateKey, sign
+}
+
+// newBearerService builds a service with AcceptBearerTokens configured. The
+// store is pre-seeded with one OIDC-bound active user (subject 42) through the
+// real UpsertOIDCUser path, mirroring browser-login provisioning.
+func newBearerService(t *testing.T, issuer string, audiences []string) (*Service, *memoryAuthStore, func(bool)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	st := newMemoryAuthStore()
+	cfg := config.Auth{CookieSecure: insecureCookieConfig(), OIDC: config.OIDC{
+		IssuerURL: issuer, ClientID: "bbc-test", ClientSecret: "client-secret",
+		RedirectURL: "http://127.0.0.1/callback", AcceptBearerTokens: true,
+		BearerAudiences: audiences,
+	}}
+	service, err := New(ctx, Options{Store: st, Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.WaitCleanup() })
+	if _, err := st.UpsertOIDCUser(ctx, issuer, "42", "agent@example.com", "agent@example.com", "Agent", true); err != nil {
+		t.Fatal(err)
+	}
+	setDisabled := func(disabled bool) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		for id, user := range st.users {
+			if user.OIDCSubject == "42" {
+				user.Disabled = disabled
+				st.users[id] = user
+				return
+			}
+		}
+	}
+	return service, st, setDisabled
+}
+
+func TestOIDCBearerTokenAuthentication(t *testing.T) {
+	issuer, _, sign := newBearerIDP(t)
+	service, _, _ := newBearerService(t, issuer, []string{"bbc-test", "https://phebs.example.com"})
+	future := time.Now().Add(time.Hour)
+
+	t.Run("client-id audience", func(t *testing.T) {
+		principal, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + sign("42", []string{"bbc-test"}, future)))
+		if err != nil {
+			t.Fatalf("client-id audience rejected: %v", err)
+		}
+		if principal.AuthMethod != "oidc_token" || principal.User == nil || principal.User.Email != "agent@example.com" {
+			t.Fatalf("principal = %+v", principal)
+		}
+	})
+	t.Run("agent ticket endpoint URL audience", func(t *testing.T) {
+		principal, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + sign("42", []string{"https://phebs.example.com"}, future)))
+		if err != nil {
+			t.Fatalf("endpoint URL audience rejected: %v", err)
+		}
+		if principal.AuthMethod != "oidc_token" {
+			t.Fatalf("auth method = %q", principal.AuthMethod)
+		}
+	})
+	t.Run("unknown audience refused", func(t *testing.T) {
+		if _, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + sign("42", []string{"https://other.example.com"}, future))); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("expired token refused", func(t *testing.T) {
+		if _, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + sign("42", []string{"bbc-test"}, time.Now().Add(-time.Minute)))); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("unbound subject refused without creating an account", func(t *testing.T) {
+		// Without a prior browser login there is no issuer+subject binding;
+		// the bearer path never provisions, so the user table is untouched.
+		users := service.store.(*memoryAuthStore)
+		before := len(users.users)
+		if _, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + sign("999", []string{"bbc-test"}, future))); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+		if after := len(users.users); after != before {
+			t.Fatalf("user count %d -> %d: bearer auth must not provision", before, after)
+		}
+	})
+	t.Run("absent typ admitted as an access token", func(t *testing.T) {
+		// oidctest signs without a typ header; RFC 9068 makes it optional.
+		principal, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + sign("42", []string{"bbc-test"}, future)))
+		if err != nil {
+			t.Fatalf("typ-less access token rejected: %v", err)
+		}
+		if principal.AuthMethod != "oidc_token" {
+			t.Fatalf("auth method = %q", principal.AuthMethod)
+		}
+	})
+}
+
+func TestOIDCBearerTokenRefusals(t *testing.T) {
+	issuer, legitKey, sign := newBearerIDP(t)
+	service, _, setDisabled := newBearerService(t, issuer, []string{"bbc-test"})
+
+	t.Run("wrong audience refused", func(t *testing.T) {
+		if _, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + sign("42", []string{"https://phebs.example.com"}, time.Now().Add(time.Hour)))); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("ID token refused even from the configured issuer", func(t *testing.T) {
+		// Same key, same issuer, same subject as the access token, but the
+		// JOSE typ says this is an OpenID Connect ID token: it proves a
+		// login, not the right to call the MCP resource.
+		claims := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`,
+			issuer, time.Now().Add(time.Hour).Unix())
+		idToken := signWithTyp(legitKey, "JWT", claims)
+		if _, err := service.AuthenticateMCP(bearerRequest("Bearer " + idToken)); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("unknown typ refused", func(t *testing.T) {
+		claims := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`,
+			issuer, time.Now().Add(time.Hour).Unix())
+		if _, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + signWithTyp(legitKey, "login+jwt", claims))); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("signature from another key refused", func(t *testing.T) {
+		// Signed with a rogue P-256 key under the legit kid: the JWKS key set
+		// cannot verify it regardless of well-formed claims.
+		rogueKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rogue := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`,
+			issuer, time.Now().Add(time.Hour).Unix())
+		forged := oidctest.SignIDToken(rogueKey, "bearer-key", oidc.ES256, rogue)
+		if _, err := service.AuthenticateMCP(bearerRequest("Bearer " + forged)); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("issuer mismatch refused", func(t *testing.T) {
+		// A well-signed token from a foreign issuer is still refused.
+		rogue := fmt.Sprintf(`{"iss":"https://evil.example.com","aud":"bbc-test","sub":"42","exp":%d}`,
+			time.Now().Add(time.Hour).Unix())
+		forged := oidctest.SignIDToken(legitKey, "bearer-key", oidc.ES256, rogue)
+		if _, err := service.AuthenticateMCP(bearerRequest("Bearer " + forged)); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("garbage JWT refused and never falls back to API keys", func(t *testing.T) {
+		if _, err := service.AuthenticateMCP(bearerRequest("Bearer eyJnot.a.jwt")); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("disabled user refused", func(t *testing.T) {
+		setDisabled(true)
+		defer setDisabled(false)
+		if _, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + sign("42", []string{"bbc-test"}, time.Now().Add(time.Hour)))); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+}
+
+// signWithTyp signs claims with an explicit JOSE typ header, for tokens whose
+// type must be told apart from an access token.
+func signWithTyp(key *ecdsa.PrivateKey, typ, claims string) string {
+	opts := (&jose.SignerOptions{}).WithHeader("kid", "bearer-key").WithType(jose.ContentType(typ))
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: key}, opts)
+	if err != nil {
+		panic(err)
+	}
+	raw, err := signer.Sign([]byte(claims))
+	if err != nil {
+		panic(err)
+	}
+	encoded, err := raw.CompactSerialize()
+	if err != nil {
+		panic(err)
+	}
+	return encoded
+}
+
+func TestOIDCBearerTokenDisabledByConfig(t *testing.T) {
+	issuer, _, sign := newBearerIDP(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := newMemoryAuthStore()
+	service, err := New(ctx, Options{Store: st, Config: config.Auth{
+		CookieSecure: insecureCookieConfig(), OIDC: config.OIDC{
+			IssuerURL: issuer, ClientID: "bbc-test", ClientSecret: "client-secret",
+			RedirectURL: "http://127.0.0.1/callback",
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.WaitCleanup() })
+	if _, err := st.UpsertOIDCUser(ctx, issuer, "42", "agent@example.com", "agent@example.com", "Agent", true); err != nil {
+		t.Fatal(err)
+	}
+	// Without accept_bearer_tokens the JWT prefix falls to the API-key path
+	// and is refused; it must not authenticate as anything.
+	if _, err := service.AuthenticateMCP(bearerRequest(
+		"Bearer " + sign("42", []string{"bbc-test"}, time.Now().Add(time.Hour)))); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("err = %v, want unauthenticated", err)
+	}
+}
+
+// TestOIDCBearerTokenOnlyOnMCP pins the scope Ben asked for in #202: a
+// provider access token opens the MCP endpoint and nothing else. The same
+// credential against an ordinary protected API route is refused, and the
+// ordinary Authenticate never consults the OIDC bearer path.
+func TestOIDCBearerTokenOnlyOnMCP(t *testing.T) {
+	issuer, _, sign := newBearerIDP(t)
+	service, _, _ := newBearerService(t, issuer, []string{"bbc-test"})
+	token := sign("42", []string{"bbc-test"}, time.Now().Add(time.Hour))
+
+	mcp := bearerRequest("Bearer " + token)
+	principal, err := service.AuthenticateMCP(mcp)
+	if err != nil {
+		t.Fatalf("MCP rejected a valid access token: %v", err)
+	}
+	if principal.AuthMethod != "oidc_token" {
+		t.Fatalf("auth method = %q", principal.AuthMethod)
+	}
+
+	api := httptest.NewRequest(http.MethodGet, "/api/search", nil)
+	api.Header.Set("Authorization", "Bearer "+token)
+	if _, err := service.Authenticate(api); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("ordinary API accepted an MCP-only credential: err = %v", err)
+	}
+}
+
+// TestOIDCBearerTokenOnlyOnMCP pins the route scope: a valid provider access
+// token authenticates at the MCP endpoint and nowhere else. The ordinary
+// API boundary keeps its 512-byte cap and never consults the OIDC verifier,
+// so the same credential is refused on /api/, /metrics and the rest.
+
+// TestRequireMCPMiddleware drives the real middleware chain end to end over an
+// in-memory store: a valid access token reaches the handler as an
+// "oidc_token" principal, an ID token and a wrong audience get 401 without
+// reaching it, and an API key still passes through the same boundary.
+func TestRequireMCPMiddleware(t *testing.T) {
+	issuer, legitKey, sign := newBearerIDP(t)
+	service, st, _ := newBearerService(t, issuer, []string{"bbc-test"})
+
+	var got Principal
+	handler := service.RequireMCP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = PrincipalFromContext(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server := httptest.NewServer(service.LoadAndSave(handler))
+	defer server.Close()
+
+	do := func(token string) int {
+		req, _ := http.NewRequest(http.MethodPost, server.URL, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+
+	access := sign("42", []string{"bbc-test"}, time.Now().Add(time.Hour))
+	if code := do(access); code != http.StatusNoContent {
+		t.Fatalf("valid access token: status %d, want 204", code)
+	}
+	if got.AuthMethod != "oidc_token" || got.User == nil || got.User.OIDCSubject != "42" {
+		t.Fatalf("principal = %+v", got)
+	}
+
+	claims := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`,
+		issuer, time.Now().Add(time.Hour).Unix())
+	if code := do(signWithTyp(legitKey, "JWT", claims)); code != http.StatusUnauthorized {
+		t.Fatalf("ID token: status %d, want 401", code)
+	}
+	if code := do(sign("42", []string{"https://other.example.com"}, time.Now().Add(time.Hour))); code != http.StatusUnauthorized {
+		t.Fatalf("wrong audience: status %d, want 401", code)
+	}
+
+	// An API key keeps working through the same boundary.
+	ctx := context.Background()
+	key, err := st.CreateAPIKey(ctx, store.APIKey{ID: "k1", UserID: adminUserID(st), Name: "ci",
+		Hash: bearerHash("phebs_k1.secret"), CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = key
+	if code := do("phebs_k1.secret"); code != http.StatusNoContent {
+		t.Fatalf("API key through MCP boundary: status %d, want 204", code)
+	}
+	if got.AuthMethod != "api_key" {
+		t.Fatalf("API key principal = %+v", got)
+	}
+}
+
+// adminUserID returns the seeded OIDC user's ID (the only user in the test
+// store), for binding an API key to a real account.
+func adminUserID(st *memoryAuthStore) string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for id := range st.users {
+		return id
+	}
+	return ""
+}
+
+func TestOIDCBearerAudienceConfigValidation(t *testing.T) {
+	base := "server: {addr: '127.0.0.1:0', data_dir: '/tmp/phebs-bearer-test'}\nauth:\n  oidc:\n    issuer_url: http://127.0.0.1/oauth2\n    client_id: c\n    client_secret: s\n    redirect_url: http://127.0.0.1/cb\n"
+	t.Run("audiences without the switch refused", func(t *testing.T) {
+		body := base + "    bearer_audiences: [a]\n"
+		if _, err := config.Parse([]byte(body)); err == nil ||
+			!strings.Contains(fmt.Sprint(err), "bearer_audiences requires accept_bearer_tokens") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("blank audience refused", func(t *testing.T) {
+		body := base + "    accept_bearer_tokens: true\n    bearer_audiences: ['']\n"
+		if _, err := config.Parse([]byte(body)); err == nil {
+			t.Fatal("blank audience accepted")
+		}
+	})
+	t.Run("switch without audiences refused", func(t *testing.T) {
+		body := base + "    accept_bearer_tokens: true\n"
+		if _, err := config.Parse([]byte(body)); err == nil ||
+			!strings.Contains(fmt.Sprint(err), "requires at least one bearer_audiences") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("valid configuration accepted", func(t *testing.T) {
+		body := base + "    accept_bearer_tokens: true\n    bearer_audiences: [bbc-test, 'https://phebs.example.com']\n"
+		cfg, err := config.Parse([]byte(body))
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if !cfg.Auth.OIDC.AcceptBearerTokens || len(cfg.Auth.OIDC.BearerAudiences) != 2 {
+			t.Fatalf("oidc = %+v", cfg.Auth.OIDC)
+		}
+	})
 }

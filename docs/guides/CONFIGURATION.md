@@ -95,7 +95,7 @@ service_catalogs:
 | `auth.session_lifetime`                     | `12h`            | absolute lifetime, Go duration from `15m` through `720h`; fixed idle timeout is 30 minutes                                                                        |
 | `auth.trusted_proxies`                      | `[]`             | trusted reverse-proxy hop CIDRs, including the direct peer, allowed in `X-Forwarded-For` resolution for per-client auth throttling; never include client networks |
 | `auth.bootstrap_user`                       | *(none)*         | optional one-time first local administrator; requires `email` and a password of at least 12 bytes                                                                 |
-| `auth.oidc`                                 | *(none)*         | one OIDC provider; requires issuer/client/secret/redirect URL; HTTPS except loopback tests                                                                        |
+| `auth.oidc`                                 | *(none)*         | one OIDC provider; requires issuer/client/secret/redirect URL; HTTPS except loopback tests (or `allow_insecure_http: true` for intranet HTTP); `accept_bearer_tokens` admits provider access tokens at `/api/mcp` only, requiring a non-empty `bearer_audiences` and a prior browser OIDC login for the account |
 | `sync.cleanup_orphans`                      | `false`          | see [orphans](#orphans-and-cleanup)                                                                                                                               |
 | `sync.poll_interval`                        | `15s`            | Go duration; job pollers wake with ±50 % jitter around it                                                                                                         |
 | `sync.resync_interval`                      | `1h`             | re-sync cadence for remote connections; `"0"` disables                                                                                                            |
@@ -886,7 +886,40 @@ and requires `email_verified=true`. Identities bind only to issuer + subject;
 email equality never links an OIDC identity to an existing local or OIDC
 account, and collisions fail closed. Anonymous authorization-flow
 sessions expire after 10 minutes, starts are rate limited, and starting a new
-flow never clears an already authenticated browser session.
+flow never clears an already authenticated browser session. Issuer and
+redirect URLs must use HTTPS except loopback; `allow_insecure_http: true`
+admits plain HTTP for intranet deployments whose provider runs an
+insecure/dev mode — use it only on a network you control end to end.
+
+#### OIDC access tokens for MCP clients
+
+With `accept_bearer_tokens: true`, agents that already hold a provider
+access token authenticate at `/api/mcp` without a per-agent phebs API key:
+
+```yaml
+auth:
+  oidc:
+    # ...browser-login fields above...
+    accept_bearer_tokens: true
+    bearer_audiences: ["phebs", "https://phebs.example.com"]
+```
+
+The audience list is required: name the identifiers this Phebs MCP resource
+is known by at the provider. OIDC access tokens usually carry the
+`client_id` while on-behalf-of agent tickets carry the destination endpoint
+URL, so list both shapes. There is no default.
+
+At `/api/mcp` a `Bearer` token with the JWT `eyJ` prefix is verified against
+the provider's JWKS (signature, issuer, expiry; RS256 and ES256 are both
+accepted), must be an access token (an OpenID Connect ID token is refused
+even from this issuer), must carry one of `bearer_audiences` in `aud`, and
+must resolve to a local user through the issuer+subject binding created by
+a prior browser OIDC login. Without that binding, disabled users, wrong
+audiences, and expired or foreign-signed tokens are all 401. Bearer tokens
+never fall back to a session or an API key, keep the usual per-user
+repository visibility, audit and analytics attribution
+(`AuthMethod: "oidc_token"`), and authenticate nothing outside `/api/mcp`.
+Browser sessions and API keys behave as before everywhere.
 
 ### `type: github` connections
 

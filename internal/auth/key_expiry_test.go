@@ -87,14 +87,14 @@ func TestCreateKeyAcceptsExpiresAtAndEnforcesIt(t *testing.T) {
 	if storedExpiry == nil || !storedExpiry.Equal(expiry) {
 		t.Fatalf("stored key expires_at = %v, want %v", storedExpiry, expiry)
 	}
-	if _, err := service.authenticateBearer(ctx, created.Token); err != nil {
+	if _, err := service.authenticateBearer(bearerRequest().Context(), created.Token); err != nil {
 		t.Fatalf("unexpired key rejected: %v", err)
 	}
 
 	// An expired key must fail authentication even though its hash still
 	// matches and it was never revoked.
 	current = now.Add(25 * time.Hour)
-	if _, err := service.authenticateBearer(ctx, created.Token); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := service.authenticateBearer(bearerRequest().Context(), created.Token); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("expired key authentication error = %v, want unauthenticated", err)
 	}
 	current = now
@@ -113,7 +113,7 @@ func TestCreateKeyAcceptsExpiresAtAndEnforcesIt(t *testing.T) {
 	if perpetual.Key.ExpiresAt != nil {
 		t.Fatalf("perpetual key expires_at = %v, want nil", perpetual.Key.ExpiresAt)
 	}
-	if _, err := service.authenticateBearer(ctx, perpetual.Token); err != nil {
+	if _, err := service.authenticateBearer(bearerRequest().Context(), perpetual.Token); err != nil {
 		t.Fatalf("perpetual key rejected: %v", err)
 	}
 }
@@ -254,7 +254,7 @@ func TestRevokeLegacyKeyViaAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restarted.authenticateBearer(ctx, legacyToken); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := restarted.authenticateBearer(bearerRequest().Context(), legacyToken); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("restarted service accepted revoked legacy key: %v", err)
 	}
 	const rotatedToken = "rotated-admin-token"
@@ -269,10 +269,10 @@ func TestRevokeLegacyKeyViaAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rotated.authenticateBearer(ctx, rotatedToken); err != nil {
+	if _, err := rotated.authenticateBearer(bearerRequest().Context(), rotatedToken); err != nil {
 		t.Fatalf("rotated legacy key rejected: %v", err)
 	}
-	if _, err := rotated.authenticateBearer(ctx, legacyToken); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := rotated.authenticateBearer(bearerRequest().Context(), legacyToken); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("old legacy token survived rotation: %v", err)
 	}
 

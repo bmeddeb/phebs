@@ -3088,6 +3088,14 @@ administrator principal.
 - Browser sessions are ambient credentials, so unsafe requests require CSRF.
 Bearer clients must not put tokens in URLs, logs, or browser-local storage,
 and bearer credentials cannot access the API-key management endpoints.
+- With `auth.oidc.accept_bearer_tokens: true`, a provider-issued access token
+authenticates at `/api/mcp` only: JOSE `typ` absent or `at+jwt`, signature,
+issuer, expiry and one of the explicitly configured `bearer_audiences` must
+all verify, and the `iss`+`sub` must already belong to an enabled account
+created by a browser OIDC login. ID tokens from the same issuer, tokens for
+other audiences, and unknown subjects are 401; the path never provisions
+accounts and never falls back to a session or an API key. The same token
+authenticates nothing on any other route.
 - Named bearer keys are read-only. Their `capabilities` metadata remains an
 empty compatibility array, and issuance rejects nonempty selections. Use one
 key per client where independent revocation is needed, and revoke immediately

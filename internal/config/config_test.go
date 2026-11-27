@@ -201,6 +201,16 @@ connections:
 			"issuer_url must use HTTPS",
 		},
 		{
+			"OIDC external HTTP admitted with allow_insecure_http",
+			"auth:\n  oidc: {issuer_url: 'http://idp.intranet/oauth2', client_id: phebs, client_secret: secret, redirect_url: 'http://phebs.intranet:30700/api/auth/oidc/callback', allow_insecure_http: true}\n",
+			"",
+		},
+		{
+			"OIDC allow_insecure_http keeps malformed URLs rejected",
+			"auth:\n  oidc: {issuer_url: 'https://user:secret@idp.example', client_id: phebs, client_secret: secret, redirect_url: 'https://phebs.example/api/auth/oidc/callback', allow_insecure_http: true}\n",
+			"without credentials, query, or fragment",
+		},
+		{
 			"OIDC credential URL rejected",
 			"auth:\n  oidc: {issuer_url: 'https://user:secret@idp.example', client_id: phebs, client_secret: secret, redirect_url: 'https://phebs.example/api/auth/oidc/callback'}\n",
 			"without credentials, query, or fragment",

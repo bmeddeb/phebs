@@ -72,6 +72,27 @@ auth:
     client_secret: ""
     redirect_url: ""
     scopes: []
+    # Provider-issued access tokens authenticate agents at the MCP
+    # endpoint (/api/mcp) beside phebs API keys. A Bearer token with the
+    # JWT "eyJ" prefix is JWKS-verified (signature, issuer, expiry), must
+    # be an access token (ID tokens are refused, even from this issuer),
+    # must carry one of bearer_audiences in aud, and must map to an
+    # existing issuer+subject binding — a browser OIDC login provisions
+    # the account first. Tokens never fall back to sessions or API keys,
+    # and authenticate nothing outside /api/mcp.
+    accept_bearer_tokens: false
+    # Accepted audience values: the identifiers this Phebs MCP resource is
+    # known by at the provider. OIDC access tokens usually carry the
+    # client_id while on-behalf-of agent tickets carry the destination
+    # endpoint URL, so list both shapes. Required and non-empty when
+    # accept_bearer_tokens is true; there is no default.
+    bearer_audiences: []
+    # Admit plain-HTTP issuer/redirect URLs for intranet deployments without
+    # TLS termination. The default requires HTTPS except loopback; enabling
+    # this sends OIDC credentials over unencrypted HTTP.
+    allow_insecure_http: false
+    # accept_bearer_tokens: true
+    # bearer_audiences: ["phebs-client-id", "https://phebs.example.com"]
     # issuer_url: https://idp.example.com
     # client_id: phebs
     # client_secret: "${PHEBS_OIDC_CLIENT_SECRET}"

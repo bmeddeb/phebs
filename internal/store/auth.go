@@ -182,6 +182,23 @@ func (s *Surreal) GetUserByEmail(ctx context.Context, normalizedEmail string) (*
 	return u, nil
 }
 
+// GetUserByOIDCIdentity resolves the exact issuer/subject binding written by
+// UpsertOIDCUser. Bearer JWT authentication uses this read-only path; an
+// unbound subject is ErrNotFound, never account creation.
+func (s *Surreal) GetUserByOIDCIdentity(ctx context.Context, issuer, subject string) (*User, error) {
+	results, err := storeQuery[[]userRec](ctx, s.accounting, s.db,
+		"SELECT * FROM user WHERE oidc_issuer = $issuer AND oidc_subject = $subject LIMIT 1",
+		map[string]any{"issuer": issuer, "subject": subject}, storeRead())
+	if err != nil {
+		return nil, err
+	}
+	u := firstUser(results)
+	if u == nil {
+		return nil, fmt.Errorf("user oidc identity: %w", ErrNotFound)
+	}
+	return u, nil
+}
+
 // UpsertOIDCUser returns an existing issuer/subject identity or creates a new
 // user. Email equality alone never links identities: an OIDC login colliding
 // with an existing local or OIDC account fails closed.

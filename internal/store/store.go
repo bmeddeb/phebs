@@ -1054,6 +1054,10 @@ type AuthStore interface {
 	// UpsertOIDCUser finds an exact issuer/subject identity or creates one;
 	// an email collision never links accounts implicitly.
 	UpsertOIDCUser(ctx context.Context, issuer, subject, email, normalizedEmail, displayName string, emailVerified bool) (*User, error)
+	// GetUserByOIDCIdentity returns the user bound to an exact issuer/subject
+	// identity, or ErrNotFound. Bearer access tokens resolve to users through
+	// this binding; an unknown subject is refused, never provisioned.
+	GetUserByOIDCIdentity(ctx context.Context, issuer, subject string) (*User, error)
 	MarkUserLogin(ctx context.Context, id string, at time.Time) error
 
 	CreateAPIKey(ctx context.Context, key APIKey) (*APIKey, error)

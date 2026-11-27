@@ -21418,3 +21418,68 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     admitted `search_code` and `read_file` and refused the other 22 pure
     reads, not 27.
   - **Steady-state cost.** None: one static annotation value changes.
+- **2026-12-12 — Issue #202: OIDC access tokens authenticate agents at the MCP endpoint (Ben: "I'd welcome a PR … focus on `/api/mcp` and existing OIDC users").**
+  Operators whose IdP is the only credential authority want agents that
+  already hold a provider access token to call `/api/mcp` without a
+  per-agent phebs API key, which only a human with a browser session can
+  mint. The MCP authorization spec models this as the server's resource-
+  server role; phebs had no bearer path, so OIDC only bridged browser
+  sessions.
+  - **Decision.** `auth.oidc.accept_bearer_tokens: true` (off by default)
+    admits a provider-issued access token at `/api/mcp` only. The request
+    must carry exactly one `Authorization: Bearer` header whose token has
+    the compact-JWS `eyJ` prefix (cap 4096 bytes there; every other route
+    keeps the 512-byte API-key cap). The token is verified for JOSE type,
+    signature, issuer and expiry, pinned to `bearer_audiences`, and resolved
+    through the existing issuer+subject binding:
+    - **Access tokens only.** The JOSE `typ` header must be absent or
+      `at+jwt` (RFC 9068 §4 makes it optional). `JWT`, the OpenID Connect ID
+      token type, and every other value are refused, so an ID token from
+      the configured issuer never passes as an access token. The header is
+      read before any signature work.
+    - **Explicit audience.** `bearer_audiences` is required and non-empty
+      when the switch is on; there is no `client_id` default, so an
+      operator cannot silently accept every token the provider minted for
+      this OAuth client. Access tokens usually carry the client_id while
+      on-behalf-of agent tickets carry the destination endpoint URL, so
+      both shapes are listed.
+    - **Existing users only.** The verified `iss`+`sub` must resolve to an
+      existing, enabled user (`GetUserByOIDCIdentity`), provisioned by a
+      prior browser OIDC login. An unknown subject is 401; the bearer path
+      never provisions accounts, so the browser login's verified-email
+      requirement stays the only identity-creation path.
+    - **MCP only.** `AuthenticateMCP`/`RequireMCP` wrap the `/api/mcp`
+      route; the ordinary `Authenticate` that guards `/api/`, `/metrics`
+      and the rest never consults the OIDC verifier, so a provider token
+      authenticates nothing but MCP. API keys and browser sessions are
+      unchanged on both boundaries.
+    - **Fail closed.** A JWT-shaped token never falls through to the
+      API-key lookup; an invalid `Authorization` header never falls back to
+      a session cookie; disabled users are refused. Principals carry
+      `AuthMethod: "oidc_token"` and the user's usual repository
+      visibility, audit and analytics attribution.
+  - **Rejected.** Defaulting `bearer_audiences` to `[client_id]` (a silent
+    audience); admitting ID tokens (they prove a login to phebs, not the
+    right to call the MCP resource); scoping the switch to the whole API
+    (the reviewed scope is MCP only); JIT account provisioning in this
+    change — a signed `email` claim alone does not establish that the
+    address was verified, and `permissions.users` maps account emails to
+    repository grants, so adopting it at account creation could grant
+    unintended access. Provisioning is a separate follow-up.
+  - **Tests.** ES256 test issuer over the real go-oidc verifier: client-id
+    and endpoint-URL audiences authenticate; wrong audience, expired,
+    foreign issuer, foreign key, garbage JWT, disabled user and unbound
+    subject (user table untouched) are refused; an ID token signed by the
+    legit key and an unknown `typ` are refused; a typ-less token is
+    admitted; the same valid token is refused by the ordinary API
+    boundary; config validation refuses the switch without audiences,
+    audiences without the switch, and blank entries.
+  - **Steady-state cost.** Per MCP request bearing a JWT: one base64 header
+    decode, one signature verify (JWKS cached by go-oidc, refetched on an
+    unknown `kid`), one indexed issuer+subject read, no writes. Routes
+    without the feature and configurations without the switch add nothing.
+    No new locks, children, timers, or schema.
+  - **Not decided here.** Just-in-time provisioning, `scope` narrowing,
+    per-ticket revocation, a phebs-side authorization server (RFC 8693
+    token exchange), and `WWW-Authenticate`/protected-resource metadata
+    stay open.

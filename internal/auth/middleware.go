@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -111,6 +113,112 @@ func (s *Service) authenticateBearer(ctx context.Context, token string) (Princip
 	}, nil
 }
 
+// authenticateOIDCToken verifies a provider-issued access token (JOSE typ
+// at+jwt, signature, issuer, expiry via the shared JWKS key set) and
+// resolves it to the local user through the exact issuer+subject binding.
+// ID tokens are refused even from the configured issuer: they prove a
+// browser login to phebs, not that the presenter is entitled to act as
+// the MCP resource's caller. An unknown binding is ErrUnauthenticated; a
+// browser OIDC login must have provisioned the account first.
+func (s *Service) authenticateOIDCToken(r *http.Request, token string) (Principal, error) {
+	ctx := r.Context()
+	// Distinguish access tokens from ID tokens before any signature work
+	// (MCP authorization spec, Token Handling; RFC 9068 §4). A JWT-form
+	// access token carries typ "at+jwt"; OpenID Connect ID tokens carry
+	// typ "JWT". An absent typ is admitted as an access token — RFC 9068
+	// makes it optional and several providers omit it — while any other
+	// value is refused, so an ID token from the configured issuer can
+	// never pass as an access token.
+	header, err := parseJOSEHeader(token)
+	if err != nil || (header.Typ != "" && header.Typ != "at+jwt") {
+		return Principal{}, ErrUnauthenticated
+	}
+	verified, err := s.bearerVerifier.Verify(ctx, token)
+	if err != nil {
+		return Principal{}, ErrUnauthenticated
+	}
+	// Any configured audience present in the token grants access (RFC 8707
+	// semantics); an empty or unrecognized audience list is refused.
+	allowed := false
+	for _, aud := range verified.Audience {
+		if s.bearerAudiences[aud] {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return Principal{}, ErrUnauthenticated
+	}
+	user, err := s.store.GetUserByOIDCIdentity(ctx, s.cfg.OIDC.IssuerURL, verified.Subject)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			return Principal{}, fmt.Errorf("load OIDC token user: %w", err)
+		}
+		return Principal{}, ErrUnauthenticated
+	}
+	if user.Disabled {
+		return Principal{}, ErrUnauthenticated
+	}
+	return Principal{User: user, AuthMethod: "oidc_token", IsAdmin: user.IsAdmin}, nil
+}
+
+// bearerTokenCap bounds a Bearer credential at the MCP endpoint: real JWT
+// access tokens run to a few kilobytes, so the API-key cap of 512 is
+// raised here only, keeping the DoS bound on every other route.
+const bearerTokenCap = 4096
+
+// AuthenticateMCP is the MCP endpoint's credential boundary. It accepts a
+// provider access token (when accept_bearer_tokens is on) or everything
+// Authenticate accepts; a JWT-shaped token never falls through to the
+// API-key lookup, and no invalid Authorization header ever falls back to
+// a session cookie. Outside /api/mcp the ordinary Authenticate applies,
+// so a provider token authenticates nothing but MCP.
+func (s *Service) AuthenticateMCP(r *http.Request) (Principal, error) {
+	if s.bearerVerifier == nil {
+		return s.Authenticate(r)
+	}
+	values := r.Header.Values("Authorization")
+	if len(values) == 0 {
+		return s.Authenticate(r)
+	}
+	if len(values) != 1 {
+		return Principal{}, ErrUnauthenticated
+	}
+	fields := strings.Fields(values[0])
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") || len(fields[1]) > bearerTokenCap {
+		return Principal{}, ErrUnauthenticated
+	}
+	if strings.HasPrefix(fields[1], "eyJ") {
+		return s.authenticateOIDCToken(r, fields[1])
+	}
+	return s.authenticateBearer(r.Context(), fields[1])
+}
+
+// RequireMCP is Require for the MCP endpoint: it authenticates through
+// AuthenticateMCP, so a provider access token is admitted here and only
+// here.
+func (s *Service) RequireMCP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, err := s.AuthenticateMCP(r)
+		if err != nil {
+			status := http.StatusInternalServerError
+			message := "authentication unavailable"
+			if errors.Is(err, ErrUnauthenticated) {
+				status = http.StatusUnauthorized
+				message = "authentication required"
+			}
+			writeError(w, status, message)
+			return
+		}
+		if principal.AuthMethod == "session" && isUnsafe(r.Method) && !s.validCSRF(r) {
+			writeError(w, http.StatusForbidden, ErrInvalidCSRF.Error())
+			return
+		}
+		ctx := context.WithValue(r.Context(), principalContextKey{}, principal)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // Require establishes a Principal and enforces CSRF on unsafe browser-session
 // requests. Bearer clients are not vulnerable to ambient-cookie CSRF.
 func (s *Service) Require(next http.Handler) http.Handler {
@@ -164,4 +272,28 @@ func isUnsafe(method string) bool {
 	default:
 		return true
 	}
+}
+
+// joseHeader decodes only the protected header of a compact JWS. It does
+// not verify the signature; callers must still verify through the JWKS
+// key set before trusting any claim.
+type joseHeader struct {
+	Alg string `json:"alg"`
+	Typ string `json:"typ"`
+}
+
+func parseJOSEHeader(token string) (joseHeader, error) {
+	dot := strings.IndexByte(token, '.')
+	if dot <= 0 {
+		return joseHeader{}, errors.New("malformed compact JWS")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token[:dot])
+	if err != nil {
+		return joseHeader{}, err
+	}
+	var h joseHeader
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return joseHeader{}, err
+	}
+	return h, nil
 }

@@ -229,7 +229,9 @@ func TestAuthAccountingSourceCoverage(t *testing.T) {
 	want := map[string][]string{
 		"AuthStats": {"storeRead", "storeRead"}, "CreateFirstUser": {"storeWrite"},
 		"CreateUser": {"storeWrite"}, "GetUserByID": {"storeRead"}, "GetUserByEmail": {"storeRead"},
-		"UpsertOIDCUser": {"storeUnsupported"}, "MarkUserLogin": {"storeWrite"}, "CreateAPIKey": {"storeWrite"},
+		"GetUserByOIDCIdentity": {"storeRead"},
+		"UpsertOIDCUser":        {"storeUnsupported"},
+		"MarkUserLogin":         {"storeWrite"}, "CreateAPIKey": {"storeWrite"},
 		"GetAPIKey": {"storeRead"}, "ListAPIKeys": {"storeRead"}, "RevokeAPIKey": {"storeWrite"},
 		"TouchAPIKey": {"storeWrite"}, "SetLegacyAPIKey": {"storeWrite", "storeWrite"},
 		"CommitAuthSession": {"storeWrite"}, "FindAuthSession": {"storeRead"}, "DeleteAuthSession": {"storeWrite"},
@@ -317,7 +319,7 @@ func TestAuthAccountingSourceCoverage(t *testing.T) {
 		}
 		delete(want, function.Name.Name)
 	}
-	if count != 20 || len(want) != 0 {
+	if count != 21 || len(want) != 0 {
 		t.Fatalf("auth annotation coverage=%d, missing=%v", count, want)
 	}
 	ast.Inspect(file, func(node ast.Node) bool {
