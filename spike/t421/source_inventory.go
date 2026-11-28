@@ -18,6 +18,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/extract/extractors/scipfield"
 	"github.com/bmeddeb/phebs/internal/extract/extractors/thriftdecl"
 	"github.com/bmeddeb/phebs/internal/extract/extractors/thriftgo"
+	"github.com/bmeddeb/phebs/internal/extract/sdk"
 	"github.com/bmeddeb/phebs/spike/t401"
 )
 
@@ -114,7 +115,7 @@ func expectedCombinedSourceIdentityForScope(
 	structural t401.Profile, revision, expectedBaseTree string,
 	additions []sourceTreeRecord, goOnly bool,
 ) (sourceTreeIdentity, error) {
-	policies, err := combinedCandidatePolicies()
+	policies, err := CombinedCandidatePolicies()
 	if err != nil {
 		return sourceTreeIdentity{}, err
 	}
@@ -240,11 +241,47 @@ func (value *treeInventoryAccumulator) finish() (sourceTreeIdentity, error) {
 	}, nil
 }
 
-func combinedCandidatePolicies() ([]candidate.Policy, error) {
-	return extract.CandidatePolicies([]extract.Extractor{
+// CombinedCandidatePolicies is the candidate path policy the frozen T42.1
+// profile was measured under: the production registry with proto-contract's
+// freeze-time .proto-only view (see FreezeTimeExtractors).
+func CombinedCandidatePolicies() ([]candidate.Policy, error) {
+	return extract.CandidatePolicies(FreezeTimeExtractors([]extract.Extractor{
 		gocaller.NewGRPC(), grpcgo.New(), kafkago.NewConsumer(), kafkago.NewProducer(), protodecl.New(),
 		scipfield.New(), gocaller.NewThrift(), thriftgo.New(), thriftdecl.New(),
-	})
+	}))
+}
+
+// FreezeTimeExtractors replaces proto-contract with its freeze-time view.
+// PHEBS-50 (2026-11-28) widened the production view to protoc-gen-go
+// *.pb.go; the T42 profiles and retained, digest-pinned plans were measured
+// with .proto only and keep their bytes. The synthetic fixture's *.pb.go
+// files embed no descriptor, so extraction output is the same either way.
+func FreezeTimeExtractors(extractors []extract.Extractor) []extract.Extractor {
+	result := slices.Clone(extractors)
+	for index, extractor := range result {
+		if extractor.Domain() == "proto-contract" {
+			result[index] = freezeTimeProtoContract{extractor}
+		}
+	}
+	return result
+}
+
+type freezeTimeProtoContract struct{ extract.Extractor }
+
+// Candidate is the freeze-time .proto-only read set.
+func (freezeTimeProtoContract) Candidate(filePath string) bool {
+	return strings.HasSuffix(filePath, ".proto")
+}
+
+// RetiredEnumerationPolicy selects the freeze-time candidate view.
+func (freezeTimeProtoContract) RetiredEnumerationPolicy() string { return "proto-contract-paths-v1" }
+
+// ImplementationRevision keeps the wrapped reader's revision identity.
+func (value freezeTimeProtoContract) ImplementationRevision() uint32 {
+	if revisioner, ok := value.Extractor.(sdk.ImplementationRevisioner); ok {
+		return revisioner.ImplementationRevision()
+	}
+	return 0
 }
 
 type gitTreeFrame struct {

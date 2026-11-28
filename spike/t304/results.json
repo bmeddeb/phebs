@@ -72,7 +72,7 @@
     {
       "domain": "proto-contract",
       "version": "3.0.0",
-      "enumeration_policy": "proto-contract-paths-v1",
+      "enumeration_policy": "proto-contract-paths-v2",
       "symlink_policy": "fixed-root-regular-v1",
       "plane": "local"
     },
@@ -141,9 +141,9 @@
   "run1": {
     "corpus_digest": "sha256:600ddbac4c51b8434a32bc7443747c8070a4738cc5f575e9580978af722b7bb2",
     "unit_digest": "sha256:494eaa79044f330e08ecc3e9ef14c4c71150a887b1ea860681e26ee7e411b768",
-    "policy_digest": "sha256:1865893164ced290efee96ca08aa6db2b845a80975f84b2f2045ae877fc1f75d",
-    "generation_digest": "sha256:a960b7f1c21693fd86a45cf3b691d6edf416dda2aace46337c31aa5721c80ac4",
-    "manifest_digest": "sha256:2c66de61c1bf7cbdd01d7aaf2801f60be5ee5381590d943eed9ca2c8aacb8368",
+    "policy_digest": "sha256:88f4763a5b86edbe953065397ec120a09e27e30111762f1d44cae9875c9413f1",
+    "generation_digest": "sha256:2540d7d52936ed20cadb998fa57dae0f893e6c196509f80c8e1a6968992af10a",
+    "manifest_digest": "sha256:4032a1946b96de98f3e67605cb1943ce06934fb995ac01633eddc8dcb529f711",
     "census": {
       "regular_count": 200008,
       "regular_declared_bytes": 4800559,
@@ -185,16 +185,16 @@
     "planner_scratch_upper_bound_bytes": 4386,
     "validation_scratch_upper_bound_bytes": 3514,
     "peak_candidate_disk_bytes": 29353,
-    "canonical_output_digest": "sha256:9e38eb2706ed5f201078d7dbc9d14591ddde896b994966dec1b85a9e944ac1ef",
-    "planner_wall_nanos": 1552144908,
-    "peak_rss_bytes": 194744320
+    "canonical_output_digest": "sha256:d52e896c54a1dc40ce0b9038a07faf851a3aea7507e084cb1f4ca81b61445db4",
+    "planner_wall_nanos": 1510821033,
+    "peak_rss_bytes": 195756032
   },
   "run2": {
     "corpus_digest": "sha256:600ddbac4c51b8434a32bc7443747c8070a4738cc5f575e9580978af722b7bb2",
     "unit_digest": "sha256:494eaa79044f330e08ecc3e9ef14c4c71150a887b1ea860681e26ee7e411b768",
-    "policy_digest": "sha256:1865893164ced290efee96ca08aa6db2b845a80975f84b2f2045ae877fc1f75d",
-    "generation_digest": "sha256:a960b7f1c21693fd86a45cf3b691d6edf416dda2aace46337c31aa5721c80ac4",
-    "manifest_digest": "sha256:2c66de61c1bf7cbdd01d7aaf2801f60be5ee5381590d943eed9ca2c8aacb8368",
+    "policy_digest": "sha256:88f4763a5b86edbe953065397ec120a09e27e30111762f1d44cae9875c9413f1",
+    "generation_digest": "sha256:2540d7d52936ed20cadb998fa57dae0f893e6c196509f80c8e1a6968992af10a",
+    "manifest_digest": "sha256:4032a1946b96de98f3e67605cb1943ce06934fb995ac01633eddc8dcb529f711",
     "census": {
       "regular_count": 200008,
       "regular_declared_bytes": 4800559,
@@ -236,9 +236,9 @@
     "planner_scratch_upper_bound_bytes": 4386,
     "validation_scratch_upper_bound_bytes": 3514,
     "peak_candidate_disk_bytes": 29353,
-    "canonical_output_digest": "sha256:9e38eb2706ed5f201078d7dbc9d14591ddde896b994966dec1b85a9e944ac1ef",
-    "planner_wall_nanos": 1555155766,
-    "peak_rss_bytes": 194744320
+    "canonical_output_digest": "sha256:d52e896c54a1dc40ce0b9038a07faf851a3aea7507e084cb1f4ca81b61445db4",
+    "planner_wall_nanos": 1527360842,
+    "peak_rss_bytes": 195756032
   },
   "canonical_bytes_equal": true
 }

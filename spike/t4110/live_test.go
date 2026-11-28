@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/candidate"
-	"github.com/bmeddeb/phebs/internal/extract/extractors/protodecl"
 	"github.com/bmeddeb/phebs/internal/servicecatalog"
 	"github.com/bmeddeb/phebs/internal/servicecatalogv3"
 	"github.com/bmeddeb/phebs/internal/sourceobservation"
@@ -218,12 +217,14 @@ func TestFrozenTargetRelationshipInputShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	extractor := protodecl.New()
+	// The target was frozen with proto-contract's .proto-only view; PHEBS-50
+	// (2026-11-28) widened the production view to *.pb.go.
+	freezeTimeCandidate := func(filePath string) bool { return strings.HasSuffix(filePath, ".proto") }
 	bins := make([]int, 1<<sourcepartition.InitialPrefixBits)
 	selected, declared := 0, 0
 	var first []byte
 	for _, file := range target.Files {
-		if !extractor.Candidate(file.Path) {
+		if !freezeTimeCandidate(file.Path) {
 			continue
 		}
 		selected++

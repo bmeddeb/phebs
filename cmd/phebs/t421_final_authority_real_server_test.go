@@ -1867,7 +1867,9 @@ func t421BlackBoxValidateFixtureScope(
 	structuralPath string,
 ) {
 	t.Helper()
-	policies, err := extract.CandidatePolicies(evidenceExtractors(true, true, false, true))
+	// The frozen profile was measured before PHEBS-50 widened proto-contract.
+	policies, err := extract.CandidatePolicies(
+		t421fixture.FreezeTimeExtractors(evidenceExtractors(true, true, false, true)))
 	if err != nil {
 		t.Fatal(err)
 	}

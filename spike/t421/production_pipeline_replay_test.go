@@ -928,10 +928,11 @@ func t421ProductionReplayErrorChain(err error) string {
 }
 
 func t421ProductionReplayExtractors() []extract.Extractor {
-	return []extract.Extractor{
+	// The V6 profile was frozen before PHEBS-50 widened proto-contract.
+	return FreezeTimeExtractors([]extract.Extractor{
 		gocaller.NewGRPC(), grpcgo.New(), kafkago.NewConsumer(), kafkago.NewProducer(),
 		protodecl.New(), scipfield.New(), gocaller.NewThrift(), thriftgo.New(), thriftdecl.New(),
-	}
+	})
 }
 
 func t421ProductionReplayCheckCandidate(
