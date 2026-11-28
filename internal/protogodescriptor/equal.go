@@ -1,4 +1,8 @@
-package resolvermaterialize
+// Package protogodescriptor reads the FileDescriptorProto literals protoc-gen-go
+// embeds in generated Go and compares them with unlinked .proto parses. It is
+// pure parsing and decoding over supplied content (PHEBS-49, PHEBS-50), shared
+// by the protobuf declaration extractor and the resolver catalog.
+package protogodescriptor
 
 import (
 	"slices"
@@ -7,13 +11,13 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// descriptorsEquivalent reports whether a protoc-gen-go descriptor (linked:
+// Equivalent reports whether a protoc-gen-go descriptor (linked:
 // fully qualified type names, interpreted options) describes the same file as
 // an unlinked parse of a declared .proto (type names as written, options
 // uninterpreted). It compares package, syntax or edition, imports,
 // go_package, messages, enums, extensions counts and services. Options other
 // than go_package, json names, defaults and reserved ranges are not compared.
-func descriptorsEquivalent(generated, declared *descriptorpb.FileDescriptorProto) bool {
+func Equivalent(generated, declared *descriptorpb.FileDescriptorProto) bool {
 	if generated == nil || declared == nil ||
 		generated.GetPackage() != declared.GetPackage() ||
 		descriptorSyntax(generated) != descriptorSyntax(declared) ||

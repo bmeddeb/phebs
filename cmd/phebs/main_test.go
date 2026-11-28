@@ -2419,7 +2419,7 @@ func TestEvidenceExtractorsRemainValidationGated(t *testing.T) {
 		got[1].Version() != "1.2.0" ||
 		got[2].Domain() != "scip-proto-field" || got[2].Version() != "1.4.0" ||
 		got[3].Domain() != "grpc-caller" || got[3].Version() != "1.6.0" ||
-		got[0].Version() != "4.0.0" {
+		got[0].Version() != "5.0.0" {
 		t.Fatalf("proto-only extractor registry = %#v", got)
 	}
 	// T19.2/T19.3: the Thrift packs ride their own dark flag and compose with

@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	protoContractEnumeration  = "proto-contract-paths-v1"
+	protoContractEnumeration  = "proto-contract-paths-v2"
 	grpcConsumerEnumeration   = "grpc-consumer-paths-v2"
 	thriftContractEnumeration = "thrift-contract-paths-v2"
 	thriftConsumerEnumeration = "thrift-consumer-paths-v2"
@@ -60,7 +60,19 @@ func CandidatePolicies(extractors []Extractor) ([]candidate.Policy, error) {
 			policy.MaxRecords = contractMaxRecords
 			policy.ExecutionPartitionPolicy = candidate.WholeRepositoryExecutionSubrangePolicy
 			policy.ExecutionMaxRecords = contractMaxRecords
-			policy.Enumerate = hasSuffix(".proto")
+			// PHEBS-50: .proto and protoc-gen-go *.pb.go (not *_grpc.pb.go).
+			policy.Enumerate = func(filePath string) bool {
+				return strings.HasSuffix(filePath, ".proto") || ProtoGoDescriptorCandidatePath(filePath)
+			}
+			if retired, ok := extractor.(RetiredEnumerationExtractor); ok {
+				if retired.RetiredEnumerationPolicy() != retiredProtoContractEnumeration {
+					return nil, fmt.Errorf(
+						"candidate policy extractor %d requests unknown retired enumeration %q",
+						index, retired.RetiredEnumerationPolicy())
+				}
+				policy.EnumerationPolicy = retiredProtoContractEnumeration
+				policy.Enumerate = hasSuffix(".proto")
+			}
 		case "grpc-consumer":
 			policy.EnumerationPolicy = grpcConsumerEnumeration
 			policy.Enumerate = hasSuffix(".go")
@@ -135,6 +147,25 @@ func fixedRootCandidateSymlink(filePath string) bool {
 		}
 	}
 	return false
+}
+
+// ProtoGoDescriptorCandidatePath is the PHEBS-50 pre-filter for protoc-gen-go
+// output that may embed a descriptor; protodecl.IsEmbeddedDescriptorCandidate
+// must agree.
+func ProtoGoDescriptorCandidatePath(filePath string) bool {
+	return strings.HasSuffix(filePath, ".pb.go") && !strings.HasSuffix(filePath, "_grpc.pb.go")
+}
+
+// retiredProtoContractEnumeration is proto-contract's .proto-only view before
+// PHEBS-50.
+const retiredProtoContractEnumeration = "proto-contract-paths-v1"
+
+// RetiredEnumerationExtractor lets a frozen historical harness (the retired
+// T42 combined-scale plans) measure proto-contract under the enumeration its
+// retained plans were frozen with. Only proto-contract-paths-v1 is accepted;
+// no released or runtime extractor implements it.
+type RetiredEnumerationExtractor interface {
+	RetiredEnumerationPolicy() string
 }
 
 // ThriftRWModuleCandidatePath is the PHEBS-47 pre-filter for thriftrw module

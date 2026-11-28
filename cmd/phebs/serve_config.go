@@ -182,10 +182,11 @@ var releasedClaims = map[string]string{
 }
 
 // callerComparisonPackID is the protobuf caller comparison. Claim 1.1.0
-// (PHEBS-49) inherits the Caller Map's embedded-descriptor attribution.
+// (PHEBS-49) inherits the Caller Map's embedded-descriptor attribution, and
+// claim 1.2.0 (PHEBS-50) its declared-descriptor attribution.
 const (
 	callerComparisonPackID       = "phebs.grpc.caller.comparison"
-	callerComparisonClaimVersion = "1.1.0"
+	callerComparisonClaimVersion = "1.2.0"
 )
 
 // thriftCallerComparisonPackID is the PHEBS-44 claim: caller comparison for
@@ -197,7 +198,7 @@ const (
 	thriftCallerComparisonClaimVersion = "1.3.0"
 )
 const operationImpactPackID = "phebs.contract.impact.operation"
-const operationImpactClaimVersion = "1.1.0" // PHEBS-49
+const operationImpactClaimVersion = "1.2.0" // PHEBS-50
 
 // thriftOperationImpactPackID is the PHEBS-45 claim: the operation Impact
 // report for exact Thrift endpoints, admitted only beside the released Thrift
@@ -546,10 +547,13 @@ func mergeExtractors(dark, released []extract.Extractor) []extract.Extractor {
 //
 // Claim 1.1.0 (PHEBS-49) also relates protoc-gen-go-grpc clients to their
 // committed .proto through the resolver catalog's embedded-descriptor rule
-// (resolver pack 1.7.0); the extractor recipe is unchanged.
+// (resolver pack 1.7.0); the extractor recipe is unchanged. Claim 1.2.0
+// (PHEBS-50) binds clients whose .proto is not committed, or is stale, to the
+// declaration proto-contract 5.0.0 reads from the generated descriptor
+// (resolver pack 1.8.0).
 const (
 	callerMapPackID       = "phebs.grpc.caller.go"
-	callerMapClaimVersion = "1.1.0"
+	callerMapClaimVersion = "1.2.0"
 )
 
 // callerMapRecipe is the fixed in-tree extractor set implementing the T47.2a

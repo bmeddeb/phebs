@@ -1,32 +1,21 @@
 package resolvermaterialize
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	goparser "go/parser"
-	"go/token"
-	"io"
 	"path"
-	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
-	"github.com/bufbuild/protocompile/parser"
-	"github.com/bufbuild/protocompile/reporter"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/bmeddeb/phebs/internal/candidate"
 	"github.com/bmeddeb/phebs/internal/extract"
 	"github.com/bmeddeb/phebs/internal/extract/extractors/gocaller"
-	"github.com/bmeddeb/phebs/internal/idlpreflight"
+	"github.com/bmeddeb/phebs/internal/protogodescriptor"
 	"github.com/bmeddeb/phebs/internal/repopath"
 	"github.com/bmeddeb/phebs/internal/resolvercatalog"
 	"github.com/bmeddeb/phebs/internal/resolverinput"
@@ -39,22 +28,20 @@ import (
 // operation the client calls, and exactly one declared .proto at S (or ending
 // in /S) parses to an equivalent unlinked descriptor. Every other shape is an
 // explicit abstention; nothing is inferred from names or directories.
+//
+// PHEBS-50 (v2): with no equivalent committed .proto, the descriptor file
+// itself is the declaration when proto-contract declared it.
 
 // ProtoDescriptorProvenance names the derivation rule; it is pack-version
 // identity.
-const ProtoDescriptorProvenance = "protoc-gen-go-embedded-descriptor-equal-v1"
+const ProtoDescriptorProvenance = "protoc-gen-go-embedded-descriptor-equal-declared-v2"
 
 const (
 	// MaxProtoDescriptorCandidates bounds the *.pb.go files one catalog reads.
 	MaxProtoDescriptorCandidates = 4_096
 	// MaxProtoDescriptorBytes bounds one decoded (and, for the legacy form,
 	// decompressed) FileDescriptorProto.
-	MaxProtoDescriptorBytes = 4 << 20
-)
-
-var (
-	rawDescriptorName    = regexp.MustCompile(`^file_[A-Za-z0-9_]+_rawDesc$`)
-	legacyDescriptorName = regexp.MustCompile(`^fileDescriptor(?:_[0-9a-f]+|[0-9]+)$`)
+	MaxProtoDescriptorBytes = protogodescriptor.MaxDescriptorBytes
 )
 
 func isProtoGoCandidate(file extract.CandidateManifestFile) bool {
@@ -245,6 +232,15 @@ func emitProtoDescriptorProvenance(
 				declaration, client.state, client.reason = selectProtoDeclaration(
 					selected.descriptor, source, declarations,
 				)
+				// PHEBS-50: when no committed .proto at S is equivalent (none
+				// is committed, or every copy is stale), proto-contract
+				// declares the embedded descriptor under the *.pb.go itself,
+				// which is then the declaration.
+				if (client.reason == "proto_declaration_not_declared" ||
+					client.reason == "proto_descriptor_mismatch") &&
+					len(targets.byPath[selected.file.Path]) > 0 {
+					declaration, client.state, client.reason = selected.file.Path, "", ""
+				}
 			}
 		}
 		if client.state == "" {
@@ -342,7 +338,7 @@ func selectProtoDeclaration(
 ) (string, string, string) {
 	var named, matched []string
 	for declarationPath, declaration := range declarations {
-		if declarationPath != source && !strings.HasSuffix(declarationPath, "/"+source) {
+		if !protogodescriptor.Names(declarationPath, source) {
 			continue
 		}
 		named = append(named, declarationPath)
@@ -427,160 +423,28 @@ func protoDeclarationDescriptors(
 func parseDeclaredProto(
 	ctx context.Context, filePath, content string,
 ) (*descriptorpb.FileDescriptorProto, error) {
-	if err := idlpreflight.Validate(ctx, idlpreflight.Protobuf, content); err != nil {
-		return nil, err
-	}
-	handler := reporter.NewHandler(nil)
-	node, err := parser.Parse(filePath, strings.NewReader(content), handler)
-	if err != nil {
-		return nil, err
-	}
-	result, err := parser.ResultFromAST(node, true, handler)
-	if err != nil {
-		return nil, err
-	}
-	descriptor := result.FileDescriptorProto()
-	if descriptor == nil {
-		return nil, errors.New("parser returned no descriptor")
-	}
-	return descriptor, nil
+	return protogodescriptor.ParseDeclared(ctx, filePath, content)
 }
 
 // embeddedFileDescriptors returns the package clause and the protoc-gen-go
-// FileDescriptorProtos a Go file embeds as top-level literals. A file with no
-// such literal returns none; a literal that does not decode is an error.
+// FileDescriptorProtos a Go file embeds (protogodescriptor.Decode).
 func embeddedFileDescriptors(
 	filePath string, content []byte,
 ) (string, []*descriptorpb.FileDescriptorProto, error) {
-	text := string(content)
-	if !strings.Contains(text, "_rawDesc") && !strings.Contains(text, "fileDescriptor") {
-		return "", nil, nil
-	}
-	file, err := goparser.ParseFile(
-		token.NewFileSet(), filePath, content, goparser.SkipObjectResolution,
-	)
+	packageName, embedded, err := protogodescriptor.Decode(filePath, content)
 	if err != nil {
 		return "", nil, err
 	}
-	var result []*descriptorpb.FileDescriptorProto
-	for _, declaration := range file.Decls {
-		gen, ok := declaration.(*ast.GenDecl)
-		if !ok || gen.Tok != token.VAR && gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			value, ok := spec.(*ast.ValueSpec)
-			if !ok || len(value.Names) != 1 || len(value.Values) != 1 {
-				continue
-			}
-			name := value.Names[0].Name
-			legacy := legacyDescriptorName.MatchString(name)
-			if !legacy && !rawDescriptorName.MatchString(name) {
-				continue
-			}
-			raw, err := descriptorLiteralBytes(value.Values[0])
-			if err != nil {
-				return "", nil, fmt.Errorf("descriptor %s: %w", name, err)
-			}
-			if legacy {
-				raw, err = gunzipDescriptor(raw)
-				if err != nil {
-					return "", nil, fmt.Errorf("descriptor %s: %w", name, err)
-				}
-			}
-			descriptor := &descriptorpb.FileDescriptorProto{}
-			if err := proto.Unmarshal(raw, descriptor); err != nil {
-				return "", nil, fmt.Errorf("descriptor %s: %w", name, err)
-			}
-			if descriptor.GetName() == "" {
-				return "", nil, fmt.Errorf("descriptor %s has no name", name)
-			}
-			result = append(result, descriptor)
-		}
+	result := make([]*descriptorpb.FileDescriptorProto, 0, len(embedded))
+	for _, entry := range embedded {
+		result = append(result, entry.Descriptor)
 	}
-	return file.Name.Name, result, nil
+	return packageName, result, nil
 }
 
-// descriptorLiteralBytes evaluates the literal forms protoc-gen-go emits:
-// []byte{0x0a, ...}, a string literal, a concatenation of string literals,
-// and string([]byte{...}) or []byte("...") conversions.
-func descriptorLiteralBytes(expression ast.Expr) ([]byte, error) {
-	var out []byte
-	pending := []ast.Expr{expression}
-	for len(pending) > 0 {
-		current := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		switch value := current.(type) {
-		case *ast.ParenExpr:
-			pending = append(pending, value.X)
-		case *ast.BinaryExpr:
-			if value.Op != token.ADD {
-				return nil, errors.New("unsupported descriptor expression")
-			}
-			pending = append(pending, value.Y, value.X)
-		case *ast.CallExpr:
-			if len(value.Args) != 1 || !descriptorConversion(value.Fun) {
-				return nil, errors.New("unsupported descriptor conversion")
-			}
-			pending = append(pending, value.Args[0])
-		case *ast.BasicLit:
-			if value.Kind != token.STRING {
-				return nil, errors.New("unsupported descriptor literal")
-			}
-			text, err := strconv.Unquote(value.Value)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, text...)
-		case *ast.CompositeLit:
-			for _, element := range value.Elts {
-				literal, ok := element.(*ast.BasicLit)
-				if !ok || literal.Kind != token.INT {
-					return nil, errors.New("unsupported descriptor byte")
-				}
-				number, err := strconv.ParseUint(literal.Value, 0, 8)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, byte(number))
-			}
-		default:
-			return nil, errors.New("unsupported descriptor expression")
-		}
-		if len(out) > MaxProtoDescriptorBytes {
-			return nil, errors.New("descriptor exceeds bound")
-		}
-	}
-	return out, nil
-}
-
-func descriptorConversion(function ast.Expr) bool {
-	switch value := function.(type) {
-	case *ast.Ident:
-		return value.Name == "string"
-	case *ast.ArrayType:
-		element, ok := value.Elt.(*ast.Ident)
-		return ok && value.Len == nil && element.Name == "byte"
-	}
-	return false
-}
-
-func gunzipDescriptor(compressed []byte) ([]byte, error) {
-	reader, err := gzip.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		return nil, err
-	}
-	raw, err := io.ReadAll(io.LimitReader(reader, MaxProtoDescriptorBytes+1))
-	if closeErr := reader.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > MaxProtoDescriptorBytes {
-		return nil, errors.New("descriptor exceeds bound")
-	}
-	return raw, nil
+// descriptorsEquivalent is protogodescriptor.Equivalent.
+func descriptorsEquivalent(generated, declared *descriptorpb.FileDescriptorProto) bool {
+	return protogodescriptor.Equivalent(generated, declared)
 }
 
 func emitProtoDescriptorSymbols(

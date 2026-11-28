@@ -182,7 +182,7 @@ func TestProtoDeclImplementationRevision(t *testing.T) {
 	if !ok || revisioner.ImplementationRevision() != 1 {
 		t.Fatal("protodecl must declare implementation revision 1 (PHEBS-40)")
 	}
-	if protodecl.New().Version() != "4.0.0" {
-		t.Fatal("the signed recipe binds proto-contract@4.0.0; the version must not move")
+	if protodecl.New().Version() != "5.0.0" {
+		t.Fatal("the signed recipes bind proto-contract@5.0.0 (PHEBS-50); the version must not move")
 	}
 }

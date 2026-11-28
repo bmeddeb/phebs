@@ -636,7 +636,8 @@ is necessary but admits nothing without its applicable verified selection.
 
 ### Independent protobuf Atlas admission (T49.3)
 
-Select `phebs.protobuf.contract` to admit `proto-contract@4.0.0` alone through
+Select `phebs.protobuf.contract` to admit `proto-contract` alone (`@5.0.0` since
+claim 1.1.0, PHEBS-50) through
 the signed release path. It enables protobuf declaration discovery/detail in
 Atlas and its HTTP/MCP tools; caller, implementation, field and Impact evidence
 remain unavailable unless independently admitted. No experimental switch is
@@ -1641,7 +1642,7 @@ this configuration instead of accepting unaccounted work.
 The stable operation view requires its own verified
 `phebs.contract.impact.operation` claim version1.0.0, bound to
 `build_operation_impact_report@contract-impact-operation-v1`, and the actual
-released protobuf Caller Map recipe: `proto-contract@4.0.0` plus
+released protobuf Caller Map recipe: `proto-contract@5.0.0` (since PHEBS-50) plus
 `grpc-caller@1.6.0-released.1`. Selection uses the existing signed release
 manifest and verification path; there is no new YAML loader or key location.
 
@@ -1719,6 +1720,23 @@ decides this once per catalog build. Generated code built from a `.proto` that
 has since changed, several equivalent committed copies, and generated code
 whose `.proto` is not committed stay explicit abstentions. A snapshot mapping
 still governs any file it names. No configuration is involved.
+
+### Protobuf declarations from the embedded descriptor (PHEBS-50)
+
+`proto-contract` 5.0.0 (protobuf Atlas claim 1.1.0) also declares the
+`FileDescriptorProto` protoc-gen-go embeds in a `*.pb.go` (not
+`*_grpc.pb.go`), when no committed `.proto` at the descriptor's name, or
+ending in it, is equivalent under the comparison above: when the `.proto` is
+not committed (grpc-go vendors grpc-proto's generated code, for example), and
+also when every committed copy is stale. Those declarations use the same
+predicates and detail as a committed file, with the `*.pb.go` as subject and
+lineage and the descriptor literal as citation. A repository can then show a
+committed and a generated-only declaration of the same service, under
+different paths and lineages; phebs does not merge them. gRPC Caller Map claim
+1.2.0 (with comparison and operation Impact at 1.2.0, resolver pack 1.8.0)
+binds a client whose descriptor no committed `.proto` matches to that
+generated declaration. The candidate view is `proto-contract-paths-v2`. No
+configuration is involved.
 
 ### Thrift callers through struct fields declared in another file (PHEBS-48)
 

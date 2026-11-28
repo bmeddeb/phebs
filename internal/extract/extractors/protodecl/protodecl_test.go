@@ -262,7 +262,7 @@ message EmptyMessage {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := protodecl.New().Version(), "4.0.0"; got != want {
+	if got, want := protodecl.New().Version(), "5.0.0"; got != want {
 		t.Fatalf("extractor version = %q, want %q", got, want)
 	}
 	for _, fact := range facts {

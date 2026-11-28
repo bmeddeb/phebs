@@ -66,6 +66,32 @@ var extractorImportAllowlist = map[string]bool{
 	// pure parsing over supplied content, recursively constrained by
 	// TestThriftRWModuleImports.
 	"github.com/bmeddeb/phebs/internal/thriftrwmodule": true,
+	// PHEBS-50: protoc-gen-go embedded-descriptor decoding and unlinked
+	// comparison, shared with the resolver catalog, recursively constrained
+	// by TestProtoGoDescriptorImports.
+	"github.com/bmeddeb/phebs/internal/protogodescriptor": true,
+}
+
+var protoGoDescriptorImportAllowlist = map[string]bool{
+	"bytes":         true,
+	"compress/gzip": true,
+	"context":       true,
+	"errors":        true,
+	"fmt":           true,
+	"go/ast":        true,
+	"go/parser":     true,
+	"go/token":      true,
+	"io":            true,
+	"regexp":        true,
+	"slices":        true,
+	"strconv":       true,
+	"strings":       true,
+
+	"github.com/bufbuild/protocompile/parser":        true,
+	"github.com/bufbuild/protocompile/reporter":      true,
+	"google.golang.org/protobuf/proto":               true,
+	"google.golang.org/protobuf/types/descriptorpb":  true,
+	"github.com/bmeddeb/phebs/internal/idlpreflight": true,
 }
 
 var thriftRWModuleImportAllowlist = map[string]bool{
@@ -370,6 +396,21 @@ func TestThriftRWModuleImports(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatalf("scan thriftrw module reader: %v", err)
+	}
+	for _, violation := range violations {
+		t.Error(violation)
+	}
+}
+
+// The protoc-gen-go descriptor reader is shared with the resolver catalog;
+// keep its transitive surface to pure parsing and decoding (PHEBS-50).
+func TestProtoGoDescriptorImports(t *testing.T) {
+	violations, err := scanPureTargets(
+		os.DirFS(".."),
+		[]pureSourceTarget{{dir: "protogodescriptor", allowed: protoGoDescriptorImportAllowlist}},
+	)
+	if err != nil {
+		t.Fatalf("scan protoc-gen-go descriptor reader: %v", err)
 	}
 	for _, violation := range violations {
 		t.Error(violation)

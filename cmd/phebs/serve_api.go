@@ -316,7 +316,7 @@ func releasedOperationImpact(d *serveDeps) bool {
 	if d.releasedDomains["proto-contract"] && d.releasedDomains["grpc-caller"] {
 		declaration, caller := false, false
 		for _, ex := range d.exs {
-			declaration = declaration || ex.Domain() == "proto-contract" && ex.Version() == "4.0.0"
+			declaration = declaration || ex.Domain() == "proto-contract" && ex.Version() == "5.0.0"
 			caller = caller || ex.Domain() == "grpc-caller" && ex.Version() == "1.6.0-released.1"
 		}
 		if declaration && caller {

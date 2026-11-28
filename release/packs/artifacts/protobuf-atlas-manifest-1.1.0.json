@@ -1,0 +1,46 @@
+{
+  "schema": "phebs-extractor-pack-manifest-v1",
+  "pack_id": "phebs.protobuf.contract",
+  "pack_claim_version": "1.1.0",
+  "ticket": "T49.3, PHEBS-50",
+  "qualification": "bounded-integration-tests",
+  "declaration_sources": [
+    "committed .proto files",
+    "protoc-gen-go output (*.pb.go, not *_grpc.pb.go) whose embedded FileDescriptorProto has no equivalent committed .proto at its name or ending in /name: the .proto is not committed, or every committed copy differs (PHEBS-50)"
+  ],
+  "recipe": {
+    "registry": "cmd/phebs packRecipes",
+    "extractors": [
+      "proto-contract@5.0.0"
+    ]
+  },
+  "identity": "File-scoped provisional repository/path declaration lineage (provisional_repo_path_v1_); a descriptor-declared file's lineage is its *.pb.go path. No canonical descriptor or module identity.",
+  "surfaces": {
+    "capability": "contract-atlas",
+    "ui": "/contracts",
+    "http": [
+      "/api/contract_atlas",
+      "/api/contract_atlas/operation"
+    ],
+    "mcp_tools": [
+      "search_contract_operations",
+      "get_contract_operation"
+    ]
+  },
+  "excluded": [
+    "caller evidence",
+    "implementation evidence",
+    "caller comparison",
+    "Contract Impact",
+    "field references",
+    "Thrift declarations",
+    "Kafka",
+    "WIRE verdicts",
+    "cross-file import linking",
+    "deduplication of a committed and a generated-only declaration of the same service",
+    "independent extraction accuracy",
+    "runtime use and retirement safety"
+  ],
+  "limits": "Existing source/parser, candidate, publication, page, detail and citation bounds; decoded descriptors at most 4 MiB; no ceiling widened; no new measured capacity or SLO.",
+  "expiry": "2027-01-15T23:59:59Z"
+}

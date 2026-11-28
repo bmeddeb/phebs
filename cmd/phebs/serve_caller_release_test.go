@@ -17,8 +17,8 @@ import (
 	"github.com/bmeddeb/phebs/internal/packrelease"
 )
 
-// TestCallerMapReleaseArtifactsSignAndLoad uses the shipped claim 1.1.0
-// release artifacts and template (PHEBS-49) with an ephemeral test key. Binary facts are synthetic because go test has no
+// TestCallerMapReleaseArtifactsSignAndLoad uses the shipped claim 1.2.0
+// release artifacts and template (PHEBS-50) with an ephemeral test key. Binary facts are synthetic because go test has no
 // source revision; artifact census, signing, loader and API/MCP assembly are real.
 func TestCallerMapReleaseArtifactsSignAndLoad(t *testing.T) {
 	tmp := t.TempDir()
@@ -29,7 +29,7 @@ func TestCallerMapReleaseArtifactsSignAndLoad(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"caller-map-card-1.1.0.md", "caller-map-manifest-1.1.0.json", "caller-map-validation-1.1.0.json"} {
+	for _, name := range []string{"caller-map-card-1.2.0.md", "caller-map-manifest-1.2.0.json", "caller-map-validation-1.2.0.json"} {
 		raw, err := os.ReadFile(filepath.Join("../../release/packs/artifacts", name))
 		if err != nil {
 			t.Fatal(err)
@@ -94,7 +94,7 @@ func TestCallerMapReleaseArtifactsSignAndLoad(t *testing.T) {
 	}
 	// The startup census must detect artifact movement after signing, rather
 	// than accepting the record's own assertions about its referenced bytes.
-	if err := os.WriteFile(filepath.Join(artifacts, "caller-map-card-1.1.0.md"), []byte("changed claim"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(artifacts, "caller-map-card-1.2.0.md"), []byte("changed claim"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := releasedExtractors(t.Context(), cfg); err == nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/bufbuild/protocompile/ast"
 	"github.com/bufbuild/protocompile/parser"
 	"github.com/bufbuild/protocompile/reporter"
+	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/bmeddeb/phebs/internal/extract/sdk"
 	"github.com/bmeddeb/phebs/internal/idlpreflight"
@@ -25,7 +26,7 @@ import (
 
 const (
 	domain        = "proto-contract"
-	version       = "4.0.0"
+	version       = "5.0.0"
 	schemaVersion = "t17-v1"
 
 	// parser.Parse is in-process and does not accept a context. Preflight the
@@ -46,9 +47,11 @@ func New() sdk.Extractor { return protoDecl{} }
 
 type protoDecl struct{}
 
-func (protoDecl) Domain() string                 { return domain }
-func (protoDecl) Version() string                { return version }
-func (protoDecl) Candidate(filePath string) bool { return strings.HasSuffix(filePath, ".proto") }
+func (protoDecl) Domain() string  { return domain }
+func (protoDecl) Version() string { return version }
+func (protoDecl) Candidate(filePath string) bool {
+	return strings.HasSuffix(filePath, ".proto") || IsEmbeddedDescriptorCandidate(filePath)
+}
 
 // ImplementationRevision is 1 since PHEBS-40: an extension group or a
 // conflicting repeated declaration became a file gap instead of a whole-run
@@ -196,7 +199,11 @@ func collectFileContext(fileNode *ast.FileNode) (string, importContextDetail, er
 		}
 	}
 	sort.Strings(imports)
+	return pkg, importContextOfSorted(imports), nil
+}
 
+// importContextOfSorted digests and bounds a sorted import path list.
+func importContextOfSorted(imports []string) importContextDetail {
 	hash := sha256.New()
 	for _, importPath := range imports {
 		_, _ = fmt.Fprintf(hash, "%d:", len(importPath))
@@ -216,7 +223,7 @@ func collectFileContext(fileNode *ast.FileNode) (string, importContextDetail, er
 		context.Paths = append(context.Paths, importPath)
 		totalBytes += len(importPath)
 	}
-	return pkg, context, nil
+	return context
 }
 
 func buildDeclarationIndex(pkg string, fileNode *ast.FileNode) (declarationIndex, error) {
@@ -398,13 +405,23 @@ func (protoDecl) Extract(ctx context.Context, corpus sdk.Corpus, emit sdk.Emit) 
 	coverage := sdk.Coverage{Protocols: []string{
 		"protobuf", "lineage-provisional-repo-path-v1",
 	}}
+	committed := &committedProtos{
+		parsed: make(map[string]*descriptorpb.FileDescriptorProto),
+		failed: make(map[string]bool),
+	}
+	var generated []string
 	err := corpus.WalkFiles(ctx, func(relPath string) error {
+		if IsEmbeddedDescriptorCandidate(relPath) {
+			generated = append(generated, relPath)
+			return nil
+		}
 		if !strings.HasSuffix(relPath, ".proto") {
 			return nil
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		committed.paths = append(committed.paths, relPath)
 		blob, err := corpus.Read(ctx, relPath)
 		if err != nil {
 			return fmt.Errorf("%s: read: %w", relPath, err)
@@ -425,6 +442,19 @@ func (protoDecl) Extract(ctx context.Context, corpus sdk.Corpus, emit sdk.Emit) 
 		}
 		return nil
 	})
+	if err == nil {
+		// PHEBS-50: an embedded descriptor is a declaration source only after
+		// every committed .proto is known, because an equivalent one governs.
+		sort.Strings(generated)
+		for _, relPath := range generated {
+			unresolved, descriptorErr := descriptorFacts(ctx, corpus, relPath, committed, emit)
+			if descriptorErr != nil {
+				err = fmt.Errorf("%s: %w", relPath, descriptorErr)
+				break
+			}
+			coverage.UnresolvedCount += unresolved
+		}
+	}
 	if err != nil {
 		// Candidate read/parse/tree failures fail the whole staged run. Returning
 		// successful partial coverage would replace known evidence with a subset.

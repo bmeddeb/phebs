@@ -25,7 +25,8 @@ func TestCandidatePoliciesFreezeEnumerationAndRequiredSeparation(t *testing.T) {
 			plane:               candidate.PlaneLocal,
 			maxRecords:          contractMaxRecords,
 			executionMaxRecords: contractMaxRecords,
-			yes:                 []string{"api.proto"}, no: []string{"api.go"},
+			yes:                 []string{"api.proto", "api.pb.go", "gen/echo/echo.pb.go"},
+			no:                  []string{"api.go", "api_grpc.pb.go", "api.pb.gw.go"},
 		},
 		{
 			domain: "grpc-consumer", enumeration: grpcConsumerEnumeration,
@@ -216,5 +217,35 @@ func TestCandidatePoliciesMatchSCIPSourceEligibility(t *testing.T) {
 	}
 	if protoPolicies[0].Enumerate(scipIndexPath) {
 		t.Fatal("typed SCIP input leaked into ordinary source enumeration")
+	}
+}
+
+type retiredEnumerationExtractor struct {
+	unitExtractor
+	enumeration string
+}
+
+func (value retiredEnumerationExtractor) RetiredEnumerationPolicy() string { return value.enumeration }
+
+// TestCandidatePoliciesRetiredProtoContractEnumeration keeps the PHEBS-50
+// seam narrow: only proto-contract-paths-v1 is accepted, and it restores the
+// .proto-only view the retired T42 plans were frozen with.
+func TestCandidatePoliciesRetiredProtoContractEnumeration(t *testing.T) {
+	retired := retiredEnumerationExtractor{
+		unitExtractor: unitExtractor{domain: "proto-contract", version: "1"},
+		enumeration:   "proto-contract-paths-v1",
+	}
+	policies, err := CandidatePolicies([]Extractor{retired})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policies[0].EnumerationPolicy != "proto-contract-paths-v1" ||
+		!policies[0].Enumerate("api.proto") || policies[0].Enumerate("api.pb.go") {
+		t.Fatalf("retired policy = %+v", policies[0])
+	}
+	retired.enumeration = "proto-contract-paths-v0"
+	if _, err := CandidatePolicies([]Extractor{retired}); err == nil ||
+		!strings.Contains(err.Error(), "unknown retired enumeration") {
+		t.Fatalf("unknown retired enumeration error = %v", err)
 	}
 }

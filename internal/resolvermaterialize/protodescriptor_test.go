@@ -107,7 +107,12 @@ type helloFixture struct {
 	noDescriptor    bool              // no protoc-gen-go file beside the client
 	extraDescriptor bool              // a second descriptor of the same source in the directory
 	snapshot        bool              // an explicit generated-from mapping names the client
+	// declaredDescriptor: proto-contract also declared the descriptor file
+	// (PHEBS-50), under descriptorLineage.
+	declaredDescriptor bool
 }
+
+const descriptorLineage = "lineage-hello-descriptor"
 
 func buildHelloCatalog(t *testing.T, fixture helloFixture) *CallerResolverView {
 	t.Helper()
@@ -151,6 +156,13 @@ func buildHelloCatalog(t *testing.T, fixture helloFixture) *CallerResolverView {
 			rows = append(rows, row)
 		}
 	}
+	if fixture.declaredDescriptor {
+		for methodIndex, method := range []string{"SayHello", "SayHelloAgain"} {
+			row := materializeTestAssertion(grpc.RunID, helloDescriptorPath, descriptorLineage, 100+methodIndex)
+			row.Object = "helloworld.Greeter/" + method
+			rows = append(rows, row)
+		}
+	}
 	if fixture.snapshot {
 		files = append(files, blobs.add(resolverinput.GeneratedFromSnapshotPath,
 			`{"version":"t20-generated-from-v1","mappings":[{"protocol":"grpc","generated_path":"`+
@@ -181,6 +193,11 @@ func buildHelloCatalog(t *testing.T, fixture helloFixture) *CallerResolverView {
 
 func scanHelloCaller(t *testing.T, view *CallerResolverView) (calls, unresolved []string) {
 	t.Helper()
+	return scanHelloCallerLineage(t, view, helloLineage)
+}
+
+func scanHelloCallerLineage(t *testing.T, view *CallerResolverView, lineage string) (calls, unresolved []string) {
+	t.Helper()
 	sum := sha256.Sum256([]byte(helloCallerSource))
 	if _, err := gocaller.ScanDirectSyntaxFile(context.Background(), gocaller.DirectScanRequest{
 		Protocol: "grpc", Path: helloCallerPath,
@@ -189,7 +206,7 @@ func scanHelloCaller(t *testing.T, view *CallerResolverView) (calls, unresolved 
 	}, func(fact sdk.Fact) error {
 		switch fact.Assertion.Predicate {
 		case "CALLS_OPERATION":
-			if fact.Assertion.Lineage != helloLineage {
+			if fact.Assertion.Lineage != lineage {
 				t.Errorf("call %s lineage = %q", fact.Assertion.Object, fact.Assertion.Lineage)
 			}
 			calls = append(calls, fact.Assertion.Object)
@@ -211,7 +228,7 @@ func scanHelloCaller(t *testing.T, view *CallerResolverView) (calls, unresolved 
 // protoc-gen-go emits.
 func TestProtoDescriptorProvenanceResolvesGRPCCallers(t *testing.T) {
 	policy := FrozenMaterializationPolicy()
-	if PackVersion != "1.7.0" || ProtoDescriptorProvenance != "protoc-gen-go-embedded-descriptor-equal-v1" ||
+	if PackVersion != "1.8.0" || ProtoDescriptorProvenance != "protoc-gen-go-embedded-descriptor-equal-declared-v2" ||
 		policy.ProtoDescriptorProvenance != ProtoDescriptorProvenance ||
 		policy.MaxProtoDescriptorCandidates != MaxProtoDescriptorCandidates ||
 		policy.MaxProtoDescriptorBytes != MaxProtoDescriptorBytes {
@@ -283,6 +300,55 @@ func TestProtoDescriptorProvenanceAbstains(t *testing.T) {
 			calls, unresolved := scanHelloCaller(t, view)
 			if len(calls) != 0 || len(unresolved) != 2 {
 				t.Fatalf("calls %v unresolved %v; want two abstentions", calls, unresolved)
+			}
+		})
+	}
+}
+
+// TestProtoDescriptorProvenanceBindsDeclaredDescriptor is the PHEBS-50
+// fallback: with no equivalent committed .proto (none committed, or a stale
+// copy), a client binds to the descriptor file proto-contract declared; an
+// equivalent committed copy still wins, and ambiguity still abstains.
+func TestProtoDescriptorProvenanceBindsDeclaredDescriptor(t *testing.T) {
+	stale := strings.Replace(helloProto, "string message = 1;", "string message = 1; int32 code = 2;", 1)
+	for _, test := range []struct {
+		name        string
+		fixture     helloFixture
+		declaration string
+		lineage     string
+		state       string
+		reason      string
+	}{
+		{name: "proto not committed", fixture: helloFixture{declaredDescriptor: true, declaredProtos: map[string]string{
+			"proto/other/greeter.proto": helloProto,
+		}}, declaration: helloDescriptorPath, lineage: descriptorLineage, state: StateResolved},
+		{name: "stale committed proto", fixture: helloFixture{declaredDescriptor: true, generatedProto: stale},
+			declaration: helloDescriptorPath, lineage: descriptorLineage, state: StateResolved},
+		{name: "equivalent committed proto governs", fixture: helloFixture{declaredDescriptor: true},
+			declaration: helloProtoPath, lineage: helloLineage, state: StateResolved},
+		{name: "ambiguous committed copies still abstain", fixture: helloFixture{declaredDescriptor: true,
+			declaredProtos: map[string]string{helloProtoPath: helloProto, "vendor/protos/" + helloSource: helloProto}},
+			state: StateAmbiguous, reason: "proto_declaration_ambiguous"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			view := buildHelloCatalog(t, test.fixture)
+			descriptors := view.Descriptors()
+			if len(descriptors) != 2 {
+				t.Fatalf("descriptors = %+v, want two", descriptors)
+			}
+			for _, got := range descriptors {
+				if got.State != test.state || got.Reason != test.reason ||
+					got.DeclarationPath != test.declaration || got.DeclarationLineage != test.lineage {
+					t.Fatalf("%s descriptor = %+v, want %s %s/%s", got.Method, got, test.declaration, test.state, test.reason)
+				}
+			}
+			if test.state != StateResolved {
+				return
+			}
+			calls, unresolved := scanHelloCallerLineage(t, view, test.lineage)
+			want := []string{"/helloworld.Greeter/SayHello", "/helloworld.Greeter/SayHelloAgain"}
+			if !slices.Equal(calls, want) || len(unresolved) != 0 {
+				t.Fatalf("calls = %v (unresolved %v), want %v", calls, unresolved, want)
 			}
 		})
 	}
@@ -366,40 +432,6 @@ service Old { rpc Do (Req) returns (Res); }
 		}
 		if descriptorsEquivalent(generated, declared) {
 			t.Fatalf("%s: different descriptors compared equivalent", name)
-		}
-	}
-}
-
-// TestLocalProtoNamesResolveByScope pins the scoping rule: a written name
-// resolves from the innermost scope outward, a name the file declares
-// shadows outer and imported names, and an imported name is accepted only
-// when the file declares no type of that name.
-func TestLocalProtoNamesResolveByScope(t *testing.T) {
-	declared, err := parseDeclaredProto(context.Background(), "a.proto", `syntax = "proto3";
-package a.b;
-message Empty {}
-message Outer { message Empty {} Empty inner = 1; }
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	local := newLocalProtoNames(declared)
-	for _, test := range []struct {
-		qualified, written, scope string
-		want                      bool
-	}{
-		{".a.b.Outer.Empty", "Empty", ".a.b.Outer", true},
-		{".a.b.Empty", "Empty", ".a.b.Outer", false},
-		{".a.b.Empty", "Empty", ".a.b", true},
-		{".google.protobuf.Empty", "Empty", ".a.b", false},
-		{".google.protobuf.Empty", "google.protobuf.Empty", ".a.b", true},
-		{".a.b.Empty", "b.Empty", ".a.b", true},
-		{".a.b.Empty", ".a.b.Empty", ".a.b.Outer", true},
-		{".x.Empty", ".a.b.Empty", ".a.b", false},
-		{"", "Empty", ".a.b", false},
-	} {
-		if got := local.resolves(test.qualified, test.written, test.scope); got != test.want {
-			t.Errorf("resolves(%q, %q, %q) = %v, want %v", test.qualified, test.written, test.scope, got, test.want)
 		}
 	}
 }

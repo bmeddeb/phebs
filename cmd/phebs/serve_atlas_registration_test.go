@@ -19,8 +19,8 @@ func TestProtobufAtlasReleasedAdmission(t *testing.T) {
 	if !bound {
 		t.Fatal("protobuf Atlas recipe is not bound")
 	}
-	if extractors := recipe(); len(extractors) != 1 || extractors[0].Domain() != "proto-contract" || extractors[0].Version() != "4.0.0" {
-		t.Fatalf("protobuf Atlas must admit only proto-contract@4.0.0: %v", extractors)
+	if extractors := recipe(); len(extractors) != 1 || extractors[0].Domain() != "proto-contract" || extractors[0].Version() != "5.0.0" {
+		t.Fatalf("protobuf Atlas must admit only proto-contract@5.0.0: %v", extractors)
 	}
 	for _, test := range []struct {
 		name        string
