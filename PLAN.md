@@ -20129,3 +20129,89 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       698 ms and 673 ms for the cadence pair on `v0.3.15`.
     - Receipts are in `~/phebs-instance/receipts/phebs49-2026-11-28/` on
       `dave`.
+
+- **2026-11-28 — PHEBS-50: declare protobuf contracts from the protoc-gen-go embedded descriptor when no equivalent `.proto` is committed (Ben chose option B, lineage option 1).**
+  Goal: give the generated-only and stale-generated gRPC services real
+  repositories ship a declaration their callers can bind to. After PHEBS-49,
+  grpc-go's 12 services vendored from grpc-proto have no committed `.proto`,
+  and microservices-demo's genproto embeds a descriptor no committed
+  `demo.proto` matches, so their clients stay unbound. Options were (A)
+  declare from the descriptor only when no `.proto` is committed at its
+  name, (B) also when every committed copy is stale, and (C) leave as is.
+  Ben chose B. The option text first said the declarations would get "a
+  prefix-disjoint lineage family like PHEBS-47"; that was wrong (PHEBS-47
+  reused `provisional_repo_path_v1_` over the generated `.go` path). The
+  correction went to Kite, and Ben then chose (1) the PHEBS-47 precedent over
+  (2) a new prefix family.
+  - **Rule.** `proto-contract` 5.0.0 also reads every `*.pb.go` (not
+    `*_grpc.pb.go`) in its candidate view, after every committed `.proto` is
+    known. Top-level protoc-gen-go descriptor literals (`file_*_rawDesc`, or
+    the legacy gzipped `fileDescriptor_*`) are decoded within 4 MiB. A
+    descriptor named S is declared unless a committed `.proto` at S, or
+    ending in `/S`, parses without linking to an equivalent descriptor under
+    the PHEBS-49 comparison. A committed copy that does not parse governs, so
+    nothing is declared over a file phebs cannot compare.
+  - **Facts.** The same predicates, objects and detail schemas as a committed
+    file (`DECLARES_SERVICE`, `DECLARES_OPERATION`, `DECLARES_MESSAGE`,
+    `DECLARES_FIELD`, `DECLARES_EXTENSION`), under rules
+    `proto-descriptor-*-v1`. Subject is the `*.pb.go`, lineage is
+    `provisional_repo_path_v1_` over the `*.pb.go` path, and every citation
+    is the descriptor literal's bytes. Map entries become map shapes, oneofs
+    and proto3 `optional` follow the committed-source cardinality rule, a
+    name the descriptor itself declares is `same_file`, and every other
+    reference stays unresolved with the import context, as in a committed
+    file. A literal that does not decode, an extension group, or a
+    conflicting repeated identity is one explicit file gap.
+  - **Callers.** The PHEBS-49 rule falls back to the descriptor file as the
+    declaration when it ends in `proto_declaration_not_declared` or
+    `proto_descriptor_mismatch` and `proto-contract` declared that file.
+    Ambiguity, a missing or duplicated descriptor, or a missing operation
+    still abstain. An equivalent committed `.proto` still wins.
+  - **Duplicates.** When a committed `.proto` is stale, both it and the
+    generated declaration are declared, under different paths and lineages,
+    and are neither merged nor ranked. The cards say so.
+  - **Versions.** `proto-contract` 5.0.0, candidate view
+    `proto-contract-paths-v2`, resolver pack 1.8.0 (policy
+    `protoc-gen-go-embedded-descriptor-equal-declared-v2`). Protobuf Atlas
+    claim 1.1.0; gRPC Caller Map, comparison and operation Impact claims
+    1.2.0, with new cards, manifests and validation; older artifacts keep
+    their bytes. The descriptor decoder and comparison move to
+    `internal/protogodescriptor`, shared by the extractor and the resolver
+    catalog and pure-reader allowlisted.
+  - **Expected effect (measured with the real extractor over the mirrored
+    repositories before release).** grpc-go declares 22 generated-only
+    files (health, reflection v1 and v1alpha, channelz, grpclb, RLS, ALTS
+    handshaker, binary log, autosharding and the interop `grpc_testing`
+    services), with no gap. microservices-demo declares its 4 stale
+    `genproto/demo.pb.go` copies (9 services and 15 operations each).
+    cadence and `github.com/bmeddeb/phebs` declare nothing: every descriptor
+    there is governed by an equivalent committed `.proto`, and none by a
+    parse failure.
+  - **Not established.** No precision, recall, completeness or scale claim.
+    No canonical descriptor identity, import linking or deduplication.
+    Governance is decided within one extraction partition: a repository
+    whose candidate view exceeds one 2,048-file execution partition may
+    declare a generated file whose equivalent `.proto` sits in another
+    partition. This is the same limit PHEBS-47's committed-`.thrift` check
+    has. The mirrored repositories have at most 45 candidates. No other
+    generators' descriptors are read.
+  - **Retired T42 harness.** The frozen T42.1 combined-scale profile and its
+    retained, digest-pinned plans were measured with the production
+    `proto-contract` view of their time (`.proto` only, 10,000 candidates).
+    Its synthetic fixture also has 1,000 `types.pb.go` files with no
+    descriptor. `spike/t421` now builds its plans and production replays
+    with that freeze-time enumeration (`proto-contract-paths-v1`), through a
+    harness wrapper. The wrapper uses a narrow `extract` seam that accepts
+    only that one retired enumeration and that no runtime extractor
+    implements. The historical plans keep their bytes. The T42 ceremonies are retired (MED-497), so no
+    live measurement depends on it. The T41.10 target-shape test likewise
+    counts the frozen t411 target with the `.proto`-only predicate. Its live
+    author harness, run only by explicit command, still uses the production
+    view and would need a re-frozen target if it were ever run again.
+  - **Steady-state cost.** Per `proto-contract` extraction run only: one
+    blob read per `*.pb.go` candidate, a Go syntax parse of the files that
+    contain a descriptor literal name, and at most one unlinked parse per
+    committed `.proto` a descriptor names. Resolver catalog cost is
+    unchanged apart from one map lookup per abstaining client. Every
+    repository re-extracts `proto-contract` and re-materializes its catalog
+    once for the new versions. Nothing per query or sync tick.
