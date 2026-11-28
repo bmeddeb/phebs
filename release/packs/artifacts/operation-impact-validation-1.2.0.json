@@ -1,0 +1,177 @@
+{
+ "schema": "phebs-final-release-validation-v1",
+ "pack_id": "phebs.contract.impact.operation",
+ "pack_claim_version": "1.2.0",
+ "source_commit": "7900771359787f8679ac513648bbf8b190c3bd1e",
+ "binary_digest": "sha256:357626361506dc070c0282ba1259ca33322ccf673c9a2090cbdc36ac5de44865",
+ "binary_digest_scope": "CGO_ENABLED=0 go build -trimpath ./cmd/phebs at source_commit with go1.26.5 linux/amd64 on the test host; the released runtime is bound separately by its signed record.",
+ "qualification_artifact_id": null,
+ "qualification": "bounded-integration-tests (Ben's 2026-11-08 acceptance rule); no blind-label round",
+ "historical_measurement_scope": "No new truth population. Operation Impact pages the same declaration-bound caller rows; claim 1.2.0 adds rows bound to a declared descriptor.",
+ "current_checks": [
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/extract/extractors/gocaller",
+    "-count=1",
+    "-timeout=180s"
+   ],
+   "pid": 3401254,
+   "actual_wait": 0,
+   "seconds": 0.8542790412902832,
+   "tests_passed": 23,
+   "tests_skipped": 0,
+   "log_sha256": "68a27194cd054bf2bdd83ea64a606c82fc2a47ac1685bbe431e4222ddea528f7"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/extract/extractors/protodecl",
+    "-count=1",
+    "-timeout=180s"
+   ],
+   "pid": 3401332,
+   "actual_wait": 0,
+   "seconds": 0.8342361450195312,
+   "tests_passed": 55,
+   "tests_skipped": 0,
+   "log_sha256": "d41f1e9f14fb9bad50a516ba2b8d4758faa07e2333a8186d9c8dc480c55d1034"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/protogodescriptor",
+    "-count=1",
+    "-timeout=60s"
+   ],
+   "pid": 3401404,
+   "actual_wait": 0,
+   "seconds": 0.21488642692565918,
+   "tests_passed": 1,
+   "tests_skipped": 0,
+   "log_sha256": "89529e44cd261d78a092dd2507a1697caf8b8ca8e8030db49141f59f8124c396"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/extract",
+    "-count=1",
+    "-timeout=600s",
+    "-run",
+    "^Test(.*Candidate.*|.*Imports.*|Pure.*|EvidencePartition.*)$"
+   ],
+   "pid": 3401460,
+   "actual_wait": 0,
+   "seconds": 1.4868032932281494,
+   "tests_passed": 87,
+   "tests_skipped": 0,
+   "log_sha256": "5015aaa69e9124bbbc2e3bd26491c09a30da5ad6135cb3d56dd6db4b8d66def7"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/resolvermaterialize",
+    "-count=1",
+    "-timeout=300s"
+   ],
+   "pid": 3401881,
+   "actual_wait": 0,
+   "seconds": 5.109597682952881,
+   "tests_passed": 211,
+   "tests_skipped": 0,
+   "log_sha256": "46b74adecc93c62dce4e8a9b46ca1a89f58dc8d92d71105c84d889a2efe08b1f"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/callerexecute",
+    "-count=1",
+    "-timeout=600s"
+   ],
+   "pid": 3402361,
+   "actual_wait": 0,
+   "seconds": 1.2967901229858398,
+   "tests_passed": 127,
+   "tests_skipped": 1,
+   "log_sha256": "741270d9c8beeb25fc7cdd693f4d6585ad3cc2e1b8bffec129ae2f14415f17d5"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./cmd/phebs",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(Thrift.*|.*Atlas.*|CallerMap(PackIdentityAndRecipeFrozen|Released.*|Discovery.*|Ordinary.*|Registration.*)|CallerComparisonReleasedAdmission|OperationImpact.*|ChangeImpactReleasedAdmission|ReleasedExtractors.*|StartupAdmissionAndDiscoveryMatrix|MergeExtractorsReleasedGovernsDomain|ReleaseLoadBindingsForDerivesEveryField|SignReleaseDerivesBindingsAndSelfVerifies|EvidenceExtractors.*)$"
+   ],
+   "pid": 3402433,
+   "actual_wait": 0,
+   "seconds": 5.923509359359741,
+   "tests_passed": 218,
+   "tests_skipped": 0,
+   "log_sha256": "7c6c847fcd77cd595c62dc265f651085bb4e6f3ac0b80ad7b889638e52cc9ebf"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/api",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(.*Thrift.*|.*Catalog.*|Exact(Thrift)?CallerMap.*|.*CallerComparison.*|.*OperationImpact.*)$"
+   ],
+   "pid": 3402505,
+   "actual_wait": 0,
+   "seconds": 7.413334608078003,
+   "tests_passed": 195,
+   "tests_skipped": 0,
+   "log_sha256": "ab0eeb5b6261f45cc87bebb6e575083a563c9e2198774309a07511af06fda642"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/packrelease",
+    "-count=1",
+    "-timeout=90s"
+   ],
+   "pid": 3403266,
+   "actual_wait": 0,
+   "seconds": 0.36266422271728516,
+   "tests_passed": 106,
+   "tests_skipped": 0,
+   "log_sha256": "56ae96777dcac93aede7546ab87911297c60319b84ce8ef0e6ea7d5ca0b31090"
+  }
+ ],
+ "build_receipt": "receipts/final-build-result.json; receipts/build-metadata.txt",
+ "review": {
+  "source": "PHEBS-50 moves phebs.contract.impact.operation to claim 1.2.0: proto-contract 5.0.0 also declares the FileDescriptorProto protoc-gen-go embeds in a *.pb.go (not *_grpc.pb.go) when no committed .proto at its name, or ending in it, parses unlinked to an equivalent descriptor (none committed, or every copy stale); subject and lineage (provisional_repo_path_v1_) are the *.pb.go, citations are the descriptor literal's bytes, and an undecodable literal or extension group is one file gap. The resolver catalog (pack 1.8.0, protoc-gen-go-embedded-descriptor-equal-declared-v2) then binds a client whose descriptor no committed .proto matches to that declaration; an equivalent committed .proto still wins and ambiguity still abstains.",
+  "evidence": "A differential test: for a rich proto3 file (maps, oneofs, proto3 optional, nested enums, imported and absolute references, extensions, streaming) and a proto2 file (required, groups, oneofs), in both literal forms, the descriptor declares exactly the predicates, objects and shapes the committed source does. Governance: an equivalent copy governs, a stale copy does not (both declared), one equivalent copy among several governs, a copy at another source path does not, an unparseable copy governs. Gaps for an undecodable literal and an extension group. The candidate predicates agree. Resolver: callers bind to the declared descriptor when the .proto is not committed or is stale, an equivalent committed .proto still wins, ambiguous copies still abstain, and removing the fallback fails the test. Run once with the real extractor over the mirrored repositories: grpc-go declares 22 generated-only files with no gap, microservices-demo its 4 stale genproto copies, cadence and phebs none (every descriptor governed by an equivalent committed .proto).",
+  "security": "Existing Atlas, Caller Map, comparison, report and citation fences retained; the reader decodes only candidate-view blobs, bounds each decoded descriptor at 4 MiB, preflights committed .proto files before parsing, and is pure-reader allowlisted.",
+  "steady_state_cost": "Per proto-contract extraction run only: one blob read per *.pb.go candidate, a Go syntax parse of files containing a descriptor literal name, and at most one unlinked parse per committed .proto a descriptor names. Resolver catalog cost unchanged apart from one map lookup per abstaining client. Every repository re-extracts proto-contract and re-materializes its catalog once. Nothing per query or sync tick."
+ },
+ "not_established": [
+  "Precision, recall, completeness, runtime use, safe retirement, scale or latency/throughput SLO",
+  "Canonical descriptor identity, import linking, or deduplication of a committed and a generated-only declaration of the same service",
+  "Governance across extraction partitions: a candidate view over one 2,048-file execution partition may declare a generated file whose equivalent .proto is in another partition",
+  "YARPC, Connect and other non-gRPC protobuf clients; gRPC calls through struct fields declared in another file"
+ ],
+ "expires_at": "2027-01-16T23:59:59Z"
+}
