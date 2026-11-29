@@ -57,7 +57,10 @@ func (protoDecl) Candidate(filePath string) bool {
 // conflicting repeated declaration became a file gap instead of a whole-run
 // refusal. Every file the earlier revision accepted yields identical facts;
 // the revision makes refused generations re-extract once at their head.
-func (protoDecl) ImplementationRevision() uint32 { return 1 }
+// Revision 2 (PHEBS-50, v0.3.18): 5.0.0 emitted a generated file's facts after
+// reading its stale committed .proto, which the run sink refuses, so the
+// partition refused at evidence staging. Accepted runs are unchanged.
+func (protoDecl) ImplementationRevision() uint32 { return 2 }
 
 const (
 	// gapPredicate is the file-level explicit gap (PHEBS-40). A gapped file

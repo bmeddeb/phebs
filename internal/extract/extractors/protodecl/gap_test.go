@@ -179,8 +179,8 @@ extend Base { map<string, string> m = 100; }`,
 
 func TestProtoDeclImplementationRevision(t *testing.T) {
 	revisioner, ok := protodecl.New().(sdk.ImplementationRevisioner)
-	if !ok || revisioner.ImplementationRevision() != 1 {
-		t.Fatal("protodecl must declare implementation revision 1 (PHEBS-40)")
+	if !ok || revisioner.ImplementationRevision() != 2 {
+		t.Fatal("protodecl must declare implementation revision 2 (PHEBS-40, then the PHEBS-50 staging fix)")
 	}
 	if protodecl.New().Version() != "5.0.0" {
 		t.Fatal("the signed recipes bind proto-contract@5.0.0 (PHEBS-50); the version must not move")

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -102,10 +103,30 @@ func (c memoryCorpus) Read(_ context.Context, filePath string) (sdk.Blob, error)
 	return sdk.Blob{Content: content, Digest: "sha256:" + hex.EncodeToString(digest[:])}, nil
 }
 
+// currentReadCorpus remembers the last file read, as the production run sink
+// does: it accepts a fact only when it cites the file read last.
+type currentReadCorpus struct {
+	memoryCorpus
+	path, digest *string
+}
+
+func (c currentReadCorpus) Read(ctx context.Context, filePath string) (sdk.Blob, error) {
+	blob, err := c.memoryCorpus.Read(ctx, filePath)
+	if err == nil {
+		*c.path, *c.digest = filePath, blob.Digest
+	}
+	return blob, err
+}
+
 func extractFacts(t *testing.T, corpus memoryCorpus) ([]sdk.Fact, sdk.Coverage, error) {
 	t.Helper()
 	var facts []sdk.Fact
-	coverage, err := protodecl.New().Extract(context.Background(), corpus, func(fact sdk.Fact) error {
+	var path, digest string
+	current := currentReadCorpus{memoryCorpus: corpus, path: &path, digest: &digest}
+	coverage, err := protodecl.New().Extract(context.Background(), current, func(fact sdk.Fact) error {
+		if fact.Path != path || fact.Atom.BlobDigest != digest {
+			return fmt.Errorf("fact %q does not cite the current read %q", fact.Path, path)
+		}
 		facts = append(facts, fact)
 		return nil
 	})

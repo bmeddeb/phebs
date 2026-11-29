@@ -46,6 +46,9 @@ type committedProtos struct {
 	paths  []string
 	parsed map[string]*descriptorpb.FileDescriptorProto
 	failed map[string]bool
+	// read records that a governance check read a committed file, which
+	// moves the corpus's current read away from the generated file.
+	read bool
 }
 
 func (committed *committedProtos) governs(
@@ -64,6 +67,7 @@ func (committed *committedProtos) governs(
 			if err != nil {
 				return false, fmt.Errorf("%s: read: %w", protoPath, err)
 			}
+			committed.read = true
 			declared, err = protogodescriptor.ParseDeclared(ctx, protoPath, blob.Content)
 			if err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
@@ -114,6 +118,23 @@ func descriptorFacts(
 		relPath: relPath, blob: blob, role: role,
 		lineage: lineageID(corpus.RepoName(), relPath),
 	}
+	// The run sink accepts a fact only for the file read last. A governance
+	// check may read a committed .proto in between, so the generated file is
+	// read again (same bytes, or the run fails) before anything is emitted.
+	committed.read = false
+	emitCurrent := func(fact sdk.Fact) error {
+		if committed.read {
+			again, err := corpus.Read(ctx, relPath)
+			if err != nil {
+				return fmt.Errorf("read: %w", err)
+			}
+			if again.Digest != blob.Digest {
+				return errors.New("generated file changed during extraction")
+			}
+			committed.read = false
+		}
+		return emit(fact)
+	}
 	for _, entry := range embedded {
 		governed, err := committed.governs(ctx, corpus, entry.Descriptor)
 		if err != nil {
@@ -131,15 +152,15 @@ func descriptorFacts(
 				reason = gapExtensionGroup
 			}
 			return 1, emitDescriptorGap(relPath, blob, role, reason,
-				entry.StartByte, entry.EndByte, entry.StartLine, entry.EndLine, emit)
+				entry.StartByte, entry.EndByte, entry.StartLine, entry.EndLine, emitCurrent)
 		}
 	}
 	if reason, at, conflict := findDeclarationConflict(builder.pending); conflict {
 		return 1, emitDescriptorGap(relPath, blob, role, reason,
-			at.Atom.StartByte, at.Atom.EndByte, at.StartLine, at.EndLine, emit)
+			at.Atom.StartByte, at.Atom.EndByte, at.StartLine, at.EndLine, emitCurrent)
 	}
 	for _, fact := range builder.pending {
-		if err := emit(fact); err != nil {
+		if err := emitCurrent(fact); err != nil {
 			return 0, err
 		}
 	}
