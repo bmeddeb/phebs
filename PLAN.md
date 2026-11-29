@@ -20250,3 +20250,30 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       a committed copy was parsed for its governance check and the file
       then declares or gaps. The revision bump re-extracts every repository
       once on upgrade, as with PHEBS-37.
+  - **Verified (2026-11-29).** The gates passed on `f962b0ee` (`ci-static`
+    73 s, `ci-go` 4216 s, `ci-race` 993 s) with no failure. `v0.3.18` was
+    published from it (runtime sha256 `787dfc29…`) and installed on `dave`
+    over `v0.3.17` with no configuration change; the `v0.3.17` release notes
+    now say it is superseded.
+    - microservices-demo publishes again: 8 `proto-contract` partitions
+      completed and none refused. Its Atlas has 126 operations: 66
+      committed (with `src/paymentservice/proto/grpc/health/v1/health.proto`
+      back) plus 15 for each of the four `genproto/demo.pb.go`, as in the
+      local replay. The Caller Map answers every operation. It covers the
+      same 20 call sites as `v0.3.16`; 19 are now `resolved_caller` by
+      `syntax`, and 8 rows stay unresolved abstentions. (`v0.3.16` listed
+      85 rows, all unresolved and repeated across duplicate declarations.)
+    - grpc-go keeps its `v0.3.17` gains (64 operations; 136 rows, 108
+      resolved). cadence, yarpc-go, gohive, t2114 and
+      `github.com/bmeddeb/phebs` caller snapshots are byte-identical to
+      `v0.3.17`; 11 of 12 observation generations are unchanged
+      (`github.com/bmeddeb/phebs` moved because main was pushed). No panic;
+      every job ended `success`.
+    - Eight partition reports say `outcome: failed`, `failure_class: other`.
+      All belong to the `github.com/bmeddeb/phebs` generation for the
+      previous commit, superseded when `dave` synced the pushed head
+      mid-run; the lease fence stopped it and the newer generation
+      completed. The three scip field refusals (`unsupported_input`) are the
+      same as on `v0.3.17`. Receipts are in
+      `~/phebs-instance/receipts/phebs50-2026-11-28/` on `dave`
+      (`SUMMARY-v0.3.18.md`).

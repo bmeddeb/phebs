@@ -21415,6 +21415,39 @@ PHEBS-47-style declaration taken from the embedded `FileDescriptorProto` would
 cover them; it needs Ben's decision, new Protobuf Contract Atlas and gRPC
 caller claim versions, and its own `dave` before/after.
 
+*PHEBS-50 closed (2026-11-29; Ben chose option B, lineage option 1):* [`v0.3.18`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.18)
+was published from `f962b0ee` and installed on `dave`. `proto-contract` 5.0.0
+also declares services, RPCs, messages, fields and extensions from the
+`FileDescriptorProto` protoc-gen-go embeds in each generated `.pb.go` when no
+committed `.proto` at its source path is equivalent; an equivalent committed
+copy governs, and a stale one is served beside the generated declaration.
+gRPC callers bind to it (resolver pack 1.8.0); Protobuf Contract Atlas claim
+1.1.0 and gRPC caller claims 1.2.0. `v0.3.17` shipped this but refused
+microservices-demo's partition at evidence staging (a stale copy's governance
+read broke the run sink's current-read rule); `v0.3.18` fixes it at protodecl
+implementation revision 2. On `dave`, grpc-go went from 18 to 64 operations
+and from 56 to 108 resolved callers; microservices-demo went from 66 to 126
+operations and from 0 to 19 resolved call sites of 20; the Thrift
+repositories, t2114 and phebs are byte-identical. See the 2026-11-28 and
+2026-11-29 PHEBS-50 ADRs in `PLAN.md`. Receipts are in
+`~/phebs-instance/receipts/phebs50-2026-11-28/` on `dave`.
+
+*Follow-up (not started): T41.10 live harness re-freeze.* The spike baselines
+moved to `proto-contract` 5.0.0 with the frozen T42 views kept; the live
+harness frozen against 4.0.0 output needs its own re-freeze against 5.0.0.
+
+*Follow-up (not started): governance across partitions.* Whether a committed
+`.proto` governs a generated descriptor is decided within one extraction
+partition (2,048 files). A repository whose committed copy and generated file
+fall in different partitions declares both. Deciding it repository-wide needs
+a cross-partition design and Ben's decision.
+
+*Follow-up (not started): classify superseded partitions.* A partition whose
+generation is superseded mid-run (for example when the repository syncs a new
+head) reports `outcome: failed` with `failure_class: other`. A distinct
+`superseded` class would keep it out of failure triage; it changes the timing
+report schema.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the
