@@ -20329,3 +20329,27 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     during extraction, and nothing per query, sync or tick. The revision
     bump re-extracts `thrift-contract` once for every repository on upgrade.
     Atlas serves 520 more operations for gohive.
+  - **Verified (2026-11-29).** The gates passed on `09736dbf` (`ci-static`
+    42 s, `ci-go` 4213 s, `ci-race` 967 s) with no failure. `v0.3.19` was
+    published from it (runtime sha256 `a5ed7879…`) and installed on `dave`
+    over `v0.3.18` with no configuration change.
+    - gohive's Atlas went from 72 to 592 operations. Both
+      `hive_metastore.thrift` copies declare ThriftHiveMetastore with
+      `extends fb303.FacebookService` and 260 operations; `drop_dataconnector`
+      is the one withheld in each, as measured before release. gohive's 102
+      caller rows (42 resolved) are byte-identical and the new operations
+      have none: the Caller Map gains nothing, as expected.
+    - Every other repository's caller snapshot is byte-identical to
+      `v0.3.18`, and its Atlas items differ only in `run_id` from the
+      revision-2 re-extraction (`github.com/bmeddeb/phebs` also moved
+      assertion ids and its observation digest because main was pushed).
+      Run dispositions are unchanged, all ten `thrift-contract` partitions
+      completed, there was no panic, and the three scip field refusals are
+      the same as on `v0.3.18`.
+    - No read on `dave` lists the gap fact itself:
+      `/api/evidence?domain=thrift-contract` exceeds its result bound. The
+      operation scope shows as the one missing operation per copy; the
+      fact's shape is covered by `operationgap_test.go` and the 1.2.0
+      validation artifact. Receipts are in
+      `~/phebs-instance/receipts/phebs52-2026-11-29/` on `dave`
+      (`SUMMARY.md`).

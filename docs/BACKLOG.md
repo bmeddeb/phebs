@@ -21463,6 +21463,21 @@ head) reports `outcome: failed` with `failure_class: other`. A distinct
 `superseded` class would keep it out of failure triage; it changes the timing
 report schema.
 
+*PHEBS-52 closed (2026-11-29; Ben chose option 1 on PHEBS-51):* [`v0.3.19`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.19)
+was published from `09736dbf` and installed on `dave`. An implicit or
+out-of-range field ID in a function's parameters or throws clause now gaps
+that one operation (`thrift-operation-gap-v1`) instead of its whole `.thrift`
+file; struct, union and exception fields and duplicate functions still gap the
+file. `thriftdecl` stays 1.2.0 at implementation revision 2, and the Thrift
+Contract Atlas claim is 1.2.0. On `dave`, gohive went from 72 to 592
+operations: ThriftHiveMetastore and its `extends` in both copies of
+`hive_metastore.thrift`, 260 of 261 operations each. Every existing caller row
+in every repository is byte-identical; binding gohive's
+`ThriftHiveMetastoreClient` calls still needs `hive_metastore.go` (6.05 MB)
+parsed, which is PHEBS-51 and Ben's option 2. See the 2026-11-29 PHEBS-52 ADR
+in `PLAN.md`. Receipts are in `~/phebs-instance/receipts/phebs52-2026-11-29/`
+on `dave`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the
