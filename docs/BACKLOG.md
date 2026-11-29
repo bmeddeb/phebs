@@ -21478,6 +21478,20 @@ parsed, which is PHEBS-51 and Ben's option 2. See the 2026-11-29 PHEBS-52 ADR
 in `PLAN.md`. Receipts are in `~/phebs-instance/receipts/phebs52-2026-11-29/`
 on `dave`.
 
+*PHEBS-53 dropped (2026-11-29; Ben chose option A):* the follow-up "gRPC
+callers through cross-file struct fields" was measured before building and
+gains nothing on `dave`, so nothing was built. A scan of each repository's HEAD
+found 7 struct fields typed as a generated gRPC client in grpc-go and none in
+microservices-demo, `github.com/bmeddeb/phebs` or t2114. grpc-go's 11 calls
+through them use a struct declared in the same file, which the scanner already
+follows; none uses a struct declared in another file of the same package. The
+pattern that does exist is cross-package: `internal/stubserver.StubServer`
+declares `Client testgrpc.TestServiceClient`, and about 204 `.Client.Method(`
+sites in 36 grpc-go files call through it, 35 of them `_test.go` files that
+import `internal/stubserver`. Binding those (option B: a typed-receiver rule
+across packages and new gRPC caller claims) would add test-role rows on
+`grpc.testing.TestService` only, and needs its own decision.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the
