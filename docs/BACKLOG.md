@@ -21499,6 +21499,16 @@ already moved to another generation reports `failure_class: superseded`
 generation, including a lost lease, stays `other`. See the 2026-11-29
 PHEBS-54 ADR in `PLAN.md`.
 
+*PHEBS-54 closed (2026-11-29):* [`v0.3.20`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.20)
+was published from `2df34d40` and installed on `dave`. A failed extraction
+partition whose repository schedule has already moved to another generation now
+reports `failure_class: superseded` (partition timing schema v4) instead of
+`other`; a failure on the current generation, including a lost lease, stays
+`other`. On `dave` every caller snapshot and Atlas item is unchanged apart from
+run ids, and timing reports use v4. The gates for this release ran on `maria`.
+See the 2026-11-29 PHEBS-54 ADR in `PLAN.md`. Receipts are in
+`~/phebs-instance/receipts/phebs54-2026-11-29/` on `dave`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the

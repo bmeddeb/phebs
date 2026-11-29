@@ -20384,3 +20384,19 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     it needs a push during an extraction of the same repository.
   - **Steady-state cost.** One schedule read per failed attempt whose class
     would be `other`; nothing on success, per query or per sync tick.
+  - **Verified (2026-11-29).** The gates passed on `2df34d40` on `maria`, a
+    second Linux amd64 gate host with the pinned Go, golangci-lint and
+    SurrealDB and a private lint cache (`ci-static` 153 s, `ci-go` 4266 s,
+    `ci-race` 957 s). `v0.3.20` was published from it (runtime sha256
+    `8c0090e1…`) and installed on `dave` over `v0.3.19` with no
+    configuration change.
+    - Every repository's caller snapshot is byte-identical to `v0.3.19`, and
+      Atlas items differ only in `run_id` (`github.com/bmeddeb/phebs` also
+      moved commit-bound ids because main was pushed). Nothing was
+      re-extracted for the release itself.
+    - Partition timing reports now say
+      `phebs-extraction-partition-timing-v4`. No attempt failed after the
+      restart, so `superseded` was not exercised on `dave`; the rule rests on
+      `TestRuntimeClassifiesFailureAfterScheduleMovedAsSuperseded`. Receipts
+      are in `~/phebs-instance/receipts/phebs54-2026-11-29/` on `dave`
+      (`SUMMARY.md`).
