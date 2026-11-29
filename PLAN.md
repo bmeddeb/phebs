@@ -20215,3 +20215,38 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     unchanged apart from one map lookup per abstaining client. Every
     repository re-extracts `proto-contract` and re-materializes its catalog
     once for the new versions. Nothing per query or sync tick.
+  - **v0.3.17 on dave (2026-11-29): microservices-demo refused; fix in
+    v0.3.18.** v0.3.17 (`8dfe4554`) behaved as measured on grpc-go
+    (operations 18 to 64, resolved callers 56 to 108) and left cadence,
+    yarpc-go, gohive, t2114 and `github.com/bmeddeb/phebs` unchanged. On
+    microservices-demo the `proto-contract` 5.0.0 run reported
+    `terminal_refusal` at `evidence_staging`. The refused partition withheld
+    the committed `src/paymentservice/proto/grpc/health/v1/health.proto`, no
+    `genproto/demo.pb.go` declaration was published, and every Caller Map
+    query answered 404. It failed closed, but it is a regression.
+    - **Cause.** For a stale committed copy, `committedProtos.governs` reads
+      that `.proto` for the comparison, and only then are the generated
+      file's facts emitted. The run sink accepts a fact only when it cites
+      the file read last (`verifiedCorpus.Source`), so it refused them. Only
+      a stale copy reaches this path: grpc-go has none, and cadence and phebs
+      are fully governed. The unit harness and the pre-release mirror
+      measurement used corpora without the current-read rule, so neither
+      caught it.
+    - **Fix.** After a governance read, the generated file is read again,
+      with an unchanged digest required, before any of its facts or gaps are
+      emitted. protodecl's implementation revision moves to 2 (the
+      AGENTS.md rule), so the refused generation re-extracts; `Version()`,
+      the claims and the facts of every accepted run are unchanged. The
+      protodecl test harness now enforces the current-read rule for every
+      test. A real-worker test with a stale committed copy refuses with the
+      exact dave signature without the fix. A replay of microservices-demo's
+      committed `.proto` and `*.pb.go` files through the real worker
+      publishes 66 committed operations plus 15 for each of the four
+      `genproto/demo.pb.go` files.
+    - **Process.** A pre-release measurement of a new extractor runs through
+      the real worker and sink (`Worker.Handle` with the corpus factory),
+      not by calling `Extract` directly.
+    - **Steady-state cost.** One extra read of a generated file, only when
+      a committed copy was parsed for its governance check and the file
+      then declares or gaps. The revision bump re-extracts every repository
+      once on upgrade, as with PHEBS-37.
