@@ -74,8 +74,11 @@ func IsEmbeddedModuleCandidate(filePath string) bool {
 // reader version (PHEBS-37). Revision 1 is PHEBS-39: a file that declares one
 // identity twice with different attributes becomes one structured gap instead
 // of refusing the repository's whole run, so a refusal recorded at an
-// unchanged head is re-extracted once.
-func (thriftDecl) ImplementationRevision() uint32 { return 1 }
+// unchanged head is re-extracted once. Revision 2 is PHEBS-52: an implicit or
+// out-of-range identifier in a function's parameters or throws clause gaps
+// that one operation instead of the whole file, so a file gapped for it by
+// revision 1 is re-extracted once.
+func (thriftDecl) ImplementationRevision() uint32 { return 2 }
 
 type serviceDetail struct {
 	Schema  string `json:"schema"`
@@ -132,6 +135,8 @@ type fieldDetail struct {
 type gapDetail struct {
 	Schema string `json:"schema"`
 	Reason string `json:"reason"`
+	// Scope is "operation" for a PHEBS-52 operation gap; a file gap omits it.
+	Scope string `json:"scope,omitempty"`
 }
 
 // lineageID is explicitly provisional and file-scoped, byte-identical to the
@@ -236,6 +241,9 @@ type fileState struct {
 	types    map[string]*declaredType
 	lines    []int // byte offset of each line start
 	emit     sdk.Emit
+	// operationGaps holds the functions withheld for an inadmissible
+	// parameter or throws identifier (PHEBS-52).
+	operationGaps map[*ast.Function]*fieldIDGap
 }
 
 // fileFacts extracts one .thrift blob. The returned count is the number of
@@ -278,15 +286,19 @@ func fileFacts(ctx context.Context, corpus sdk.Corpus, relPath string, blob sdk.
 		return 0, err
 	}
 
-	// Field-identifier admissibility is file-wide: one inadmissible field
-	// makes the file's wire shapes unstatable without fabricating identity,
-	// so the whole file becomes a single structured gap (D2).
+	// A struct, union or exception field with an inadmissible identifier
+	// makes a type other declarations may reference unstatable without
+	// fabricating identity, so the whole file becomes a single structured gap
+	// (D2). One in a function's parameters or throws clause only touches that
+	// function's synthetic argument and result structs, which nothing else
+	// references, so since PHEBS-52 that operation alone is withheld.
 	if gap := findFieldIDGap(program); gap != nil {
 		if err := emitFileGap(state, gap.reason, gap.line, gap.column); err != nil {
 			return 0, err
 		}
 		return 1, nil
 	}
+	state.operationGaps = findOperationFieldIDGaps(program)
 
 	// Declarations are held until the whole file is known (PHEBS-39). Two
 	// declarations with one identity but different attributes cannot both be
@@ -320,12 +332,18 @@ func fileFacts(ctx context.Context, corpus sdk.Corpus, relPath string, blob sdk.
 		}
 		return 1, nil
 	}
+	// Operation gaps are distinct unresolved assertions unless one file
+	// repeats an identical function, which the store merges into one.
+	unresolved := make(map[string]struct{})
 	for _, fact := range pending {
+		if fact.Assertion.Tier == "unresolved" {
+			unresolved[fact.Assertion.Object] = struct{}{}
+		}
 		if err := emit(fact); err != nil {
 			return 0, err
 		}
 	}
-	return 0, nil
+	return len(unresolved), nil
 }
 
 // findDeclarationConflict returns the first declaration whose identity
@@ -337,7 +355,13 @@ func fileFacts(ctx context.Context, corpus sdk.Corpus, relPath string, blob sdk.
 func findDeclarationConflict(state *fileState, facts []sdk.Fact) *fieldIDGap {
 	seen := make(map[string]string, len(facts))
 	for _, fact := range facts {
-		key := fact.Assertion.Predicate + "\x00" + fact.Assertion.Object
+		predicate := fact.Assertion.Predicate
+		if predicate == "THRIFT_EXTRACTION_GAP" {
+			// An operation gap stands in for the operation it withholds, so a
+			// function declared twice conflicts whether or not either is gapped.
+			predicate = "DECLARES_OPERATION"
+		}
+		key := predicate + "\x00" + fact.Assertion.Object
 		attributes := fact.Assertion.Tier + "\x00" + fact.Assertion.CodeRole + "\x00" +
 			fact.Assertion.Detail
 		previous, ok := seen[key]
@@ -459,40 +483,59 @@ type fieldIDGap struct {
 	column int
 }
 
-// findFieldIDGap scans every field position in the file (struct fields,
-// function parameters, throws clauses) for identifiers the pack refuses to
-// model: implicit IDs (Thrift assigns negative wire IDs; emitting a guess
-// would fabricate identity) and out-of-range explicit IDs.
-func findFieldIDGap(program *ast.Program) *fieldIDGap {
-	check := func(fields []*ast.Field) *fieldIDGap {
-		for _, field := range fields {
-			if field.IDUnset {
-				return &fieldIDGap{reason: "implicit_field_id", line: field.Line, column: field.Column}
-			}
-			if field.ID < 1 || field.ID > maxThriftFieldID {
-				return &fieldIDGap{reason: "invalid_field_id", line: field.Line, column: field.Column}
-			}
+// checkFieldIDs returns the first field whose identifier the pack refuses to
+// model: an implicit ID (Thrift assigns negative wire IDs; emitting a guess
+// would fabricate identity) or an out-of-range explicit ID.
+func checkFieldIDs(fields []*ast.Field) *fieldIDGap {
+	for _, field := range fields {
+		if field.IDUnset {
+			return &fieldIDGap{reason: "implicit_field_id", line: field.Line, column: field.Column}
 		}
-		return nil
+		if field.ID < 1 || field.ID > maxThriftFieldID {
+			return &fieldIDGap{reason: "invalid_field_id", line: field.Line, column: field.Column}
+		}
 	}
+	return nil
+}
+
+// findFieldIDGap scans the struct, union and exception fields of the file:
+// the positions whose inadmissible identifier gaps the whole file.
+func findFieldIDGap(program *ast.Program) *fieldIDGap {
 	for _, definition := range program.Definitions {
-		switch node := definition.(type) {
-		case *ast.Struct:
-			if gap := check(node.Fields); gap != nil {
+		if node, ok := definition.(*ast.Struct); ok {
+			if gap := checkFieldIDs(node.Fields); gap != nil {
 				return gap
-			}
-		case *ast.Service:
-			for _, function := range node.Functions {
-				if gap := check(function.Parameters); gap != nil {
-					return gap
-				}
-				if gap := check(function.Exceptions); gap != nil {
-					return gap
-				}
 			}
 		}
 	}
 	return nil
+}
+
+// findOperationFieldIDGaps scans every function's parameters, then its throws
+// clause, and returns the first inadmissible identifier of each function that
+// has one (PHEBS-52).
+func findOperationFieldIDGaps(program *ast.Program) map[*ast.Function]*fieldIDGap {
+	var gaps map[*ast.Function]*fieldIDGap
+	for _, definition := range program.Definitions {
+		service, ok := definition.(*ast.Service)
+		if !ok {
+			continue
+		}
+		for _, function := range service.Functions {
+			gap := checkFieldIDs(function.Parameters)
+			if gap == nil {
+				gap = checkFieldIDs(function.Exceptions)
+			}
+			if gap == nil {
+				continue
+			}
+			if gaps == nil {
+				gaps = make(map[*ast.Function]*fieldIDGap)
+			}
+			gaps[function] = gap
+		}
+	}
+	return gaps
 }
 
 // span converts a 1-based thriftrw position into the byte span from the node
@@ -549,6 +592,23 @@ func emitFileGap(state *fileState, reason string, line, column int) error {
 	return state.emitFact("THRIFT_EXTRACTION_GAP", reason, "thrift-file-gap-v1", detail, line, column)
 }
 
+// emitOperationGap records one function withheld for an inadmissible
+// parameter or throws identifier (PHEBS-52): one tier-unresolved assertion
+// whose object is the operation identity DECLARES_OPERATION would have used,
+// cited at the offending field, and none of the function's declarations.
+func emitOperationGap(state *fileState, service *ast.Service, function *ast.Function, gap *fieldIDGap) error {
+	detail, err := detailJSON(gapDetail{
+		Schema: "thrift-gap-detail-v1", Reason: gap.reason, Scope: "operation",
+	})
+	if err != nil {
+		return err
+	}
+	return state.emitFact(
+		"THRIFT_EXTRACTION_GAP", state.scope+"."+service.Name+"/"+function.Name,
+		"thrift-operation-gap-v1", detail, gap.line, gap.column,
+	)
+}
+
 // emitParseGap records an unparseable file as a single parse_error gap, cited
 // at its first non-blank line. No declaration of the file is emitted.
 func emitParseGap(corpus sdk.Corpus, relPath string, blob sdk.Blob, emit sdk.Emit) (int, error) {
@@ -592,6 +652,12 @@ func emitService(state *fileState, service *ast.Service) error {
 		return err
 	}
 	for _, function := range service.Functions {
+		if gap := state.operationGaps[function]; gap != nil {
+			if err := emitOperationGap(state, service, function, gap); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := emitOperation(state, service, function); err != nil {
 			return err
 		}

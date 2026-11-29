@@ -125,3 +125,59 @@ service Registry { Tag get(1: string key) }
 		t.Fatalf("gaps = %d, operations = %d, coverage = %+v", gaps, operations, evidence.publishedWith)
 	}
 }
+
+// Regression for PHEBS-52: an implicit parameter identifier gaps only its
+// operation, and the run's manifest reconciles the operation gaps (an
+// identical repeated function is one store assertion) with the rest of the
+// file's declarations.
+func TestThriftDeclOperationGapPublishesThroughWorker(t *testing.T) {
+	files := map[string]string{
+		"idl/meta.thrift": `namespace go acme.meta
+service Meta {
+  string name(1: i64 id)
+  void drop(1: string name, bool ifNotExists)
+  void drop(1: string name, bool ifNotExists)
+}
+`,
+	}
+	repo := &store.Repo{Name: "example.com/idl", IndexedCommitHash: unitCommit}
+	evidence := newMemoryEvidence()
+	worker := Worker{
+		Repos: readyRepoGetter(repo), Evidence: evidence,
+		NewCorpus:  grpcWorkerCorpusFactory{files: files},
+		Extractors: []Extractor{thriftdecl.New()},
+	}
+	if err := worker.Handle(context.Background(), store.Job{Target: repo.Name}); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if !evidence.published || evidence.aborted {
+		t.Fatalf("run state: published=%v aborted=%v", evidence.published, evidence.aborted)
+	}
+	// The memory store keeps every staged row; the real store admits the
+	// repeated function's gap once, which the manifest count reflects.
+	gaps := make(map[string]struct{})
+	var operations, services int
+	for _, batch := range evidence.batches {
+		for _, assertion := range batch.asserts {
+			switch assertion.Predicate {
+			case "THRIFT_EXTRACTION_GAP":
+				gaps[store.ComputeAssertionID(assertion)] = struct{}{}
+				if assertion.Object != "meta.Meta/drop" || assertion.Tier != store.TierUnresolved {
+					t.Fatalf("gap assertion = %+v", assertion)
+				}
+			case "DECLARES_OPERATION":
+				operations++
+				if assertion.Object != "meta.Meta/name" {
+					t.Fatalf("operation assertion = %+v", assertion)
+				}
+			case "DECLARES_SERVICE":
+				services++
+			}
+		}
+	}
+	if len(gaps) != 1 || operations != 1 || services != 1 ||
+		evidence.publishedWith.UnresolvedCount != 1 {
+		t.Fatalf("gaps = %d, operations = %d, services = %d, coverage = %+v",
+			len(gaps), operations, services, evidence.publishedWith)
+	}
+}

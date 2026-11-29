@@ -122,7 +122,7 @@ func TestPHEBS39FixtureGapsOnlyTheConflictingFile(t *testing.T) {
 
 func TestThriftDeclImplementationRevision(t *testing.T) {
 	revisioned, ok := thriftdecl.New().(sdk.ImplementationRevisioner)
-	if !ok || revisioned.ImplementationRevision() != 1 {
-		t.Fatalf("thriftdecl implementation revision = %v, %v; want 1", revisioned, ok)
+	if !ok || revisioned.ImplementationRevision() != 2 {
+		t.Fatalf("thriftdecl implementation revision = %v, %v; want 2", revisioned, ok)
 	}
 }
