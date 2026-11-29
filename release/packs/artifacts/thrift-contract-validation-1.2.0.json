@@ -1,0 +1,128 @@
+{
+ "schema": "phebs-final-release-validation-v1",
+ "pack_id": "phebs.thrift.contract",
+ "pack_claim_version": "1.2.0",
+ "source_commit": "8f1da8ac5e222af9c7830f39e601c8accd7586b1",
+ "binary_digest": "sha256:934d46d264ac88b8bfde3cf24683fac1eb7b5a2ec94fa99c50c87b7d09cf56a2",
+ "binary_digest_scope": "CGO_ENABLED=0 go build -trimpath ./cmd/phebs at source_commit with go1.26.5 linux/amd64 on the test host; the released runtime is bound separately by its signed record.",
+ "qualification_artifact_id": null,
+ "qualification": "bounded-integration-tests (Ben's 2026-11-08 acceptance rule); no blind-label round",
+ "historical_measurement_scope": "No new truth population. An operation gap withholds exactly the declarations whose wire IDs are unknown; every other declaration of such a file comes from the thriftdecl rules T49.2 measured.",
+ "current_checks": [
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/extract/extractors/thriftdecl",
+    "-count=1",
+    "-timeout=180s"
+   ],
+   "pid": 3925114,
+   "actual_wait": 0,
+   "seconds": 0.7741317749023438,
+   "tests_passed": 43,
+   "tests_skipped": 0,
+   "log_sha256": "2cf409728c4bcff9716d13ca654fc7a6c3d08dc34b7b01b3bfeb8d1588658be8"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/extract",
+    "-count=1",
+    "-timeout=600s",
+    "-run",
+    "^Test(ThriftDecl.*|.*Candidate.*|.*Imports.*|Pure.*|EvidencePartition.*)$"
+   ],
+   "pid": 3925186,
+   "actual_wait": 0,
+   "seconds": 1.4996631145477295,
+   "tests_passed": 90,
+   "tests_skipped": 0,
+   "log_sha256": "7bbc9b277d3de97fcd9451e77fe66817c535b1ec08adabafae1a7ca5f52420fa"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/resolvermaterialize",
+    "-count=1",
+    "-timeout=300s"
+   ],
+   "pid": 3925607,
+   "actual_wait": 0,
+   "seconds": 5.074351072311401,
+   "tests_passed": 211,
+   "tests_skipped": 0,
+   "log_sha256": "b3cd2ab044f5448228ca3b3706bee9b95fba3be951514b07a9d4c172e280fbee"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./cmd/phebs",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(Thrift.*|.*Atlas.*|CallerMap(PackIdentityAndRecipeFrozen|Released.*|Discovery.*|Ordinary.*|Registration.*)|CallerComparisonReleasedAdmission|OperationImpact.*|ChangeImpactReleasedAdmission|ReleasedExtractors.*|StartupAdmissionAndDiscoveryMatrix|MergeExtractorsReleasedGovernsDomain|ReleaseLoadBindingsForDerivesEveryField|SignReleaseDerivesBindingsAndSelfVerifies|EvidenceExtractors.*)$"
+   ],
+   "pid": 3925963,
+   "actual_wait": 0,
+   "seconds": 12.583406209945679,
+   "tests_passed": 218,
+   "tests_skipped": 0,
+   "log_sha256": "e95e058ee471dd38aa1c160f8263c62c12777db204386e598738c7be1c143d63"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/api",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(.*Thrift.*|.*Catalog.*|Exact(Thrift)?CallerMap.*|.*CallerComparison.*|.*OperationImpact.*)$"
+   ],
+   "pid": 3926110,
+   "actual_wait": 0,
+   "seconds": 8.715510606765747,
+   "tests_passed": 195,
+   "tests_skipped": 0,
+   "log_sha256": "397ce11914deb428e74edb39dd880f9f7a4c26ba79e8d8b8de2ae1730143a5cf"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/packrelease",
+    "-count=1",
+    "-timeout=90s"
+   ],
+   "pid": 3926897,
+   "actual_wait": 0,
+   "seconds": 0.36199045181274414,
+   "tests_passed": 106,
+   "tests_skipped": 0,
+   "log_sha256": "0b6dc505754af6a66a4498ebf803c48d2eb56b216554bd359acabe06ce7d0dcc"
+  }
+ ],
+ "build_receipt": "receipts/final-build-result.json; receipts/build-metadata.txt",
+ "review": {
+  "source": "PHEBS-52 moves phebs.thrift.contract to claim 1.2.0: thriftdecl 1.2.0 at implementation revision 2 gaps one operation (THRIFT_EXTRACTION_GAP, object scope.Service/method, rule thrift-operation-gap-v1, detail scope operation) instead of the whole file when an implicit or out-of-range identifier is in a function's parameters or throws clause, and declares none of that operation's _args/_result shapes. Struct, union and exception field identifiers still gap the file; a function declared twice, gapped or not, still gaps the file as conflicting_declaration.",
+  "evidence": "Extractor tests for parameter and throws gaps with the service, extends and other operations declared, struct precedence, both duplicate-function conflicts and an identical repeat counted once; a real-worker test reconciling the manifest's unresolved count. Run once with the real extractor over gohive's IDL: each hive_metastore.thrift copy declares 1 service, 260 operations, 821 messages and 2,141 fields plus one operation gap (7,360 facts, under the 12,500 worker bound). Of the dave fixtures only gohive's copies change; in the T49.2 corpora one file (doris-vectorized FrontendService.thrift) leaves the D2 stratum.",
+  "security": "Unchanged reader posture: the same bounded, preflighted, in-process thriftrw parse over candidate-view blobs; the rule only withholds declarations and adds one unresolved assertion per gapped operation.",
+  "steady_state_cost": "One extra pass over each file's function fields per thrift-contract extraction; nothing per query, sync tick or startup. The revision bump re-extracts thrift-contract once per repository on upgrade."
+ },
+ "not_established": [
+  "Precision, recall, completeness, runtime use, safe retirement, scale or latency/throughput SLO",
+  "Oracle agreement for declarations newly admitted from a file previously in the D2-gap stratum (no T49.2 round rerun)",
+  "Caller binding to the newly declared operations when the generated Go client is over the 4 MiB source bound (PHEBS-51 parked)"
+ ],
+ "expires_at": "2027-01-12T23:59:59Z"
+}
