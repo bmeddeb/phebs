@@ -673,6 +673,8 @@ export interface CoverageRun {
   plan_digest?: string
   root_digest?: string
   disposition?: string
+  // 'not_measured' when the counts above are zero placeholders (PHEBS-58).
+  count_posture?: string
 }
 
 export interface CoverageAnalysisUnit {
@@ -1148,6 +1150,7 @@ export interface ImpactCoverageRow {
   candidate_file_count: number
   read_file_count: number
   source_scope_digest?: string
+  count_posture?: string
 }
 
 export interface CompatibilityFile {

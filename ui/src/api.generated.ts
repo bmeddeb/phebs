@@ -719,6 +719,7 @@ export interface components {
             commit?: string;
             /** Format: int64 */
             corpus_file_count: number;
+            count_posture?: string;
             disposition?: string;
             domain: string;
             evidence_scope_posture?: string;

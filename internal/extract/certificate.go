@@ -174,14 +174,21 @@ type CertificateRun struct {
 	LatestAttempt          *CertificateAttempt        `json:"latest_attempt,omitempty"`
 	Outcome                *CertificateDomainOutcome  `json:"outcome,omitempty"`
 	// PlanDigest, RootDigest and Disposition describe a domain served from
-	// its current partitioned root (Status "partitioned", PHEBS-37). Such a
-	// run has no legacy coverage record, so its corpus, read and assertion
-	// counts are not measured and stay zero; consumers must not read them.
+	// its current partitioned root (Status "partitioned", PHEBS-37).
 	// An empty Disposition is a root published before it was recorded.
 	PlanDigest  string `json:"plan_digest,omitempty"`
 	RootDigest  string `json:"root_digest,omitempty"`
 	Disposition string `json:"disposition,omitempty"`
+	// CountPosture is CountPostureNotMeasured on a partitioned run (PHEBS-58):
+	// its root keeps no legacy coverage record, so the corpus, candidate,
+	// read, unresolved, assertion and atom counts above stay zero and are not
+	// measurements. Empty on legacy runs, which keep their exact prior bytes.
+	CountPosture string `json:"count_posture,omitempty"`
 }
+
+// CountPostureNotMeasured marks a run whose coverage counts are zero because
+// they were never measured, not because nothing was read or asserted.
+const CountPostureNotMeasured = "not_measured"
 
 // Served reports whether the run is current publication authority: a legacy
 // published run or a domain served from its fenced partitioned root.
@@ -1319,7 +1326,7 @@ func certificatePartitionedRun(
 		Domain: domain, Status: "partitioned", RunID: root.RunID, Extractor: expectedExtractor,
 		Commit: scope.Commit, UnitDigest: scope.UnitDigest, Fresh: true,
 		PlanDigest: root.PlanDigest, RootDigest: root.RootDigest,
-		Disposition: root.Disposition,
+		Disposition: root.Disposition, CountPosture: CountPostureNotMeasured,
 	}
 	switch root.Disposition {
 	case candidatepkg.PartitionResultSuccess, candidatepkg.PartitionResultEmpty,

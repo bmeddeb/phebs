@@ -43,6 +43,19 @@ func TestPartitionedRunsAreCurrentCoverage(t *testing.T) {
 		t.Fatalf("refused partitioned impact state = %q, want failed", state)
 	}
 
+	// PHEBS-58: coverage rows carry the run's count posture, so a partitioned
+	// run's zero counts are never shown as measurements.
+	served.CountPosture = extract.CountPostureNotMeasured
+	for _, row := range impactCoverageRows(bundle(served, unpublished).Coverage) {
+		want := ""
+		if row.Domain == served.Domain {
+			want = extract.CountPostureNotMeasured
+		}
+		if row.CountPosture != want {
+			t.Fatalf("coverage row %s count posture = %q, want %q", row.Domain, row.CountPosture, want)
+		}
+	}
+
 	certificate := bundle(served, refused, unpublished).Coverage
 	repositories, runIDs := certificateScopes(&certificate)
 	if !reflect.DeepEqual(repositories, []string{"r"}) ||

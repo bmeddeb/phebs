@@ -132,6 +132,17 @@ func TestCoverageCertificateReportsCurrentPartitionedRoots(t *testing.T) {
 	if legacy := runs[certKey("legacy", "scip-thrift-field")]; legacy.Status != "published" || legacy.RunID == "run-shadow" {
 		t.Fatalf("the legacy published run must win: %+v", legacy)
 	}
+	// PHEBS-58: every partitioned run says its zero counts are unmeasured; a
+	// legacy run's counts are measurements and carry no posture.
+	for key, run := range runs {
+		want := ""
+		if run.Status == "partitioned" {
+			want = CountPostureNotMeasured
+		}
+		if run.CountPosture != want {
+			t.Fatalf("%s count posture = %q, want %q", key, run.CountPosture, want)
+		}
+	}
 	if quarantined := runs[certKey("legacy", "scip-proto-field")]; quarantined.Status != "unpublished" || quarantined.Served() {
 		t.Fatalf("a root the store fence refuses was reported current: %+v", quarantined)
 	}

@@ -440,7 +440,7 @@ func collectTopicInventory(
 					Protocols: slices.Clone(run.Protocols), Failures: slices.Clone(run.Failures),
 					AssertionCount: run.AssertionCount, UnresolvedCount: run.UnresolvedCount,
 					CandidateFiles: run.CandidateFileCount, ReadFiles: run.ReadFileCount,
-					SourceScopeDigest: run.SourceScopeDigest,
+					SourceScopeDigest: run.SourceScopeDigest, CountPosture: run.CountPosture,
 				})
 			}
 			reader, runID, hasSource := proofSource(source, sources, repository, plane.domain)

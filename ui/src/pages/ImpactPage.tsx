@@ -19,6 +19,7 @@ import { ImpactIcon, OpenIcon } from '../icons'
 import { SectionHelp } from '../components/SectionHelp'
 import { ClaimBoundary, ErrorNotice } from '../components/kit'
 import { AnalysisScopePanel } from '../components/AnalysisScopePanel'
+import { measuredCount } from '../coverageRun'
 import { type GlossaryTermId } from '../glossary.generated'
 import { FONTS, TYPE, usePhebsTokens } from '../theme'
 import { href, navigate } from '../router'
@@ -626,8 +627,8 @@ function CoverageRow({ row }: { row: ImpactCoverageRow }) {
       <Cell><div>{row.repository}</div><div className={css({ color: tok.textTertiary, marginTop: '2px' })}>{row.domain}</div></Cell>
       <Cell><span className={css({ color: stateColor })}>{stateLabel(row.state)}</span></Cell>
       <Cell mono>{shortCommit(row.indexed_commit)} / {shortCommit(row.evidence_commit)}</Cell>
-      <Cell mono>{row.assertion_count}</Cell>
-      <Cell mono>{row.unresolved_count}</Cell>
+      <Cell mono>{measuredCount(row.assertion_count, row.count_posture)}</Cell>
+      <Cell mono>{measuredCount(row.unresolved_count, row.count_posture)}</Cell>
       <Cell>{row.reason || row.failures?.join('; ') || '—'}</Cell>
     </tr>
   )

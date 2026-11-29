@@ -132,6 +132,9 @@ type ImpactCoverageRow struct {
 	CandidateFiles    int      `json:"candidate_file_count"`
 	ReadFiles         int      `json:"read_file_count"`
 	SourceScopeDigest string   `json:"source_scope_digest,omitempty"`
+	// CountPosture copies the run's posture: "not_measured" means the four
+	// counts above are zero placeholders, not measurements (PHEBS-58).
+	CountPosture string `json:"count_posture,omitempty"`
 }
 
 // BuildOperationImpactReport includes exact operation matches and same-method
@@ -546,7 +549,7 @@ func impactCoverageRows(certificate extract.CoverageCertificate) []ImpactCoverag
 				Protocols: append([]string(nil), run.Protocols...), Failures: append([]string(nil), run.Failures...),
 				AssertionCount: run.AssertionCount, UnresolvedCount: run.UnresolvedCount,
 				CandidateFiles: run.CandidateFileCount, ReadFiles: run.ReadFileCount,
-				SourceScopeDigest: run.SourceScopeDigest,
+				SourceScopeDigest: run.SourceScopeDigest, CountPosture: run.CountPosture,
 			})
 		}
 	}

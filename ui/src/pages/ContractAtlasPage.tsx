@@ -19,7 +19,7 @@ import {
   type CoverageCertificate,
   type CoverageRun,
 } from '../api'
-import { runServed } from '../coverageRun'
+import { measuredCount, runServed } from '../coverageRun'
 import {
   ChevronDown,
   ContractIcon,
@@ -1214,8 +1214,8 @@ function CoverageDetails({ certificate }: { certificate: CoverageCertificate }) 
                   </StatusChip>
                 </Cell>
                 <Cell mono>{shortID(repository.indexed_commit)} / {shortID(run.commit)}</Cell>
-                <Cell mono>{run.assertion_count}</Cell>
-                <Cell mono>{run.unresolved_count}</Cell>
+                <Cell mono>{measuredCount(run.assertion_count, run.count_posture)}</Cell>
+                <Cell mono>{measuredCount(run.unresolved_count, run.count_posture)}</Cell>
                 <Cell mono><BoundarySummary run={run} /></Cell>
                 <Cell>{run.latest_attempt ? humanize(run.latest_attempt.status) : 'none'}</Cell>
               </tr>
