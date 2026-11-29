@@ -230,7 +230,7 @@ func scanYARPCCaller(t *testing.T, view *CallerResolverView) (calls, unresolved 
 // echoclient.New(...) or an echoclient.Interface value resolve. Each
 // descriptor carries the method signature through the catalog (PHEBS-56).
 func TestThriftRWProvenanceResolvesYARPCCallers(t *testing.T) {
-	if PackVersion != "1.10.0" || ThriftRWProvenance != "thriftrw-yarpc-module-package-sha1-embedded-v2" ||
+	if PackVersion != "1.11.0" || ThriftRWProvenance != "thriftrw-yarpc-module-package-sha1-embedded-v2" ||
 		FrozenMaterializationPolicy().ThriftRWProvenance != ThriftRWProvenance ||
 		FrozenMaterializationPolicy().MaxThriftRWClients != MaxThriftRWClients {
 		t.Fatalf("thriftrw provenance identity = %q / %q", ThriftRWProvenance, PackVersion)

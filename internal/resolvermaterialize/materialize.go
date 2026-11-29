@@ -95,8 +95,10 @@ type generatedSymbolParse struct {
 	file     extract.CandidateManifestFile
 	digest   string
 	symbols  []gocaller.GeneratedSymbol
-	state    string
-	reason   string
+	// embeddings (PHEBS-51) are the Thrift client embeddings of the same parse.
+	embeddings []gocaller.GeneratedEmbedding
+	state      string
+	reason     string
 }
 
 type blobBudget struct {
@@ -123,6 +125,12 @@ type materializationBudget struct {
 	// clientTypes (PHEBS-48) is each protocol's admitted generated client
 	// population, collected as generated_symbol rows are written.
 	clientTypes map[Protocol]*gocaller.ClientTypes
+	// PHEBS-51: Thrift service declarations read, every resolved Thrift
+	// generated_symbol row keyed by import path and client type, and the
+	// embeddings of resolved Apache Thrift generated files.
+	declarationServices int
+	thriftResolved      map[string][]generatedSymbolRecord
+	thriftEmbeddings    []childEmbedding
 }
 
 func (budget *blobBudget) load(
@@ -700,6 +708,10 @@ type declarationTargets struct {
 	// operations holds, for Thrift only, lineage -> "Service/method" -> the
 	// declared operations spelled that way (ThriftOperationBinding).
 	operations map[string]map[string][]string
+	// services holds, for Thrift only, lineage -> service name -> the
+	// declared extends clause (PHEBS-51); a name declared twice with
+	// different clauses maps to ambiguousExtends.
+	services map[string]map[string]string
 }
 
 func emitDeclarationTargets(
@@ -713,6 +725,7 @@ func emitDeclarationTargets(
 	targets := &declarationTargets{
 		byPath:     make(map[string]map[string]struct{}),
 		operations: make(map[string]map[string][]string),
+		services:   make(map[string]map[string]string),
 	}
 	if input == nil {
 		if err := writeJSON(write, generatedRecord{
@@ -814,6 +827,13 @@ func emitDeclarationTargets(
 			Object: last.Object, ID: last.ID, RunID: last.RunID,
 		}
 	}
+	if current.protocol == ProtocolThrift {
+		if err := readThriftServices(
+			ctx, request, input, listAssertions, targets, budget,
+		); err != nil {
+			return nil, err
+		}
+	}
 	return targets, nil
 }
 
@@ -870,6 +890,10 @@ func emitGeneratedAttribution(
 	// PHEBS-49: protoc-gen-go output binds by embedded descriptor equality;
 	// an explicit mapping or invocation root for the same file still governs.
 	if err := emitProtoDescriptorProvenance(ctx, current, plan, targets, budget, write); err != nil {
+		return err
+	}
+	// PHEBS-51: inherited operations need every parent's resolved symbols.
+	if err := emitInheritedClients(ctx, current, targets, budget, write); err != nil {
 		return err
 	}
 	// PHEBS-48: after every generated symbol of this member is known.
@@ -1136,6 +1160,22 @@ func emitGeneratedSymbols(
 			"no_generated_client_symbols"
 		return writeGeneratedSymbol(write, budget, base)
 	}
+	if current.protocol == ProtocolThrift && state == StateResolved &&
+		len(candidates) == 1 && len(parsed.embeddings) > 0 {
+		for _, embedding := range parsed.embeddings {
+			if len(budget.thriftEmbeddings) >= MaxInheritedClients {
+				return resolvercatalog.ErrLimit
+			}
+			budget.thriftEmbeddings = append(budget.thriftEmbeddings, childEmbedding{
+				generatedPath:      file.Path,
+				importPath:         matched[0].ImportPath,
+				pkg:                matched[0].Package,
+				declarationPath:    candidates[0].DeclarationPath,
+				declarationLineage: candidates[0].DeclarationLineage,
+				embedding:          embedding,
+			})
+		}
+	}
 	for _, symbol := range matched {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -1217,12 +1257,12 @@ func loadGeneratedSymbols(
 		protocol: protocol, file: file, digest: digestBytes(content),
 	}
 	importPath := resolverinput.GoImportPath(plan.modules, file.Path)
-	parsed.symbols, err = gocaller.DescribeGeneratedSource(
+	parsed.symbols, parsed.embeddings, err = gocaller.DescribeGeneratedSourceWithEmbeddings(
 		string(protocol), file.Path, importPath, string(content),
 	)
 	if err != nil {
 		parsed.state, parsed.reason = StateUnsupported, "generated_source_unparseable"
-		parsed.symbols = nil
+		parsed.symbols, parsed.embeddings = nil, nil
 	}
 	for _, symbol := range parsed.symbols {
 		if protocol == ProtocolGRPC &&
@@ -1231,7 +1271,7 @@ func loadGeneratedSymbols(
 				!strings.HasSuffix(symbol.GeneratorRelativePath, ".proto")) ||
 			protocol == ProtocolThrift && symbol.GeneratorRelativePath != "" {
 			parsed.state, parsed.reason = StateUnsupported, "generated_source_unparseable"
-			parsed.symbols = nil
+			parsed.symbols, parsed.embeddings = nil, nil
 			break
 		}
 	}
@@ -1289,6 +1329,13 @@ func writeGeneratedSymbol(
 	budget.generatedSymbolDescriptors++
 	budget.generatedSymbolIdentityBytes += identityBytes
 	budget.generatedSymbolRecords[key] = string(raw)
+	if record.Protocol == ProtocolThrift && record.State == StateResolved {
+		if budget.thriftResolved == nil {
+			budget.thriftResolved = make(map[string][]generatedSymbolRecord)
+		}
+		clientKey := record.ImportPath + "\x00" + record.ClientType
+		budget.thriftResolved[clientKey] = append(budget.thriftResolved[clientKey], record)
+	}
 	return write(json.RawMessage(raw))
 }
 

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	PackVersion = "1.10.0"
+	PackVersion = "1.11.0"
 
 	GoModulePackName            = "go-module"
 	GRPCGeneratedPackName       = "grpc-generated-attribution"
@@ -37,11 +37,16 @@ const (
 	// PackageStructRecordSchema and PackageStructRule (PHEBS-48) name the
 	// Thrift member's projection of client-typed struct fields declared in
 	// sibling files of one directory and package clause.
-	PackageStructRecordSchema  = "phebs-resolver-package-struct-v1"
-	PackageStructRule          = "package-struct-fields-v1"
-	ProtocolMemberRecordSchema = "phebs-resolver-protocol-member-v2"
-	MemberMetadataSchema       = "phebs-resolver-member-metadata-v2"
-	MaterializationPolicyName  = "phebs-resolver-materialization-policy-v2"
+	PackageStructRecordSchema = "phebs-resolver-package-struct-v1"
+	PackageStructRule         = "package-struct-fields-v1"
+	// InheritedClientRecordSchema and InheritedClientRule (PHEBS-51) name the
+	// Thrift member's rows for operations a generated client inherits from
+	// the service its declaration extends.
+	InheritedClientRecordSchema = "phebs-resolver-inherited-client-v1"
+	InheritedClientRule         = "thrift-extends-embedded-client-v1"
+	ProtocolMemberRecordSchema  = "phebs-resolver-protocol-member-v2"
+	MemberMetadataSchema        = "phebs-resolver-member-metadata-v2"
+	MaterializationPolicyName   = "phebs-resolver-materialization-policy-v2"
 
 	ConsumerUnitRecordSchema   = "phebs-resolver-consumer-unit-v1"
 	ConsumerUnitMemberName     = "go-unit-attribution-v1.ndjson"
@@ -78,6 +83,9 @@ const (
 	MaxPackageStructSources           = 50_000
 	MaxPackageStructSourceBytes int64 = 256 << 20
 	MaxPackageStructFields            = 25_000
+	// PHEBS-51 bounds: Thrift service declarations read, and embeddings kept.
+	MaxDeclarationServices = 25_000
+	MaxInheritedClients    = 10_000
 )
 
 type Protocol string
@@ -263,6 +271,10 @@ type MaterializationPolicy struct {
 	MaxPackageStructSourceBytes           int64  `json:"max_package_struct_source_bytes"`
 	MaxPackageStructFileBytes             int    `json:"max_package_struct_file_bytes"`
 	MaxPackageStructFields                int    `json:"max_package_struct_fields"`
+	InheritedClientRule                   string `json:"inherited_client_rule"`
+	InheritedClientRecordSchema           string `json:"inherited_client_record_schema"`
+	MaxDeclarationServices                int    `json:"max_declaration_services"`
+	MaxInheritedClients                   int    `json:"max_inherited_clients"`
 	MaxGoModuleBytes                      int    `json:"max_go_module_bytes"`
 	MaxSnapshotBlobBytes                  int64  `json:"max_snapshot_blob_bytes"`
 	MaxInputBlobReads                     int    `json:"max_input_blob_reads"`
@@ -319,6 +331,10 @@ func FrozenMaterializationPolicy() MaterializationPolicy {
 		MaxPackageStructSourceBytes:           MaxPackageStructSourceBytes,
 		MaxPackageStructFileBytes:             gocaller.MaxPackageStructSourceBytes,
 		MaxPackageStructFields:                MaxPackageStructFields,
+		InheritedClientRule:                   InheritedClientRule,
+		InheritedClientRecordSchema:           InheritedClientRecordSchema,
+		MaxDeclarationServices:                MaxDeclarationServices,
+		MaxInheritedClients:                   MaxInheritedClients,
 		MaxGoModuleBytes:                      resolverinput.MaxGoModuleBytes,
 		MaxSnapshotBlobBytes:                  extract.MaxBlobBytes,
 		MaxInputBlobReads:                     MaxInputBlobReads,
@@ -447,4 +463,27 @@ type packageStructRecord struct {
 	ClientType     string   `json:"client_type,omitempty"`
 	SourcePath     string   `json:"source_path,omitempty"`
 	SourceObjectID string   `json:"source_object_id,omitempty"`
+}
+
+// inheritedClientRecord (PHEBS-51) records one generated Thrift client
+// embedding and whether its inherited operations were admitted. Admitted
+// operations follow as ordinary generated_symbol rows on the child client.
+type inheritedClientRecord struct {
+	Schema                string   `json:"schema"`
+	RecordSchema          string   `json:"record_schema"`
+	Pack                  string   `json:"pack"`
+	PackVersion           string   `json:"pack_version"`
+	Kind                  string   `json:"kind"`
+	State                 string   `json:"state"`
+	Reason                string   `json:"reason,omitempty"`
+	Protocol              Protocol `json:"protocol"`
+	GeneratedPath         string   `json:"generated_path"`
+	ImportPath            string   `json:"import_path"`
+	ClientType            string   `json:"client_type"`
+	DeclarationPath       string   `json:"declaration_path"`
+	Extends               string   `json:"extends,omitempty"`
+	ParentImportPath      string   `json:"parent_import_path,omitempty"`
+	ParentClientType      string   `json:"parent_client_type"`
+	ParentDeclarationPath string   `json:"parent_declaration_path,omitempty"`
+	Methods               []string `json:"methods,omitempty"`
 }

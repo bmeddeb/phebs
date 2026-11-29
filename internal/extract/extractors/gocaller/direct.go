@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -127,18 +128,40 @@ func (syntaxAttribution) GeneratedFrom(
 func DescribeGeneratedSource(
 	protocol, generatedPath, importPath, content string,
 ) ([]GeneratedSymbol, error) {
+	symbols, _, err := describeGeneratedSource(
+		protocol, generatedPath, importPath, content, false,
+	)
+	return symbols, err
+}
+
+// DescribeGeneratedSourceWithEmbeddings is DescribeGeneratedSource plus, for
+// Thrift, the generated client embeddings (PHEBS-51) read from the same
+// single parse. gRPC sources never report embeddings.
+func DescribeGeneratedSourceWithEmbeddings(
+	protocol, generatedPath, importPath, content string,
+) ([]GeneratedSymbol, []GeneratedEmbedding, error) {
+	return describeGeneratedSource(
+		protocol, generatedPath, importPath, content, true,
+	)
+}
+
+func describeGeneratedSource(
+	protocol, generatedPath, importPath, content string,
+	withEmbeddings bool,
+) ([]GeneratedSymbol, []GeneratedEmbedding, error) {
 	if generatedPath == "" {
-		return nil, errors.New("generated path is required")
+		return nil, nil, errors.New("generated path is required")
 	}
 	if len(content) > maxGeneratedBytes {
-		return nil, errors.New("generated source exceeds syntax bound")
+		return nil, nil, errors.New("generated source exceeds syntax bound")
 	}
 	if !utf8.ValidString(content) {
-		return nil, errors.New("generated source is not valid UTF-8")
+		return nil, nil, errors.New("generated source is not valid UTF-8")
 	}
 	var (
 		methods      []generatedMethod
 		constructors map[string][]string
+		embeddings   []GeneratedEmbedding
 		err          error
 	)
 	switch protocol {
@@ -147,14 +170,21 @@ func DescribeGeneratedSource(
 			generatedPath, importPath, content, syntaxAttribution{},
 		)
 	case "thrift":
-		methods, constructors, err = thriftSyntaxMethods(
-			generatedPath, importPath, content, syntaxAttribution{},
-		)
+		var file *ast.File
+		file, err = parseThriftGenerated(generatedPath, content)
+		if err == nil {
+			methods, constructors = thriftFileMethods(
+				file, generatedPath, importPath, syntaxAttribution{},
+			)
+			if withEmbeddings {
+				embeddings = thriftClientEmbeddings(file, importPath, methods)
+			}
+		}
 	default:
-		return nil, fmt.Errorf("unsupported direct caller protocol %q", protocol)
+		return nil, nil, fmt.Errorf("unsupported direct caller protocol %q", protocol)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	constructorByClient := make(map[string][]string)
 	for constructor, clientTypes := range constructors {
@@ -190,7 +220,7 @@ func DescribeGeneratedSource(
 		}
 		return left.Operation < right.Operation
 	})
-	return result, nil
+	return result, embeddings, nil
 }
 
 type directAttribution struct {

@@ -228,7 +228,7 @@ func scanHelloCallerLineage(t *testing.T, view *CallerResolverView, lineage stri
 // protoc-gen-go emits.
 func TestProtoDescriptorProvenanceResolvesGRPCCallers(t *testing.T) {
 	policy := FrozenMaterializationPolicy()
-	if PackVersion != "1.10.0" || ProtoDescriptorProvenance != "protoc-gen-go-embedded-descriptor-equal-declared-v2" ||
+	if PackVersion != "1.11.0" || ProtoDescriptorProvenance != "protoc-gen-go-embedded-descriptor-equal-declared-v2" ||
 		policy.ProtoDescriptorProvenance != ProtoDescriptorProvenance ||
 		policy.MaxProtoDescriptorCandidates != MaxProtoDescriptorCandidates ||
 		policy.MaxProtoDescriptorBytes != MaxProtoDescriptorBytes {

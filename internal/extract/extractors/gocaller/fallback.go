@@ -370,15 +370,28 @@ func thriftSyntaxMethods(
 	filePath, importPath, content string,
 	attribution generatedFromLookup,
 ) ([]generatedMethod, map[string][]string, error) {
-	if !thriftHeader.MatchString(firstBytes(content, 4096)) {
-		return nil, nil, errors.New("not generated Thrift Go")
-	}
-	file, err := parser.ParseFile(
-		token.NewFileSet(), filePath, content, parser.SkipObjectResolution,
-	)
+	file, err := parseThriftGenerated(filePath, content)
 	if err != nil {
 		return nil, nil, err
 	}
+	methods, constructors := thriftFileMethods(file, filePath, importPath, attribution)
+	return methods, constructors, nil
+}
+
+func parseThriftGenerated(filePath, content string) (*ast.File, error) {
+	if !thriftHeader.MatchString(firstBytes(content, 4096)) {
+		return nil, errors.New("not generated Thrift Go")
+	}
+	return parser.ParseFile(
+		token.NewFileSet(), filePath, content, parser.SkipObjectResolution,
+	)
+}
+
+func thriftFileMethods(
+	file *ast.File,
+	filePath, importPath string,
+	attribution generatedFromLookup,
+) ([]generatedMethod, map[string][]string) {
 	var methods []generatedMethod
 	table := newImportTable(file, importPath, nil)
 	for _, declaration := range file.Decls {
@@ -405,7 +418,7 @@ func thriftSyntaxMethods(
 			binding: bindingFromAnchor(anchor), signature: signature,
 		})
 	}
-	return methods, generatedConstructors(file, methods), nil
+	return methods, generatedConstructors(file, methods)
 }
 
 func bindingFromAnchor(anchor generatedAnchor) symbolBinding {
