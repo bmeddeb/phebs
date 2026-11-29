@@ -21492,6 +21492,13 @@ import `internal/stubserver`. Binding those (option B: a typed-receiver rule
 across packages and new gRPC caller claims) would add test-role rows on
 `grpc.testing.TestService` only, and needs its own decision.
 
+*PHEBS-54 (open, 2026-11-29; the PHEBS-50 follow-up "classify superseded
+partitions"):* a failed extraction partition whose repository schedule has
+already moved to another generation reports `failure_class: superseded`
+(partition timing schema v4) instead of `other`. A failure on the current
+generation, including a lost lease, stays `other`. See the 2026-11-29
+PHEBS-54 ADR in `PLAN.md`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the

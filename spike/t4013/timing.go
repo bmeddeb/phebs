@@ -115,7 +115,8 @@ func addPartitionTiming(
 	if observation == nil {
 		return nil
 	}
-	if report.Schema == extractionpublication.PartitionTimingSchemaV3 &&
+	if (report.Schema == extractionpublication.PartitionTimingSchemaV3 ||
+		report.Schema == extractionpublication.PartitionTimingSchemaV4) &&
 		observation.Schema != extractionTimingSchemaV3 {
 		upgradeExtractionTimingV3(observation)
 	} else if report.Schema == extractionpublication.PartitionTimingSchemaV2 &&
@@ -210,7 +211,8 @@ func addExtractionDomainTiming(
 		return nil
 	}
 	domain := report.Domain
-	if report.Schema != extractionpublication.PartitionTimingSchemaV3 {
+	if report.Schema != extractionpublication.PartitionTimingSchemaV3 &&
+		report.Schema != extractionpublication.PartitionTimingSchemaV4 {
 		domain = "unknown"
 	}
 	index := -1
@@ -256,7 +258,10 @@ func addExtractionDomainTiming(
 			current.DeadlineFailures, err = checkedAddInt64(current.DeadlineFailures, 1)
 		case extractionpublication.PartitionFailureCanceled:
 			current.CanceledFailures, err = checkedAddInt64(current.CanceledFailures, 1)
-		case extractionpublication.PartitionFailureOther:
+		// ponytail: the retired T40.13 aggregate keeps its v3 shape, so a v4
+		// superseded failure counts with other failures; add a bucket if a new
+		// ceremony ever reads v4 logs.
+		case extractionpublication.PartitionFailureOther, extractionpublication.PartitionFailureSuperseded:
 			current.OtherFailures, err = checkedAddInt64(current.OtherFailures, 1)
 		default:
 			current.UnknownFailures, err = checkedAddInt64(current.UnknownFailures, 1)
@@ -301,7 +306,8 @@ func addPartitionRefusal(
 	report extractionpublication.PartitionTimingReport,
 ) error {
 	if observation == nil || (report.Schema != extractionpublication.PartitionTimingSchemaV2 &&
-		report.Schema != extractionpublication.PartitionTimingSchemaV3) {
+		report.Schema != extractionpublication.PartitionTimingSchemaV3 &&
+		report.Schema != extractionpublication.PartitionTimingSchemaV4) {
 		if observation != nil && (observation.Schema == extractionTimingSchemaV2 ||
 			observation.Schema == extractionTimingSchemaV3) {
 			updated, err := checkedAddInt64(observation.UnknownRefusals, 1)

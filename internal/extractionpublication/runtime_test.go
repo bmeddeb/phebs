@@ -795,7 +795,7 @@ func TestRuntimeInstallsTerminalExecutorResultBeforeTerminalSettlement(t *testin
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if timing.Outcome != "terminal_refusal" || timing.Schema != PartitionTimingSchemaV3 ||
+	if timing.Outcome != "terminal_refusal" || timing.Schema != PartitionTimingSchema ||
 		timing.Domain != plan.Domain ||
 		timing.RefusalStage != pipelinerefusal.StageUnknown ||
 		timing.RefusalGenerationKind != pipelinerefusal.GenerationUnknown ||

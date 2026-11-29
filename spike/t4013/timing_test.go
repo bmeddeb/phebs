@@ -164,6 +164,24 @@ func TestPartitionTimingV3AttributesClosedFailuresAndWallBuckets(t *testing.T) {
 	}
 }
 
+func TestPartitionTimingV4SupersededCountsWithOtherFailures(t *testing.T) {
+	digestA := "sha256:" + strings.Repeat("a", 64)
+	digestB := "sha256:" + strings.Repeat("b", 64)
+	var observation ExtractionTimingObservation
+	mustAddPartitionTiming(t, &observation, extractionpublication.PartitionTimingReport{
+		Schema:   extractionpublication.PartitionTimingSchemaV4,
+		Identity: digestA, Generation: digestB, Domain: "kafka-consumer",
+		Outcome: "failed", FailureClass: extractionpublication.PartitionFailureSuperseded,
+		ExecutorMS: 5, TotalMS: 6,
+	})
+	if observation.Schema != extractionTimingSchemaV3 || len(observation.DomainTimings) != 1 ||
+		observation.DomainTimings[0].Domain != "kafka-consumer" ||
+		observation.DomainTimings[0].OtherFailures != 1 ||
+		validateExtractionTiming(observation) != nil {
+		t.Fatalf("v4 superseded timing = %+v", observation)
+	}
+}
+
 func TestPartitionTimingV3UpgradeRetainsHistoricalAttemptsAsUnknown(t *testing.T) {
 	digestA := "sha256:" + strings.Repeat("a", 64)
 	digestB := "sha256:" + strings.Repeat("b", 64)

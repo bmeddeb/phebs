@@ -73,11 +73,19 @@ const (
 	PartitionTimingSchemaV1 = "phebs-extraction-partition-timing-v1"
 	PartitionTimingSchemaV2 = "phebs-extraction-partition-timing-v2"
 	PartitionTimingSchemaV3 = "phebs-extraction-partition-timing-v3"
-	PartitionTimingSchema   = PartitionTimingSchemaV3
+	// PartitionTimingSchemaV4 is v3 plus the superseded failure class (PHEBS-54).
+	PartitionTimingSchemaV4 = "phebs-extraction-partition-timing-v4"
+	PartitionTimingSchema   = PartitionTimingSchemaV4
 
 	PartitionFailureDeadline = "deadline"
 	PartitionFailureCanceled = "canceled"
 	PartitionFailureOther    = "other"
+	// PartitionFailureSuperseded (v4 only) marks a failed attempt whose
+	// repository schedule had already moved to another generation when the
+	// failure was recorded.
+	PartitionFailureSuperseded = "superseded"
+
+	supersededScheduleReadTimeout = 5 * time.Second
 )
 
 // PartitionTimingReport is a source-free diagnostic for one scheduler
@@ -107,7 +115,7 @@ type PartitionTimingReport struct {
 
 func ValidatePartitionTimingReport(report PartitionTimingReport) error {
 	if (report.Schema != PartitionTimingSchemaV1 && report.Schema != PartitionTimingSchemaV2 &&
-		report.Schema != PartitionTimingSchemaV3) ||
+		report.Schema != PartitionTimingSchemaV3 && report.Schema != PartitionTimingSchemaV4) ||
 		!validDigest(report.Identity) ||
 		!validDigest(report.Generation) || report.Attempt < 0 ||
 		(report.Outcome != "completed" && report.Outcome != "failed" &&
@@ -129,7 +137,7 @@ func ValidatePartitionTimingReport(report PartitionTimingReport) error {
 			return nil
 		}
 	} else if !validTimingDomain(report.Domain) ||
-		report.Outcome == "failed" && !validPartitionFailureClass(report.FailureClass) ||
+		report.Outcome == "failed" && !validPartitionFailureClass(report.Schema, report.FailureClass) ||
 		report.Outcome != "failed" && report.FailureClass != "" {
 		return invalid("v3 partition timing classification")
 	}
@@ -159,8 +167,9 @@ func validTimingDomain(value string) bool {
 	return true
 }
 
-func validPartitionFailureClass(value string) bool {
-	return value == PartitionFailureDeadline || value == PartitionFailureCanceled || value == PartitionFailureOther
+func validPartitionFailureClass(schema, value string) bool {
+	return value == PartitionFailureDeadline || value == PartitionFailureCanceled || value == PartitionFailureOther ||
+		schema == PartitionTimingSchemaV4 && value == PartitionFailureSuperseded
 }
 
 func classifyPartitionTimingFailure(err error) string {
@@ -172,6 +181,20 @@ func classifyPartitionTimingFailure(err error) string {
 	default:
 		return PartitionFailureOther
 	}
+}
+
+// scheduleSuperseded reports whether the repository's extraction schedule has
+// already moved past chunk's generation. It is read once, only for a failed
+// attempt, and only a positive read counts: a read error or a schedule that
+// has not moved yet keeps the failure as "other", so a failure on the current
+// generation is never hidden.
+func (runtime *Runtime) scheduleSuperseded(ctx context.Context, chunk store.GenerationChunk) bool {
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), supersededScheduleReadTimeout)
+	defer cancel()
+	current, err := runtime.Store.GetGenerationSchedule(readCtx, chunk.Repository, ScheduleStage)
+	return err == nil && current != nil &&
+		(current.Generation != chunk.Generation || current.Digest != chunk.ScheduleDigest ||
+			current.Status == store.GenerationScheduleSuperseded)
 }
 
 func (report PartitionTimingReport) refusalReceipt() pipelinerefusal.Receipt {
@@ -826,6 +849,9 @@ func (runtime *Runtime) Handle(ctx context.Context, chunk store.GenerationChunk)
 		}
 		if timing.Outcome == "failed" {
 			timing.FailureClass = classifyPartitionTimingFailure(retErr)
+			if timing.FailureClass == PartitionFailureOther && runtime.scheduleSuperseded(ctx, chunk) {
+				timing.FailureClass = PartitionFailureSuperseded
+			}
 		}
 		if timing.Outcome == "terminal_refusal" {
 			timing.setRefusal(timingRefusal)

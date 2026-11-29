@@ -20353,3 +20353,34 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       validation artifact. Receipts are in
       `~/phebs-instance/receipts/phebs52-2026-11-29/` on `dave`
       (`SUMMARY.md`).
+- **2026-11-29 — PHEBS-54: a failed partition whose schedule already moved reports `failure_class: superseded` (Ben chose the PHEBS-50 follow-up).**
+  Goal: keep superseded generations out of failure triage. On `dave`
+  (PHEBS-50, `v0.3.18`) eight `github.com/bmeddeb/phebs` partition reports
+  said `outcome: failed`, `failure_class: other`; all belonged to the
+  generation for the previous commit, stopped at the lease and authority
+  fences when `dave` synced the pushed head, while the newer generation
+  completed. Their phase timings put seven failures at or just after source
+  acquisition and one at result installation.
+  - **Rule.** When an attempt fails and its class would be `other`, the
+    runtime reads the repository's `extraction-partitions` schedule once,
+    with a context detached from the attempt's and a 5 s bound. If the
+    schedule names another generation or digest, or is marked superseded,
+    the report says `superseded`. A read error, a missing schedule or a
+    schedule that has not moved yet keeps `other`, so a failure on the
+    current generation is never relabelled; a lost lease on the current
+    generation stays `other`. `deadline` and `canceled` are unchanged. The
+    signal is the store's schedule, not the error type, because the same
+    stale-root and lease errors also arise without a newer generation.
+  - **Schema.** Partition timing reports move to
+    `phebs-extraction-partition-timing-v4`: v3 plus the `superseded` class.
+    v1 to v3 validation is unchanged and rejects `superseded`. The retired
+    `spike/t4013` aggregate reads v4 like v3 and counts `superseded` with
+    other failures, keeping its v3 aggregate shape.
+  - **Versions.** No extractor, claim, pack or card changes. The reports are
+    source-free diagnostics, not evidence.
+  - **Not established.** The classification is only as early as the new
+    schedule: an old attempt that fails before the newer generation is
+    enqueued still says `other`. This has not been reproduced on `dave`;
+    it needs a push during an extraction of the same repository.
+  - **Steady-state cost.** One schedule read per failed attempt whose class
+    would be `other`; nothing on success, per query or per sync tick.
