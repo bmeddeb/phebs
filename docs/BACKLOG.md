@@ -21442,6 +21442,21 @@ partition (2,048 files). A repository whose committed copy and generated file
 fall in different partitions declares both. Deciding it repository-wide needs
 a cross-partition design and Ben's decision.
 
+*PHEBS-52 (open, 2026-11-29; Ben chose option 1 on PHEBS-51):* an implicit
+or out-of-range field ID in a function's parameters or throws clause gaps
+that one operation instead of its whole `.thrift` file (`thriftdecl`
+implementation revision 2, Thrift Atlas claim 1.2.0). On gohive this
+publishes ThriftHiveMetastore (260 of 261 operations, and its `extends`) in
+both copies of `hive_metastore.thrift`. See the 2026-11-29 PHEBS-52 ADR in
+`PLAN.md`.
+
+*PHEBS-51 (parked, 2026-11-29):* operations inherited through `extends` are
+built on `hp/phebs51-inherited-ops` (`ac0e7d6d`), unmerged and ungated. On
+`dave` it still resolves none of gohive's 26 call sites, because
+`hive_metastore.go` (6.05 MB) is over the 4 MiB `source_limit` bound. Admitting
+mapped generated Go files over 4 MiB for catalog parsing would reverse the
+PHEBS-43 bound and needs Ben's decision.
+
 *Follow-up (not started): classify superseded partitions.* A partition whose
 generation is superseded mid-run (for example when the repository syncs a new
 head) reports `outcome: failed` with `failure_class: other`. A distinct

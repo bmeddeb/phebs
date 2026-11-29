@@ -47,10 +47,16 @@ operations of `extends` services are not expanded (the parent name is
 recorded in service detail).
 
 **Incomplete analysis representation.** Files with implicit or out-of-range
-field identifiers produce exactly one tier-`unresolved`
-`THRIFT_EXTRACTION_GAP` assertion (`implicit_field_id` / `invalid_field_id`)
-and no shape claims — Thrift assigns negative wire identifiers implicitly,
-and emitting a guess would fabricate identity. Since PHEBS-39, a file that
+struct, union or exception field identifiers produce exactly one
+tier-`unresolved` `THRIFT_EXTRACTION_GAP` assertion (`implicit_field_id` /
+`invalid_field_id`) and no shape claims — Thrift assigns negative wire
+identifiers implicitly, and emitting a guess would fabricate identity. Since
+PHEBS-52 (claim 1.2.0), such an identifier in a function's parameters or
+throws clause withholds that operation alone: one tier-`unresolved`
+`THRIFT_EXTRACTION_GAP` whose object is the operation (`scope.Service/method`,
+rule `thrift-operation-gap-v1`, detail `scope` `operation`) and none of its
+`_args`/`_result` declarations; the service and its other operations are
+declared. Since PHEBS-39, a file that
 declares one identity twice with different attributes gaps the same way.
 The gap names the first conflicting identity: `duplicate_field_id` when it
 is a field (a field identifier repeated in one message or parameter list),

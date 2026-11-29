@@ -1,0 +1,40 @@
+{
+ "declaration_sources": [
+  "committed .thrift files",
+  "thriftrw module Go files (<dir>/<dir>.go) whose embedded ThriftModule.Raw has sha1 equal to ThriftModule.SHA1, when no committed .thrift sits at its FilePath (PHEBS-47)"
+ ],
+ "excluded": [
+  "thrift-consumer",
+  "thrift-caller",
+  "proto-contract (Epic 49 T49.1b)",
+  "include resolution (non-claim)"
+ ],
+ "gaps": [
+  "implicit or out-of-range struct, union or exception field ID: one file gap (D2)",
+  "implicit or out-of-range function parameter or throws field ID: one operation gap, object scope.Service/method, the rest of the file declared (PHEBS-52)"
+ ],
+ "pack_claim_version": "1.2.0",
+ "pack_id": "phebs.thrift.contract",
+ "recipe": {
+  "extractors": [
+   "thrift-contract@1.2.0"
+  ],
+  "implementation_revision": 2,
+  "registry": "cmd/phebs packRecipes"
+ },
+ "schema": "phebs-extractor-pack-manifest-v1",
+ "scope": "CatalogReleasedDomains: Contract Atlas over released declaration domains only; Thrift consumer and caller sections named unavailable; no protobuf, Impact, field references or compatibility",
+ "surfaces": {
+  "capability": "contract-atlas",
+  "http": [
+   "GET /api/contract_atlas",
+   "GET /api/contract_atlas/operation"
+  ],
+  "mcp_note": "Atlas MCP discovery registers with Atlas alone (T49.4); the caller tools need Caller Map, which this release does not admit",
+  "mcp_tools": [
+   "search_contract_operations",
+   "get_contract_operation"
+  ],
+  "ui": "/contracts"
+ }
+}

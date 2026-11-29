@@ -20277,3 +20277,55 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       same as on `v0.3.17`. Receipts are in
       `~/phebs-instance/receipts/phebs50-2026-11-28/` on `dave`
       (`SUMMARY-v0.3.18.md`).
+- **2026-11-29 — PHEBS-52: an implicit parameter or throws field ID gaps one Thrift operation, not its file (Ben chose option 1 on PHEBS-51).**
+  Goal: publish gohive's ThriftHiveMetastore, the service PHEBS-51 needs.
+  Building PHEBS-51 (inherited `extends` operations, Ben's option A) showed
+  it would resolve none of gohive's 26 call sites. Both copies of
+  `hive_metastore.thrift` declare `drop_dataconnector(1:string name, bool
+  ifNotExists, bool checkReferences)` at line 2295, and D2 turned that one
+  function into a gap for the whole file. All 261 operations and the
+  `extends fb303.FacebookService` clause were withheld. The PHEBS-42 note
+  above that blamed the absolute include is wrong; this is the cause. Ben
+  was offered (1) fix the gap first and park PHEBS-51, (2) also admit mapped
+  generated Go files over 4 MiB for catalog parsing (reversing the PHEBS-43
+  bound), (3) merge PHEBS-51 as built, or (4) park it. He chose 1.
+  PHEBS-51 stays unmerged on `hp/phebs51-inherited-ops` (`ac0e7d6d`).
+  - **Rule.** An implicit or out-of-range identifier in a function's
+    parameters or throws clause withholds that operation alone. The file
+    emits one tier-`unresolved` `THRIFT_EXTRACTION_GAP` whose object is the
+    operation identity (`scope.Service/method`), with rule
+    `thrift-operation-gap-v1` and detail
+    `{"schema":"thrift-gap-detail-v1","reason":…,"scope":"operation"}`, cited
+    at the offending field. None of the operation's `_args` or `_result`
+    messages or fields are declared. The service, its `extends` and every
+    other declaration are. Those synthetic structs are referenced by nothing
+    else, so withholding them fabricates nothing. A struct, union or
+    exception field still gaps the file, because other declarations may
+    reference the type. Struct gaps are checked first. For conflict
+    detection an operation gap counts as a `DECLARES_OPERATION`, so a
+    function declared twice, gapped or not, still gaps the file as
+    `conflicting_declaration`. The reported unresolved count is the number
+    of distinct gap objects, because the store merges identical repeats.
+  - **Versions.** `thriftdecl` stays `1.2.0`, so the three Thrift caller
+    claims, whose recipes pin `thrift-contract@1.2.0`, are unchanged. Its
+    implementation revision moves to 2, so each repository re-extracts once
+    (PHEBS-37). The released 1.1.0 card says implicit IDs "gap the file",
+    which is no longer exact, so the Thrift Atlas claim moves to 1.2.0 with
+    a new card, manifest and validation artifact. The 1.1.0 artifacts keep
+    their bytes. I told Ben in the option text that this needed "a new
+    thrift-contract claim version"; that is what this does.
+  - **Measured before release.** With the real extractor over gohive's IDL,
+    each `hive_metastore.thrift` copy declares 1 service, 260 operations,
+    821 messages and 2,141 fields, plus one operation gap. The repository
+    totals 7,360 facts, under the 12,500 worker bound. Among the `dave`
+    fixtures only gohive's metastore copies change. In the T49.2 corpora one
+    file leaves the D2 stratum: doris-vectorized `FrontendService.thrift`,
+    with 3 operations gapped.
+  - **Not gained.** The Caller Map still binds no `ThriftHiveMetastoreClient`
+    call. `hive_metastore.go` is 6.05 MB, a `source_limit` gap the resolver
+    catalog never parses, and PHEBS-51 is parked. Option 2 remains Ben's
+    call.
+  - **Steady-state cost.** One extra pass over each file's function fields
+    during extraction, and nothing per query, sync or tick. The revision
+    bump re-extracts `thrift-contract` once for every repository on upgrade.
+    Atlas serves 520 more operations for gohive.
