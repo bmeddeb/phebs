@@ -24,7 +24,11 @@ type linuxProcessStat struct {
 	snapshot processSnapshot
 	state    string
 	session  string
+	exiting  bool // PF_EXITING: do_exit has begun, so the mm may already be gone.
 }
+
+// linuxPFExiting is the kernel PF_EXITING task flag in stat field 9.
+const linuxPFExiting = 0x4
 
 func readLinuxProcessFile(path string) ([]byte, error) {
 	file, err := os.Open(path)
@@ -55,13 +59,15 @@ func parseLinuxProcessStat(pid int, raw []byte) (linuxProcessStat, error) {
 	observedPID, pidErr := strconv.Atoi(strings.TrimSpace(text[:start]))
 	parent, parentErr := strconv.Atoi(fields[1])
 	token, tokenErr := strconv.ParseUint(fields[19], 10, 64)
+	flags, flagsErr := strconv.ParseUint(fields[6], 10, 32)
 	name := text[start+1 : end]
 	if pidErr != nil || observedPID != pid || parentErr != nil || parent < 0 || parent == pid ||
-		tokenErr != nil || token == 0 || len(name) > 256 || len(fields[0]) != 1 || !strings.Contains("RSDTtXZxKWPI", fields[0]) {
+		tokenErr != nil || token == 0 || flagsErr != nil || len(name) > 256 || len(fields[0]) != 1 || !strings.Contains("RSDTtXZxKWPI", fields[0]) {
 		return linuxProcessStat{}, errors.New("linux process stat identity is invalid")
 	}
 	return linuxProcessStat{snapshot: processSnapshot{parent: parent, name: name,
-		identityToken: strconv.FormatUint(token, 10)}, state: fields[0], session: fields[3]}, nil
+		identityToken: strconv.FormatUint(token, 10)}, state: fields[0], session: fields[3],
+		exiting: flags&linuxPFExiting != 0}, nil
 }
 
 func linuxProcessStatAt(procRoot string, pid int) (linuxProcessStat, error) {
@@ -92,7 +98,9 @@ func linuxProcessResidentBytesWithSession(procRoot string, pid int, before linux
 					return processSnapshot{}, identityErr
 				}
 				if identityErr == nil && fresh.snapshot.identityToken == before.snapshot.identityToken &&
-					fresh.snapshot.parent == before.snapshot.parent && (!bindSession || fresh.session == before.session) && linuxProcessDefunct(fresh.state) {
+					fresh.snapshot.parent == before.snapshot.parent && (!bindSession || fresh.session == before.session) && (linuxProcessDefunct(fresh.state) || fresh.exiting) {
+					// An exiting task drops its mm before it turns Z; the kernel then
+					// refuses smaps_rollup with ESRCH (PHEBS-59). Same lifetime, so RSS 0.
 					return linuxResidentProcessRow(fresh, 0)
 				}
 			}

@@ -117,6 +117,13 @@ func TestLinuxSnapshotRefusalAndTraversal(t *testing.T) {
 	if row, err := linuxProcessResidentBytes(root, 11, before); err != nil || row.rssBytes != 0 || !row.coherent {
 		t.Fatalf("confirmed defunct=%+v,%v", row, err)
 	}
+	exiting := strings.Replace(string(linuxStatFixture(11, 10, "test", "100", "R")), "R 10 0 0 0 0 0 ", "R 10 0 0 0 0 4 ", 1)
+	if err := os.WriteFile(filepath.Join(root, "11", "stat"), []byte(exiting), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := linuxProcessResidentBytes(root, 11, before); err != nil || row.rssBytes != 0 || !row.coherent {
+		t.Fatalf("confirmed exiting (PHEBS-59)=%+v,%v", row, err)
+	}
 	if err := os.WriteFile(filepath.Join(root, "11", "stat"), linuxStatFixture(11, 10, "test", "100", "S"), 0600); err != nil {
 		t.Fatal(err)
 	}
