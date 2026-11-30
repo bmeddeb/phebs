@@ -165,8 +165,9 @@ func TestTopicInventoryToolSchemas(t *testing.T) {
 	digests := map[string]string{
 		// PHEBS-37: the coverage run gained plan_digest, root_digest and
 		// disposition for partitioned roots, which both tools embed.
-		"list_kafka_topics":    "sha256:7db71e774afdd37d5b257da48fdd2d63408f2563b8b5f545547289862d0af3bf",
-		"read_topic_inventory": "sha256:02115857d9f78a5865220819faf24d62774a86f8f1ce9a59c114f028a7d9d60f",
+		// PHEBS-58: coverage runs and rows gained count_posture.
+		"list_kafka_topics":    "sha256:9ba316ee629b9bb03af68780cdef55ad6202b668689c615bfa486c74de6b212c",
+		"read_topic_inventory": "sha256:f9c0190a0227de4dd61e406250b77ec43e8e51438ab65f5650783035715acb8e",
 	}
 	_, found := topicToolSession(t, Options{Version: "test", TopicInventory: &stubTopicInventory{}})
 	for name, want := range digests {
@@ -184,6 +185,7 @@ func TestTopicInventoryToolSchemas(t *testing.T) {
 		// client cannot tell a measured zero from an unmeasured one.
 		for _, field := range []string{
 			`"planes"`, `"topics"`, `"pagination"`, `"unresolved_census"`, `"truncated"`, `"caveat"`,
+			`"count_posture"`,
 		} {
 			if !strings.Contains(string(output), field) {
 				t.Errorf("%s output schema omits %s: %s", name, field, output)
