@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/bmeddeb/phebs/internal/extract"
+	"strings"
 	"testing"
 
 	"github.com/bmeddeb/phebs/internal/extract/extractors/gocaller"
@@ -223,5 +224,60 @@ func invoke() { client := api.NewGreeterClient(); client.SayHello() }
 		fact.Assertion.Predicate != "UNRESOLVED_CALLER" ||
 		fact.Assertion.Object != "/demo.Greeter/SayHello" {
 		t.Fatalf("result = %+v, fact = %+v", result, fact)
+	}
+}
+
+// PHEBS-56 (option A): a thriftrw client held behind a local interface, with
+// the caller importing only the module package for its request types, now
+// abstains as unsupported_receiver_flow instead of emitting nothing.
+func TestThriftLocalInterfaceCallAbstainsThroughModuleImport(t *testing.T) {
+	descriptor := gocaller.DirectDescriptor{
+		State: "resolved", Protocol: "thrift",
+		ImportPath: "example.com/repo/gen/geo/geoserviceclient",
+		Package:    "geoserviceclient", ClientType: "Interface",
+		Method: "DistanceMatrix", Operation: "/geo.GeoService/distanceMatrix",
+		Constructors:      []string{"New"},
+		GeneratedPath:     "gen/geo/geoserviceclient/client.go",
+		GeneratedObjectID: "1111111111111111111111111111111111111111",
+		GeneratedDigest:   "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+		DeclarationPath:   "idl/geo.thrift", DeclarationLineage: "lineage-geo",
+	}
+	scan := func(imports string) (gocaller.DirectScanResult, []sdk.Fact) {
+		t.Helper()
+		source := `package server
+import (
+	"context"
+	` + imports + `
+)
+type GeoClient interface {
+	DistanceMatrix(ctx context.Context, req *geo.DistanceMatrixRequest) (*geo.DistanceMatrixResponse, error)
+}
+type Server struct{ geo GeoClient }
+func (s *Server) distance(ctx context.Context) {
+	_, _ = s.geo.DistanceMatrix(ctx, &geo.DistanceMatrixRequest{})
+}
+`
+		var facts []sdk.Fact
+		result, err := gocaller.ScanDirectSyntaxFile(
+			context.Background(), gocaller.DirectScanRequest{
+				Protocol: "thrift", Path: "services/eta/server.go",
+				Blob:        sdk.Blob{Content: source, Digest: "sha256:source"},
+				Descriptors: []gocaller.DirectDescriptor{descriptor},
+			}, func(fact sdk.Fact) error { facts = append(facts, fact); return nil },
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result, facts
+	}
+	result, facts := scan(`geo "example.com/repo/gen/geo"`)
+	if result.Emitted != 1 || result.Abstentions != 1 || len(facts) != 1 ||
+		facts[0].Assertion.Predicate != "UNRESOLVED_CALLER" ||
+		facts[0].Assertion.Object != "/geo.GeoService/distanceMatrix" ||
+		!strings.Contains(facts[0].Assertion.Detail, "unsupported_receiver_flow") {
+		t.Fatalf("module import: result = %+v, facts = %+v", result, facts)
+	}
+	if result, facts := scan(`geo "example.com/repo/gen/other"`); result.Emitted != 0 || len(facts) != 0 {
+		t.Fatalf("unrelated import: result = %+v, facts = %+v", result, facts)
 	}
 }

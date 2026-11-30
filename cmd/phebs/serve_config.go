@@ -195,7 +195,7 @@ const (
 // Thrift pairs stay unreleased.
 const (
 	thriftCallerComparisonPackID       = "phebs.thrift.caller.comparison"
-	thriftCallerComparisonClaimVersion = "1.3.0"
+	thriftCallerComparisonClaimVersion = "1.4.0"
 )
 const operationImpactPackID = "phebs.contract.impact.operation"
 const operationImpactClaimVersion = "1.2.0" // PHEBS-50
@@ -205,7 +205,7 @@ const operationImpactClaimVersion = "1.2.0" // PHEBS-50
 // Caller Map recipe (see releasedThriftOperationImpact).
 const (
 	thriftOperationImpactPackID       = "phebs.thrift.impact.operation"
-	thriftOperationImpactClaimVersion = "1.3.0"
+	thriftOperationImpactClaimVersion = "1.4.0"
 )
 
 // changeImpactPackID is the PHEBS-41 composed change-impact claim: the
@@ -585,12 +585,14 @@ func (releasedGRPCCaller) Version() string { return "1.6.0-released.1" }
 // Thrift declaration lineage. It mirrors callerMapPackID for the Thrift lane.
 // Claim 1.1.0 (PHEBS-46) adds thriftrw-plugin-yarpc clients, related through
 // the resolver catalog's hash-verified thriftrw provenance (resolver pack
-// 1.4.0); the extractor recipe is unchanged. Thrift caller comparison is
-// its own claim (thriftCallerComparisonPackID, PHEBS-44), and so is Thrift
+// 1.4.0); the extractor recipe is unchanged. Claim 1.4.0 (PHEBS-56, resolver
+// pack 1.9.0) makes calls through a local client interface explicit
+// abstentions when the file imports only the thriftrw module package. Thrift
+// caller comparison is its own claim (thriftCallerComparisonPackID, PHEBS-44), and so is Thrift
 // operation Impact (thriftOperationImpactPackID, PHEBS-45).
 const (
 	thriftCallerMapPackID       = "phebs.thrift.caller.go"
-	thriftCallerMapClaimVersion = "1.3.0"
+	thriftCallerMapClaimVersion = "1.4.0"
 )
 
 // thriftCallerMapRecipe carries the Thrift declaration extractor for the same

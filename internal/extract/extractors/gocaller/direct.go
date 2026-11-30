@@ -312,10 +312,12 @@ func NewDirectResolverWithGeneratedSources(
 				binding: binding,
 			}
 			index.methods[key] = append(index.methods[key], method)
-			fallbackKey := syntaxFallbackKey(descriptor.ImportPath, descriptor.Method)
-			index.methodFallback[fallbackKey] = append(
-				index.methodFallback[fallbackKey], method,
-			)
+			for _, fallbackImport := range index.fallbackImports(protocol, descriptor.ImportPath) {
+				fallbackKey := syntaxFallbackKey(fallbackImport, descriptor.Method)
+				index.methodFallback[fallbackKey] = append(
+					index.methodFallback[fallbackKey], method,
+				)
+			}
 		}
 		index.packageNames[descriptor.ImportPath] = descriptor.Package
 		for _, constructor := range descriptor.Constructors {

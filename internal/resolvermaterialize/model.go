@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	PackVersion = "1.8.0"
+	PackVersion = "1.9.0"
 
 	GoModulePackName            = "go-module"
 	GRPCGeneratedPackName       = "grpc-generated-attribution"
@@ -251,6 +251,7 @@ type MaterializationPolicy struct {
 	ThriftOperationBinding                string `json:"thrift_operation_binding"`
 	ThriftRWProvenance                    string `json:"thriftrw_provenance"`
 	MaxThriftRWClients                    int    `json:"max_thriftrw_clients"`
+	ThriftModuleFallbackRule              string `json:"thrift_module_fallback_rule"`
 	ProtoDescriptorProvenance             string `json:"proto_descriptor_provenance"`
 	MaxProtoDescriptorCandidates          int    `json:"max_proto_descriptor_candidates"`
 	MaxProtoDescriptorBytes               int    `json:"max_proto_descriptor_bytes"`
@@ -304,6 +305,7 @@ func FrozenMaterializationPolicy() MaterializationPolicy {
 		ThriftOperationBinding:                ThriftOperationBinding,
 		ThriftRWProvenance:                    ThriftRWProvenance,
 		MaxThriftRWClients:                    MaxThriftRWClients,
+		ThriftModuleFallbackRule:              gocaller.ThriftModuleFallbackRule,
 		ProtoDescriptorProvenance:             ProtoDescriptorProvenance,
 		MaxProtoDescriptorCandidates:          MaxProtoDescriptorCandidates,
 		MaxProtoDescriptorBytes:               MaxProtoDescriptorBytes,

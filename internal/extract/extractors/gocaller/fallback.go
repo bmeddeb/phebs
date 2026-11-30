@@ -33,8 +33,11 @@ type generatedMethod struct {
 type generatedSyntaxIndex struct {
 	methods        map[string][]generatedMethod
 	methodFallback map[string][]generatedMethod
-	packageNames   map[string]string
-	constructors   map[string][]string
+	// fallbackPackages (PHEBS-56) are thriftrw module packages whose import
+	// admits their service clients' methods as name-only fallback candidates.
+	fallbackPackages map[string]struct{}
+	packageNames     map[string]string
+	constructors     map[string][]string
 	// packageStructs (PHEBS-48) holds catalog-projected struct fields keyed
 	// by directory and package clause; nil outside the direct resolver.
 	packageStructs map[string]map[string]sourceStruct
@@ -233,10 +236,12 @@ func (e extractor) buildGeneratedSyntaxIndex(
 		for _, method := range methods {
 			key := syntaxMethodKey(method.importPath, method.clientType, method.method)
 			index.methods[key] = appendGeneratedMethodUnique(index.methods[key], method)
-			fallbackKey := syntaxFallbackKey(method.importPath, method.method)
-			index.methodFallback[fallbackKey] = appendGeneratedMethodUnique(
-				index.methodFallback[fallbackKey], method,
-			)
+			for _, fallbackImport := range index.fallbackImports(e.protocol, method.importPath) {
+				fallbackKey := syntaxFallbackKey(fallbackImport, method.method)
+				index.methodFallback[fallbackKey] = appendGeneratedMethodUnique(
+					index.methodFallback[fallbackKey], method,
+				)
+			}
 			if prior, present := index.packageNames[method.importPath]; !present {
 				index.packageNames[method.importPath] = method.packageName
 			} else if prior != method.packageName {
@@ -468,6 +473,29 @@ func syntaxFallbackKey(importPath, method string) string {
 	return importPath + "\x00" + method
 }
 
+// ThriftModuleFallbackRule names the PHEBS-56 fallback admission below; the
+// resolver materialization policy carries it so a change forces a rescan.
+const ThriftModuleFallbackRule = "thriftrw-module-import-fallback-v1"
+
+// fallbackImports lists the imports under which a generated method is a
+// name-only fallback candidate. thriftrw-plugin-yarpc puts each service's
+// client in <module>/<service>client, and a caller holding it behind a local
+// interface usually imports only <module> for the request types, so the
+// method is also a candidate under <module> (PHEBS-56), which is recorded so
+// that import is admitted. A fallback match only ever abstains.
+func (index *generatedSyntaxIndex) fallbackImports(protocol, importPath string) []string {
+	if protocol != "thrift" || !strings.Contains(importPath, "/") ||
+		!strings.HasSuffix(path.Base(importPath), "client") {
+		return []string{importPath}
+	}
+	module := path.Dir(importPath)
+	if index.fallbackPackages == nil {
+		index.fallbackPackages = make(map[string]struct{})
+	}
+	index.fallbackPackages[module] = struct{}{}
+	return []string{importPath, module}
+}
+
 func (e extractor) scanSyntaxFile(
 	ctx context.Context,
 	filePath string,
@@ -596,6 +624,9 @@ func buildSourceFileModel(
 		}
 		packageName, admitted := index.packageNames[importPath]
 		if !admitted {
+			if _, fallback := index.fallbackPackages[importPath]; fallback {
+				model.imported[importPath] = struct{}{}
+			}
 			continue
 		}
 		model.imported[importPath] = struct{}{}

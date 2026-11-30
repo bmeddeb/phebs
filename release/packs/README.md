@@ -31,7 +31,9 @@ against the in-tree trust anchor.
   PHEBS-49 added on 2026-11-28 (the 1.0.0 artifacts keep their bytes), and the twelve
   `protobuf-atlas-*-1.1.0` and `caller-map-*`, `caller-comparison-*` and
   `operation-impact-*-1.2.0` artifacts PHEBS-50 added on 2026-11-28, and the three
-  `thrift-contract-*-1.2.0` artifacts PHEBS-52 added on 2026-11-29. The records bind their
+  `thrift-contract-*-1.2.0` artifacts PHEBS-52 added on 2026-11-29, and the nine
+  `thrift-caller-map-*`, `thrift-caller-comparison-*` and
+  `thrift-operation-impact-*-1.4.0` artifacts PHEBS-56 added on 2026-11-29. The records bind their
   digests and the complete census, so never edit, add or remove a file
   without re-qualifying the affected pack.
 - `templates/` holds one `PackRelease` template per pack, derived from the

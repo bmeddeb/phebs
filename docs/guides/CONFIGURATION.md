@@ -1752,6 +1752,20 @@ does a directory with an over-limit or unparseable client source. If the
 projection's bounds are hit, nothing is recorded for that catalog. gRPC
 callers are unchanged. No configuration is involved.
 
+### Thrift calls through a locally declared client interface (PHEBS-56)
+
+Thrift Caller Map claim 1.4.0 (with the comparison and operation Impact claims
+at 1.4.0) reports a call it cannot type, such as one through a struct field or
+parameter whose type is an interface declared in the caller's own package, as
+an explicit `unsupported_receiver_flow` abstention naming the candidate
+operation. Before, such a call was reported only when its file imported the
+generated client package itself. A thriftrw/YARPC client sits in
+`<module>/<service>client`, and callers usually import only `<module>` for the
+request types, so that import now counts too. Nothing new is resolved. The
+resolver catalog (pack 1.9.0) names the rule, so every caller leaf is rescanned
+once after the upgrade. gRPC callers are unchanged. No configuration is
+involved.
+
 ### Thrift Caller Map release selection (PHEBS-42)
 
 The Thrift Caller Map recipe `phebs.thrift.caller.go`, claim version 1.0.0, is
