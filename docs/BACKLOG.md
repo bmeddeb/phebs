@@ -21509,6 +21509,27 @@ run ids, and timing reports use v4. The gates for this release ran on `maria`.
 See the 2026-11-29 PHEBS-54 ADR in `PLAN.md`. Receipts are in
 `~/phebs-instance/receipts/phebs54-2026-11-29/` on `dave`.
 
+*PHEBS-58 closed (2026-11-29; Ben chose option B, found by the PHEBS-55 Meridian run):* [`v0.3.21`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.21)
+was published from `8d1093c5` and installed on `dave`. A coverage-certificate
+run served from its partitioned root now says `count_posture: "not_measured"`,
+copied into topic-inventory and impact coverage rows, and the Atlas and Impact
+tables show "not measured" instead of `0`. Legacy runs keep their exact bytes.
+On `dave` every caller snapshot is unchanged, and Atlas items differ only in the
+pushed repository's run id and commit; all 24 partitioned Kafka runs carry the
+posture. Real aggregation of the counts stays open. See the 2026-11-29 PHEBS-58
+ADR in `PLAN.md`. Receipts are in `~/phebs-instance/receipts/phebs58-2026-11-29/`
+on `dave`.
+
+*PHEBS-59 closed (2026-11-29; Ben chose option A, a sampler flake seen during PHEBS-58 gates):*
+`6429cd07` makes the Linux native sampler treat a child that the kernel marks
+`PF_EXITING` (stat flags, field 9) like a defunct one: when `smaps_rollup`
+refuses with `ESRCH` or `ENOENT` and a fresh `stat` shows the task exiting, the
+row is a coherent exit with RSS `0` instead of a failed sample. An exiting task
+releases its memory map before it turns `Z`, which is the window
+`TestLinuxNativeSamplerAccountsExecClassEpoch` occasionally hit. A live task
+with no exiting flag is still refused. The change is spike code only
+(`spike/t4013`), so no release was cut. The gates ran on `maria`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the

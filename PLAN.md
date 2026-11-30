@@ -20400,3 +20400,45 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       `TestRuntimeClassifiesFailureAfterScheduleMovedAsSuperseded`. Receipts
       are in `~/phebs-instance/receipts/phebs54-2026-11-29/` on `dave`
       (`SUMMARY.md`).
+- **2026-11-29 — PHEBS-58: a partitioned coverage run says its counts are `not_measured` (Ben chose option B; found by the PHEBS-55 Meridian run).**
+  Goal: stop coverage certificates from presenting unmeasured counts as
+  measured zeros. A run served from its partitioned root (`status:
+  partitioned`, PHEBS-37) keeps no legacy coverage record, and partition
+  results store only domain totals (facts, rows, references, bytes,
+  members), so its corpus, candidate, read, unresolved, assertion and atom
+  counts were emitted as `0`, and the Contract Atlas and Impact coverage
+  tables showed `0` for every such run, on Meridian and on `dave`.
+  - **Rule.** A partitioned `CertificateRun` carries `count_posture:
+    "not_measured"`. Topic-inventory coverage rows and impact coverage rows
+    copy the run's posture. The UI shows "not measured" in place of the
+    assertion and unresolved counts when the posture says so. Legacy
+    published runs carry no posture and keep their exact prior bytes.
+  - **Schema.** `count_posture` is an optional field on
+    `coverage-certificate-v3` runs and on the two row types; it is omitted
+    when empty. The `list_kafka_topics` and `read_topic_inventory` MCP
+    output schema digests were re-pinned.
+  - **Versions.** The sixteen pack templates moved one patch each for the
+    new executable; no extractor, claim, card or approval changes. Nothing
+    is re-extracted on upgrade.
+  - **Not established.** The counts are still not measured. Real
+    aggregation (option A) needs the extractor to keep its corpus, read,
+    assertion and atom counts in the partition result, and roots published
+    before such a change would still need this marker.
+  - **Steady-state cost.** One string per partitioned run; nothing per query.
+  - **Verified (2026-11-29).** The gates passed on `8d1093c5` on `maria`
+    (`ci-static` 34 s, `ci-go` 4193 s, `ci-race` 920 s). `v0.3.21` was
+    published from it (runtime sha256 `fedd3a46…`) and installed on `dave`
+    over `v0.3.20` with no configuration change.
+    - Every repository's caller snapshot is byte-identical to `v0.3.20`, and
+      Atlas items are unchanged except `github.com/bmeddeb/phebs`, which
+      moved its run id and source commit because main was pushed.
+    - `list_kafka_topics` lists the same 24 partitioned runs. On `v0.3.20`
+      none carried a posture; on `v0.3.21` every one, and each matching
+      topic coverage row, says `not_measured`. Staged runs carry none.
+      `/api/get_extraction_coverage` is not served on `dave`, so the
+      certificate was read through the topic inventory that embeds it.
+    - A read one minute after the restart caught the instance still
+      warming (Thrift Atlas empty, phebs runs unpublished); the comparison
+      uses a second read after warm-up. Receipts are in
+      `~/phebs-instance/receipts/phebs58-2026-11-29/` on `dave`
+      (`SUMMARY.md`).
