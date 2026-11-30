@@ -13,7 +13,7 @@
       "thrift-caller@1.6.0-released.1"
     ],
     "caller_algorithm": "thrift-caller@1.6.0",
-    "resolver_catalog": "resolver pack 1.10.0, thrift_operation_binding mapped-declaration-service-method-v1, thriftrw_provenance thriftrw-yarpc-module-package-sha1-embedded-v2, package_struct_rule package-struct-fields-v1, thrift_module_fallback_rule thriftrw-module-import-fallback-v1, local_interface_rule local-interface-unique-satisfaction-v1"
+    "resolver_catalog": "resolver pack 1.10.0, thrift_operation_binding mapped-declaration-service-method-v1, thriftrw_provenance thriftrw-yarpc-module-package-sha1-embedded-v2, package_struct_rule package-struct-fields-v1, thrift_module_fallback_rule thriftrw-module-import-fallback-v2, local_interface_rule local-interface-unique-satisfaction-v1"
   },
   "admission": "The released Thrift caller version is admitted only through a verified signed selection; candidate and caller identity fences refuse experimental generations.",
   "surfaces": {

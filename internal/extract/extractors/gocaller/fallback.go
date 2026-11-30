@@ -489,14 +489,16 @@ func syntaxFallbackKey(importPath, method string) string {
 
 // ThriftModuleFallbackRule names the PHEBS-56 fallback admission below; the
 // resolver materialization policy carries it so a change forces a rescan.
-const ThriftModuleFallbackRule = "thriftrw-module-import-fallback-v1"
+const ThriftModuleFallbackRule = "thriftrw-module-import-fallback-v2"
 
 // fallbackImports lists the imports under which a generated method is a
 // name-only fallback candidate. thriftrw-plugin-yarpc puts each service's
 // client in <module>/<service>client, and a caller holding it behind a local
 // interface usually imports only <module> for the request types, so the
 // method is also a candidate under <module> (PHEBS-56), which is recorded so
-// that import is admitted. A fallback match only ever abstains.
+// that import is admitted. A fallback match only ever abstains. v2 never
+// admits it in thriftrw or thriftrw-plugin-yarpc output: the generated server
+// dispatches into its own handler (h.impl.Method), which is not a caller.
 func (index *generatedSyntaxIndex) fallbackImports(protocol, importPath string) []string {
 	if protocol != "thrift" || !strings.Contains(importPath, "/") ||
 		!strings.HasSuffix(path.Base(importPath), "client") {
@@ -508,6 +510,16 @@ func (index *generatedSyntaxIndex) fallbackImports(protocol, importPath string) 
 	}
 	index.fallbackPackages[module] = struct{}{}
 	return []string{importPath, module}
+}
+
+// dropFallbackImports forgets the imports only the thriftrw module fallback
+// admitted, restoring the pre-PHEBS-56 view of a generated file.
+func dropFallbackImports(model sourceFileModel, index generatedSyntaxIndex) {
+	for importPath := range model.imported {
+		if _, admitted := index.packageNames[importPath]; !admitted {
+			delete(model.imported, importPath)
+		}
+	}
 }
 
 func (e extractor) scanSyntaxFile(
@@ -539,6 +551,9 @@ func (e extractor) scanSyntaxFile(
 		file, index,
 		index.packageStructs[packageStructKey(path.Dir(filePath), file.Name.Name)],
 	)
+	if IsThriftRWYARPCClient(blob.Content) || IsThriftRWModuleSource(blob.Content) {
+		dropFallbackImports(model, index)
+	}
 	starts := lineStarts(blob.Content)
 	var unresolved []string
 	for _, declaration := range file.Decls {
