@@ -1,0 +1,126 @@
+{
+ "schema": "phebs-final-release-validation-v1",
+ "pack_id": "phebs.thrift.impact.operation",
+ "pack_claim_version": "1.4.0",
+ "source_commit": "6c1fbe54d7d5990f1a2b8acd1c9fcfc6b7e0b92d",
+ "binary_digest": "sha256:f989ddc830f4b0eeb5bc852356cbc31a88a3a1706f6c1b3aeacb591795d87652",
+ "binary_digest_scope": "CGO_ENABLED=0 go build -trimpath ./cmd/phebs at source_commit with go1.26.5 linux/amd64 on the test host; the released runtime is bound separately by its signed record.",
+ "qualification_artifact_id": null,
+ "qualification": "bounded-integration-tests (Ben's 2026-11-08 acceptance rule); no blind-label round",
+ "historical_measurement_scope": "No new truth population. Thrift operation Impact pages the same resolved rows; claim 1.4.0 inherits the Caller Map's new abstentions.",
+ "current_checks": [
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/extract/extractors/gocaller",
+    "-count=1",
+    "-timeout=180s"
+   ],
+   "pid": 171768,
+   "actual_wait": 0,
+   "seconds": 0.9344081878662109,
+   "tests_passed": 24,
+   "tests_skipped": 0,
+   "log_sha256": "0ee5178ea4b6b88c87f1d826260d856e39882f3c1aa9042b6db349692295f6ab"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/resolvermaterialize",
+    "-count=1",
+    "-timeout=300s"
+   ],
+   "pid": 171842,
+   "actual_wait": 0,
+   "seconds": 5.0893542766571045,
+   "tests_passed": 211,
+   "tests_skipped": 0,
+   "log_sha256": "26370d0956d1404e217d80b640b9a67c7e4be9ef3c1b69f64e5743367caef0fa"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/callerexecute",
+    "-count=1",
+    "-timeout=600s"
+   ],
+   "pid": 172202,
+   "actual_wait": 0,
+   "seconds": 1.4019627571105957,
+   "tests_passed": 127,
+   "tests_skipped": 1,
+   "log_sha256": "d242e5eb5aa08c9b5dceed850584bcf84d5a070ad7a7d6b42fc6a544e7130af8"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./cmd/phebs",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(Thrift.*|.*Atlas.*|CallerMap(PackIdentityAndRecipeFrozen|Released.*|Discovery.*|Ordinary.*|Registration.*)|CallerComparisonReleasedAdmission|OperationImpact.*|ChangeImpactReleasedAdmission|ReleasedExtractors.*|StartupAdmissionAndDiscoveryMatrix|MergeExtractorsReleasedGovernsDomain|ReleaseLoadBindingsForDerivesEveryField|SignReleaseDerivesBindingsAndSelfVerifies|EvidenceExtractors.*)$"
+   ],
+   "pid": 172273,
+   "actual_wait": 0,
+   "seconds": 9.764161586761475,
+   "tests_passed": 218,
+   "tests_skipped": 0,
+   "log_sha256": "dc75abfbc9e6dc42b7bc47bfba7f3d7509bffadfbbef4e65df7ef84a45529f29"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/api",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(.*Thrift.*|.*Catalog.*|Exact(Thrift)?CallerMap.*|.*CallerComparison.*|.*OperationImpact.*)$"
+   ],
+   "pid": 172394,
+   "actual_wait": 0,
+   "seconds": 11.437807559967041,
+   "tests_passed": 195,
+   "tests_skipped": 0,
+   "log_sha256": "5f961396a479142203b04a68c5503999601f6f58c64c487f38f53285e0cc24a1"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/packrelease",
+    "-count=1",
+    "-timeout=90s"
+   ],
+   "pid": 173251,
+   "actual_wait": 0,
+   "seconds": 0.6009070873260498,
+   "tests_passed": 106,
+   "tests_skipped": 0,
+   "log_sha256": "13b85bf5892e64d7843fd288d110d37a8519cc17b83e53963bda503441374225"
+  }
+ ],
+ "build_receipt": "receipts/final-build-result.json; receipts/build-metadata.txt",
+ "review": {
+  "source": "PHEBS-56 option A moves phebs.thrift.impact.operation to claim 1.4.0: thrift-caller 1.6.0 also treats a thriftrw-plugin-yarpc client method as a name-only fallback candidate under its parent module package (<module>/<service>client), and admits that import for the fallback only, so a call through a locally declared client interface in a file that imports only the module package is an explicit unsupported_receiver_flow abstention instead of nothing. The resolver catalog (pack 1.9.0) names the rule thriftrw-module-import-fallback-v1; nothing new resolves and gRPC is unchanged.",
+  "evidence": "A unit test: a call on a local GeoClient field abstains with the candidate operation when the file imports the module package and emits nothing for an unrelated import; it fails without the change. Run once against the Meridian sources with descriptors built from its 46 thriftrw client methods: resolved 22 -> 22, abstentions 0 -> 15.",
+  "security": "Existing Caller Map, comparison, report and citation fences retained; the fallback admission adds no alias, constructor or resolution and only ever produces an abstention.",
+  "steady_state_cost": "Per Thrift caller leaf scan only: one extra fallback key per thriftrw client method and one map lookup per non-client import. Every catalog re-materializes and every caller leaf rescans once. Nothing per query or sync tick."
+ },
+ "not_established": [
+  "Precision, recall, completeness, runtime use, safe retirement, scale or latency/throughput SLO",
+  "Resolution of calls through a local client interface (they are abstentions only)",
+  "Kitex, fbthrift and other generators; methods inherited through Thrift extends"
+ ],
+ "expires_at": "2027-01-12T23:59:59Z"
+}
