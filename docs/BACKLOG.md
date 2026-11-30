@@ -21530,6 +21530,19 @@ releases its memory map before it turns `Z`, which is the window
 with no exiting flag is still refused. The change is spike code only
 (`spike/t4013`), so no release was cut. The gates ran on `maria`.
 
+*PHEBS-56 closed (2026-11-30; Ben chose A then B, found by the PHEBS-55 Meridian run):*
+[`v0.3.22`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.22) (from
+`1cc4764e`) made Thrift calls through a locally declared client interface
+abstain like gRPC, and [`v0.3.23`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.23)
+(from `7601133c`) resolves such calls when exactly one generated client
+satisfies the interface. `v0.3.23` also keeps the A fallback out of
+thriftrw-generated files, which in `v0.3.22` listed generated YARPC server
+dispatch as abstentions (92 on Meridian, 296 on cadence, 98 on yarpc-go). On
+Meridian, Thrift went from 22 resolved and 107 abstentions to 31 and 6, and
+gRPC from 21 and 51 to 44 and 28. All 32 new edges were checked against
+`TOPOLOGY.md`, with no false edge; one real edge the document misses. On
+`dave` no resolved row changed. See the 2026-11-30 PHEBS-56 ADRs in `PLAN.md`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the
