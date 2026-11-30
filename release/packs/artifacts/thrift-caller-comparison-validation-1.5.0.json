@@ -1,0 +1,126 @@
+{
+ "schema": "phebs-final-release-validation-v1",
+ "pack_id": "phebs.thrift.caller.comparison",
+ "pack_claim_version": "1.5.0",
+ "source_commit": "05722afd1ed23b9ba8727ed1a87faec7bb9d736c",
+ "binary_digest": "sha256:9c4c879331dd540f822d5b4a2b2c431a46b4aaef2c860ac4381be8864a43fb94",
+ "binary_digest_scope": "CGO_ENABLED=0 go build -trimpath ./cmd/phebs at source_commit with go1.26.5 linux/amd64 on the test host; the released runtime is bound separately by its signed record.",
+ "qualification_artifact_id": null,
+ "qualification": "bounded-integration-tests (Ben's 2026-11-08 acceptance rule); no blind-label round",
+ "historical_measurement_scope": "No new truth population. Thrift caller comparison compares the same rows; claim 1.5.0 inherits the Caller Map's local interface rows.",
+ "current_checks": [
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/extract/extractors/gocaller",
+    "-count=1",
+    "-timeout=180s"
+   ],
+   "pid": 174405,
+   "actual_wait": 0,
+   "seconds": 0.9208176136016846,
+   "tests_passed": 25,
+   "tests_skipped": 0,
+   "log_sha256": "6dedc198d4a29db0f296850f899d5d3bcc446be99b162ea0e56c3551369c00e0"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/resolvermaterialize",
+    "-count=1",
+    "-timeout=300s"
+   ],
+   "pid": 174479,
+   "actual_wait": 0,
+   "seconds": 5.1770179271698,
+   "tests_passed": 211,
+   "tests_skipped": 0,
+   "log_sha256": "0f5fbb65ab059649c2a50f9499912ed77d253f371a775f7fcf0aab7601de87c3"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/callerexecute",
+    "-count=1",
+    "-timeout=600s"
+   ],
+   "pid": 174832,
+   "actual_wait": 0,
+   "seconds": 1.3383560180664062,
+   "tests_passed": 127,
+   "tests_skipped": 1,
+   "log_sha256": "aca6dcd4c24fed2376856b6db85a7a27077fe7c50ad7cc0490556736cf3cbf94"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./cmd/phebs",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(Thrift.*|.*Atlas.*|CallerMap(PackIdentityAndRecipeFrozen|Released.*|Discovery.*|Ordinary.*|Registration.*)|CallerComparisonReleasedAdmission|OperationImpact.*|ChangeImpactReleasedAdmission|ReleasedExtractors.*|StartupAdmissionAndDiscoveryMatrix|MergeExtractorsReleasedGovernsDomain|ReleaseLoadBindingsForDerivesEveryField|SignReleaseDerivesBindingsAndSelfVerifies|EvidenceExtractors.*)$"
+   ],
+   "pid": 174905,
+   "actual_wait": 0,
+   "seconds": 6.077888011932373,
+   "tests_passed": 218,
+   "tests_skipped": 0,
+   "log_sha256": "e240e942d3ca90927bdb66c10d1d1a7f5da7d53fd5182b554fee94b0ac40b679"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/api",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(.*Thrift.*|.*Catalog.*|Exact(Thrift)?CallerMap.*|.*CallerComparison.*|.*OperationImpact.*)$"
+   ],
+   "pid": 174993,
+   "actual_wait": 0,
+   "seconds": 11.313720464706421,
+   "tests_passed": 195,
+   "tests_skipped": 0,
+   "log_sha256": "2e742b4469d3425263f1d42fdf4a80cad5162effa3e2ede95f8d9986643e59bf"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/packrelease",
+    "-count=1",
+    "-timeout=90s"
+   ],
+   "pid": 175841,
+   "actual_wait": 0,
+   "seconds": 0.5949740409851074,
+   "tests_passed": 106,
+   "tests_skipped": 0,
+   "log_sha256": "cfe05b0f41d5bbb315a2c9a53037bde0ac5878985de492c3729bdd3c5edd380d"
+  }
+ ],
+ "build_receipt": "receipts/final-build-result.json; receipts/build-metadata.txt",
+ "review": {
+  "source": "PHEBS-56 option B moves phebs.thrift.caller.comparison to claim 1.5.0: the direct caller scanner types an interface declared once in the caller's file, with no embedded interface or type parameters, as the one generated client type that declares every one of its methods with an equal canonical signature (parameter and result types spelled by import path through each file's imports). The resolver catalog (pack 1.10.0, local-interface-unique-satisfaction-v1, generated symbol record schema v2) records each generated method's signature. None or several satisfying clients keep the abstention; grpc-caller and thrift-caller stay 1.6.0.",
+  "evidence": "Unit tests: unique satisfaction resolving through a field and a parameter with the interface declared after the struct; a Ping-only interface two clients satisfy staying unresolved while the full interface resolves; a signature mismatch, an extra method and an unsigned catalog resolving nothing; catalog rows carrying signatures for gRPC and thriftrw. Run once against the Meridian sources with descriptors built from their generated clients: gRPC resolved 20 -> 43 and abstentions 51 -> 28, Thrift resolved 22 -> 31 and abstentions 15 -> 6, with no resolved row lost.",
+  "security": "Existing Caller Map, comparison, report and citation fences retained; catalog signatures are bounded at 4 KiB and must start with func(, and strict record decoding refuses unknown fields.",
+  "steady_state_cost": "Per catalog build: one signature render per generated client method. Per caller leaf scan: one render per local interface method and one set intersection per interface. Every catalog re-materializes and every caller leaf rescans once. Nothing per query or sync tick."
+ },
+ "not_established": [
+  "Precision, recall, completeness, runtime use, safe retirement, scale or latency/throughput SLO",
+  "That the value held at run time is the generated client: a wrapper with the same methods is reported as that client's caller",
+  "Interfaces declared in another file, embedding another interface, or generic; unnamed imports whose package name is not known or plain"
+ ],
+ "expires_at": "2027-01-12T23:59:59Z"
+}
