@@ -1,7 +1,7 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.contract.impact.operation-1.2.4",
-  "release_version": "1.2.4",
+  "release_id": "rel-phebs.contract.impact.operation-1.2.5",
+  "release_version": "1.2.5",
   "pack_id": "phebs.contract.impact.operation",
   "pack_claim_version": "1.2.0",
   "card": {
