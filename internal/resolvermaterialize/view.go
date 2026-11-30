@@ -437,6 +437,10 @@ func validateGeneratedSymbolRecord(
 			return errors.New("caller resolver constructors are not canonical")
 		}
 	}
+	if len(record.Signature) > gocaller.MaxMethodSignatureBytes ||
+		record.Signature != "" && !strings.HasPrefix(record.Signature, "func(") {
+		return errors.New("caller resolver symbol signature is invalid")
+	}
 	return nil
 }
 
@@ -464,6 +468,7 @@ func directDescriptorFromRecord(record generatedSymbolRecord) gocaller.DirectDes
 		GeneratorRelativePath: record.GeneratorRelativePath,
 		DeclarationPath:       record.DeclarationPath,
 		DeclarationLineage:    record.DeclarationLineage,
+		Signature:             record.Signature,
 	}
 }
 

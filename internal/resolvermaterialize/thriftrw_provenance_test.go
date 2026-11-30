@@ -227,9 +227,10 @@ func scanYARPCCaller(t *testing.T, view *CallerResolverView) (calls, unresolved 
 // with no generated-from snapshot, hash-verified thriftrw provenance relates a
 // YARPC client to its committed .thrift file, the Thrift method keeps its
 // wire spelling (Go PingTwice is ping_twice), and callers holding
-// echoclient.New(...) or an echoclient.Interface value resolve.
+// echoclient.New(...) or an echoclient.Interface value resolve. Each
+// descriptor carries the method signature through the catalog (PHEBS-56).
 func TestThriftRWProvenanceResolvesYARPCCallers(t *testing.T) {
-	if PackVersion != "1.9.0" || ThriftRWProvenance != "thriftrw-yarpc-module-package-sha1-embedded-v2" ||
+	if PackVersion != "1.10.0" || ThriftRWProvenance != "thriftrw-yarpc-module-package-sha1-embedded-v2" ||
 		FrozenMaterializationPolicy().ThriftRWProvenance != ThriftRWProvenance ||
 		FrozenMaterializationPolicy().MaxThriftRWClients != MaxThriftRWClients {
 		t.Fatalf("thriftrw provenance identity = %q / %q", ThriftRWProvenance, PackVersion)
@@ -245,7 +246,8 @@ func TestThriftRWProvenanceResolvesYARPCCallers(t *testing.T) {
 		got := byMethod[method]
 		if got.State != StateResolved || got.Operation != operation ||
 			got.ClientType != "Interface" || got.DeclarationPath != yarpcIDLPath ||
-			got.DeclarationLineage != yarpcLineage || got.ImportPath != "example.test/thrift/echo/echoclient" {
+			got.DeclarationLineage != yarpcLineage || got.ImportPath != "example.test/thrift/echo/echoclient" ||
+			!strings.HasPrefix(got.Signature, "func(context.Context,") {
 			t.Fatalf("%s descriptor = %+v, want resolved %s", method, got, operation)
 		}
 	}

@@ -149,10 +149,12 @@ func TestDescribeThriftRWYARPCClientSpellsWireMethods(t *testing.T) {
 	want := []GeneratedSymbol{
 		{Protocol: "thrift", ImportPath: "example.test/thrift/echo/echoclient", Package: "echoclient",
 			ClientType: "Interface", Method: "Echo", Operation: "/echo.Echo/echo",
-			Constructors: []string{"New"}, GeneratedPath: "thrift/echo/echoclient/client.go"},
+			Constructors: []string{"New"}, GeneratedPath: "thrift/echo/echoclient/client.go",
+			Signature: "func(context.Context,*example.test/thrift/echo.Ping,...go.uber.org/yarpc.CallOption)(*example.test/thrift/echo.Pong,error)"},
 		{Protocol: "thrift", ImportPath: "example.test/thrift/echo/echoclient", Package: "echoclient",
 			ClientType: "Interface", Method: "Ping", Operation: "/echo.Echo/ping_twice",
-			Constructors: []string{"New"}, GeneratedPath: "thrift/echo/echoclient/client.go"},
+			Constructors: []string{"New"}, GeneratedPath: "thrift/echo/echoclient/client.go",
+			Signature: "func(context.Context,...go.uber.org/yarpc.CallOption)(error)"},
 	}
 	if !reflect.DeepEqual(symbols, want) {
 		t.Fatalf("symbols = %+v\nwant %+v", symbols, want)

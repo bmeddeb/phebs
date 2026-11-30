@@ -1,15 +1,15 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.thrift.caller.comparison-1.4.0",
-  "release_version": "1.4.0",
+  "release_id": "rel-phebs.thrift.caller.comparison-1.5.0",
+  "release_version": "1.5.0",
   "pack_id": "phebs.thrift.caller.comparison",
-  "pack_claim_version": "1.4.0",
+  "pack_claim_version": "1.5.0",
   "card": {
-    "artifact_id": "thrift-caller-comparison-card-1.4.0.md",
+    "artifact_id": "thrift-caller-comparison-card-1.5.0.md",
     "digest": ""
   },
   "manifest": {
-    "artifact_id": "thrift-caller-comparison-manifest-1.4.0.json",
+    "artifact_id": "thrift-caller-comparison-manifest-1.5.0.json",
     "digest": ""
   },
   "implementation": {
@@ -20,7 +20,7 @@
   },
   "referenced_artifacts_root_digest": "",
   "validation": {
-    "artifact_id": "thrift-caller-comparison-validation-1.4.0.json",
+    "artifact_id": "thrift-caller-comparison-validation-1.5.0.json",
     "digest": "",
     "applies": true,
     "expires_at": "2027-01-12T23:59:59Z",
@@ -33,6 +33,7 @@
     "ben-meddeb-2026-11-26-phebs46-thriftrw-yarpc",
     "ben-meddeb-2026-11-27-phebs47-embedded-idl",
     "ben-meddeb-2026-11-27-phebs48-package-structs",
-    "ben-meddeb-2026-11-29-phebs56-thrift-abstention-parity"
+    "ben-meddeb-2026-11-29-phebs56-thrift-abstention-parity",
+    "ben-meddeb-2026-11-29-phebs56-local-interface-satisfaction"
   ]
 }

@@ -28,6 +28,8 @@ type generatedMethod struct {
 	clientType  string
 	method      string
 	binding     symbolBinding
+	// signature (PHEBS-56) is the canonical method type, empty when unknown.
+	signature string
 }
 
 type generatedSyntaxIndex struct {
@@ -36,8 +38,11 @@ type generatedSyntaxIndex struct {
 	// fallbackPackages (PHEBS-56) are thriftrw module packages whose import
 	// admits their service clients' methods as name-only fallback candidates.
 	fallbackPackages map[string]struct{}
-	packageNames     map[string]string
-	constructors     map[string][]string
+	// satisfiers (PHEBS-56 option B) maps method and signature to the
+	// generated client types declaring it; only the direct resolver fills it.
+	satisfiers   map[string][]sourceType
+	packageNames map[string]string
+	constructors map[string][]string
 	// packageStructs (PHEBS-48) holds catalog-projected struct fields keyed
 	// by directory and package clause; nil outside the direct resolver.
 	packageStructs map[string]map[string]sourceStruct
@@ -309,6 +314,7 @@ func grpcSyntaxMethods(
 	})
 
 	var methods []generatedMethod
+	table := newImportTable(file, importPath, nil)
 	for _, declaration := range file.Decls {
 		gen, ok := declaration.(*ast.GenDecl)
 		if !ok || gen.Tok != token.TYPE {
@@ -343,10 +349,16 @@ func grpcSyntaxMethods(
 				anchor := relationAnchor(
 					"grpc", filePath, generatorRelative, operationValues[0], relation,
 				)
+				signature := ""
+				if function, isFunc := field.Type.(*ast.FuncType); isFunc {
+					if value, ok := table.signature(function); ok {
+						signature = value
+					}
+				}
 				methods = append(methods, generatedMethod{
 					importPath: importPath, packageName: file.Name.Name,
 					clientType: typeSpec.Name.Name, method: field.Names[0].Name,
-					binding: bindingFromAnchor(anchor),
+					binding: bindingFromAnchor(anchor), signature: signature,
 				})
 			}
 		}
@@ -368,6 +380,7 @@ func thriftSyntaxMethods(
 		return nil, nil, err
 	}
 	var methods []generatedMethod
+	table := newImportTable(file, importPath, nil)
 	for _, declaration := range file.Decls {
 		fn, ok := declaration.(*ast.FuncDecl)
 		if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 || fn.Body == nil {
@@ -385,10 +398,11 @@ func thriftSyntaxMethods(
 		operation := "/" + file.Name.Name + "." + service + "/" + wireNames[0]
 		relation := attribution.GeneratedFrom("thrift", filePath, "")
 		anchor := relationAnchor("thrift", filePath, "", operation, relation)
+		signature, _ := table.signature(fn.Type)
 		methods = append(methods, generatedMethod{
 			importPath: importPath, packageName: file.Name.Name,
 			clientType: clientType, method: fn.Name.Name,
-			binding: bindingFromAnchor(anchor),
+			binding: bindingFromAnchor(anchor), signature: signature,
 		})
 	}
 	return methods, generatedConstructors(file, methods), nil
@@ -639,6 +653,10 @@ func buildSourceFileModel(
 			model.aliases[spec.Name.Name] = importPath
 		}
 	}
+	satisfied := localInterfaceClients(file, index)
+	for name, client := range satisfied {
+		model.typeAliases[name] = []sourceType{client}
+	}
 	for _, declaration := range file.Decls {
 		gen, ok := declaration.(*ast.GenDecl)
 		if !ok {
@@ -649,6 +667,9 @@ func buildSourceFileModel(
 			for _, spec := range gen.Specs {
 				typeSpec, ok := spec.(*ast.TypeSpec)
 				if !ok {
+					continue
+				}
+				if _, resolved := satisfied[typeSpec.Name.Name]; resolved {
 					continue
 				}
 				if structType, ok := typeSpec.Type.(*ast.StructType); ok {

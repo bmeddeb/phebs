@@ -260,6 +260,7 @@ func DescribeThriftRWYARPCClient(
 		return nil, errors.New("YARPC client does not import its thriftrw module")
 	}
 	interfaceMethods := yarpcInterfaceMethods(file)
+	signatures := yarpcInterfaceSignatures(file, importPath)
 	service, constructor := yarpcService(file)
 	if service == "" || len(interfaceMethods) == 0 {
 		return nil, nil
@@ -286,7 +287,7 @@ func DescribeThriftRWYARPCClient(
 			Protocol: "thrift", ImportPath: importPath, Package: file.Name.Name,
 			ClientType: "Interface", Method: fn.Name.Name,
 			Operation:     "/" + module.Name + "." + service + "/" + wire,
-			GeneratedPath: generatedPath,
+			GeneratedPath: generatedPath, Signature: signatures[fn.Name.Name],
 		}
 		if constructor != "" {
 			symbol.Constructors = []string{constructor}
@@ -397,5 +398,38 @@ func yarpcHelperArgs(fn *ast.FuncDecl, alias string) []string {
 		result = append(result, value)
 	}
 	sort.Strings(result)
+	return result
+}
+
+// yarpcInterfaceSignatures returns the canonical signature of each Interface
+// method (PHEBS-56 option B); a method that cannot be rendered is left out.
+func yarpcInterfaceSignatures(file *ast.File, importPath string) map[string]string {
+	table := newImportTable(file, importPath, nil)
+	result := make(map[string]string)
+	for _, declaration := range file.Decls {
+		general, ok := declaration.(*ast.GenDecl)
+		if !ok || general.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range general.Specs {
+			typeSpec, ok := spec.(*ast.TypeSpec)
+			if !ok || typeSpec.Name.Name != "Interface" {
+				continue
+			}
+			value, ok := typeSpec.Type.(*ast.InterfaceType)
+			if !ok {
+				continue
+			}
+			for _, field := range value.Methods.List {
+				function, isFunc := field.Type.(*ast.FuncType)
+				if !isFunc || len(field.Names) != 1 {
+					continue
+				}
+				if signature, ok := table.signature(function); ok {
+					result[field.Names[0].Name] = signature
+				}
+			}
+		}
+	}
 	return result
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/bmeddeb/phebs/internal/extract"
+	"path"
 	"strings"
 	"testing"
 
@@ -279,5 +280,106 @@ func (s *Server) distance(ctx context.Context) {
 	}
 	if result, facts := scan(`geo "example.com/repo/gen/other"`); result.Emitted != 0 || len(facts) != 0 {
 		t.Fatalf("unrelated import: result = %+v, facts = %+v", result, facts)
+	}
+}
+
+// PHEBS-56 (option B): a local interface whose every method signature
+// equals exactly one generated client's resolves as that client, wherever
+// the struct using it is declared in the file.
+func TestLocalInterfaceUniqueSatisfactionResolves(t *testing.T) {
+	const (
+		client  = "example.com/repo/gen/geo/geoserviceclient"
+		module  = "example.com/repo/gen/geo"
+		yarpc   = "go.uber.org/yarpc"
+		distSig = "func(context.Context,*" + module + ".DistanceMatrixRequest,..." + yarpc + ".CallOption)(*" + module + ".DistanceMatrixResponse,error)"
+		pingSig = "func(context.Context,..." + yarpc + ".CallOption)(error)"
+	)
+	descriptor := func(importPath, method, operation, signature string) gocaller.DirectDescriptor {
+		return gocaller.DirectDescriptor{
+			State: "resolved", Protocol: "thrift", ImportPath: importPath,
+			Package: path.Base(importPath), ClientType: "Interface", Method: method,
+			Operation: operation, Constructors: []string{"New"},
+			GeneratedPath:     strings.TrimPrefix(importPath, "example.com/repo/") + "/client.go",
+			GeneratedObjectID: "1111111111111111111111111111111111111111",
+			GeneratedDigest:   "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+			DeclarationPath:   "idl/x.thrift", DeclarationLineage: "lineage-" + operation,
+			Signature: signature,
+		}
+	}
+	geo := []gocaller.DirectDescriptor{
+		descriptor(client, "DistanceMatrix", "/geo.GeoService/distanceMatrix", distSig),
+		descriptor(client, "Ping", "/geo.GeoService/ping", pingSig),
+	}
+	scan := func(descriptors []gocaller.DirectDescriptor, iface string) []sdk.Fact {
+		t.Helper()
+		source := `package server
+import (
+	"context"
+	"go.uber.org/yarpc"
+	geo "example.com/repo/gen/geo"
+)
+type Server struct{ geo GeoClient }
+func (s *Server) distance(ctx context.Context) {
+	_, _ = s.geo.DistanceMatrix(ctx, &geo.DistanceMatrixRequest{})
+}
+func use(ctx context.Context, c GeoClient) { _ = c.Ping(ctx) }
+type GeoClient interface {
+` + iface + `
+}
+`
+		var facts []sdk.Fact
+		if _, err := gocaller.ScanDirectSyntaxFile(context.Background(), gocaller.DirectScanRequest{
+			Protocol: "thrift", Path: "services/eta/server.go",
+			Blob:        sdk.Blob{Content: source, Digest: "sha256:source"},
+			Descriptors: descriptors,
+		}, func(fact sdk.Fact) error { facts = append(facts, fact); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return facts
+	}
+	const full = `	DistanceMatrix(ctx context.Context, req *geo.DistanceMatrixRequest, opts ...yarpc.CallOption) (*geo.DistanceMatrixResponse, error)
+	Ping(ctx context.Context, opts ...yarpc.CallOption) error`
+	predicates := func(facts []sdk.Fact) map[string]string {
+		result := map[string]string{}
+		for _, fact := range facts {
+			result[fact.Assertion.Object] = fact.Assertion.Predicate
+		}
+		return result
+	}
+	got := predicates(scan(geo, full))
+	if got["/geo.GeoService/distanceMatrix"] != "CALLS_OPERATION" || got["/geo.GeoService/ping"] != "CALLS_OPERATION" || len(got) != 2 {
+		t.Fatalf("unique satisfaction (field and parameter) = %v", got)
+	}
+	// A second client declaring Ping with the same signature makes a
+	// Ping-only interface ambiguous; the full interface stays unique.
+	other := append(append([]gocaller.DirectDescriptor(nil), geo...),
+		descriptor("example.com/repo/gen/maps/mapsclient", "Ping", "/maps.Maps/ping", pingSig))
+	if got := predicates(scan(other, "\tPing(ctx context.Context, opts ...yarpc.CallOption) error")); got["/geo.GeoService/ping"] == "CALLS_OPERATION" || got["/maps.Maps/ping"] == "CALLS_OPERATION" {
+		t.Fatalf("ambiguous satisfaction resolved: %v", got)
+	}
+	if got := predicates(scan(other, full)); got["/geo.GeoService/ping"] != "CALLS_OPERATION" {
+		t.Fatalf("unique among two clients = %v", got)
+	}
+	// A signature that differs (no variadic options) is not satisfied, and
+	// neither is a method the client does not declare.
+	for name, iface := range map[string]string{
+		"signature mismatch": "\tPing(ctx context.Context) error",
+		"extra method":       full + "\n\tClose() error",
+	} {
+		for object, predicate := range predicates(scan(geo, iface)) {
+			if predicate == "CALLS_OPERATION" {
+				t.Fatalf("%s resolved %s", name, object)
+			}
+		}
+	}
+	// Without catalog signatures (an older catalog) nothing new resolves.
+	unsigned := append([]gocaller.DirectDescriptor(nil), geo...)
+	for index := range unsigned {
+		unsigned[index].Signature = ""
+	}
+	for object, predicate := range predicates(scan(unsigned, full)) {
+		if predicate == "CALLS_OPERATION" {
+			t.Fatalf("unsigned catalog resolved %s", object)
+		}
 	}
 }

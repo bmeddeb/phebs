@@ -436,6 +436,7 @@ func emitThriftRWSymbols(
 		record.State, record.Reason = client.state, client.reason
 		record.ImportPath, record.Package = symbol.ImportPath, symbol.Package
 		record.ClientType, record.Method = symbol.ClientType, symbol.Method
+		record.Signature = symbol.Signature
 		record.Operation = symbol.Operation
 		record.Constructors = append([]string(nil), symbol.Constructors...)
 		if client.state == StateResolved && len(candidates) == 1 {

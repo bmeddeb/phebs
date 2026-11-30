@@ -228,7 +228,7 @@ func scanHelloCallerLineage(t *testing.T, view *CallerResolverView, lineage stri
 // protoc-gen-go emits.
 func TestProtoDescriptorProvenanceResolvesGRPCCallers(t *testing.T) {
 	policy := FrozenMaterializationPolicy()
-	if PackVersion != "1.9.0" || ProtoDescriptorProvenance != "protoc-gen-go-embedded-descriptor-equal-declared-v2" ||
+	if PackVersion != "1.10.0" || ProtoDescriptorProvenance != "protoc-gen-go-embedded-descriptor-equal-declared-v2" ||
 		policy.ProtoDescriptorProvenance != ProtoDescriptorProvenance ||
 		policy.MaxProtoDescriptorCandidates != MaxProtoDescriptorCandidates ||
 		policy.MaxProtoDescriptorBytes != MaxProtoDescriptorBytes {
@@ -246,7 +246,8 @@ func TestProtoDescriptorProvenanceResolvesGRPCCallers(t *testing.T) {
 					got.DeclarationPath != helloProtoPath || got.DeclarationLineage != helloLineage ||
 					got.ImportPath != helloImportPath || got.ClientType != "GreeterClient" ||
 					got.GeneratedPath != helloClientPath ||
-					!slices.Equal(got.Constructors, []string{"NewGreeterClient"}) {
+					!slices.Equal(got.Constructors, []string{"NewGreeterClient"}) ||
+					!strings.HasPrefix(got.Signature, "func(context.Context,") {
 					t.Fatalf("%s descriptor = %+v, want resolved to %s", got.Method, got, helloProtoPath)
 				}
 			}

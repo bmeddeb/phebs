@@ -19,14 +19,14 @@ import (
 )
 
 const (
-	PackVersion = "1.9.0"
+	PackVersion = "1.10.0"
 
 	GoModulePackName            = "go-module"
 	GRPCGeneratedPackName       = "grpc-generated-attribution"
 	ThriftGeneratedPackName     = "thrift-generated-attribution"
 	GoModuleRecordSchema        = "phebs-resolver-go-module-v1"
 	GeneratedRecordSchema       = "phebs-resolver-generated-attribution-v2"
-	GeneratedSymbolRecordSchema = "phebs-resolver-generated-go-symbol-v1"
+	GeneratedSymbolRecordSchema = "phebs-resolver-generated-go-symbol-v2"
 	// ThriftOperationBinding (PHEBS-42) names how a Thrift generated client
 	// symbol takes its operation: the one operation its mapped declaration
 	// lineage declares for the same service and method. The generated Go
@@ -252,6 +252,8 @@ type MaterializationPolicy struct {
 	ThriftRWProvenance                    string `json:"thriftrw_provenance"`
 	MaxThriftRWClients                    int    `json:"max_thriftrw_clients"`
 	ThriftModuleFallbackRule              string `json:"thrift_module_fallback_rule"`
+	LocalInterfaceRule                    string `json:"local_interface_rule"`
+	MaxMethodSignatureBytes               int    `json:"max_method_signature_bytes"`
 	ProtoDescriptorProvenance             string `json:"proto_descriptor_provenance"`
 	MaxProtoDescriptorCandidates          int    `json:"max_proto_descriptor_candidates"`
 	MaxProtoDescriptorBytes               int    `json:"max_proto_descriptor_bytes"`
@@ -306,6 +308,8 @@ func FrozenMaterializationPolicy() MaterializationPolicy {
 		ThriftRWProvenance:                    ThriftRWProvenance,
 		MaxThriftRWClients:                    MaxThriftRWClients,
 		ThriftModuleFallbackRule:              gocaller.ThriftModuleFallbackRule,
+		LocalInterfaceRule:                    gocaller.LocalInterfaceRule,
+		MaxMethodSignatureBytes:               gocaller.MaxMethodSignatureBytes,
 		ProtoDescriptorProvenance:             ProtoDescriptorProvenance,
 		MaxProtoDescriptorCandidates:          MaxProtoDescriptorCandidates,
 		MaxProtoDescriptorBytes:               MaxProtoDescriptorBytes,
@@ -419,6 +423,9 @@ type generatedSymbolRecord struct {
 	GeneratorRelativePath string   `json:"generator_relative_path,omitempty"`
 	DeclarationPath       string   `json:"declaration_path,omitempty"`
 	DeclarationLineage    string   `json:"declaration_lineage,omitempty"`
+	// Signature (PHEBS-56, record schema v2) is the client method's
+	// canonical type, compared against callers' local interfaces.
+	Signature string `json:"signature,omitempty"`
 }
 
 // packageStructRecord (PHEBS-48) is either the one package_struct_scan status

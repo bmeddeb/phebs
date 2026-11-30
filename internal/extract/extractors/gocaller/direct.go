@@ -26,6 +26,8 @@ type GeneratedSymbol struct {
 	Constructors          []string
 	GeneratedPath         string
 	GeneratorRelativePath string
+	// Signature (PHEBS-56) is the method's canonical type; empty when unknown.
+	Signature string
 }
 
 // DirectDescriptor is one exact resolver-catalog symbol projection consumed
@@ -47,6 +49,7 @@ type DirectDescriptor struct {
 	GeneratorRelativePath string
 	DeclarationPath       string
 	DeclarationLineage    string
+	Signature             string
 }
 
 // GeneratedSourceIdentity is one exact catalog-owned generated input. The
@@ -171,6 +174,7 @@ func DescribeGeneratedSource(
 			Method: method.method, Operation: method.binding.operation,
 			Constructors: values, GeneratedPath: generatedPath,
 			GeneratorRelativePath: method.binding.generatorRelative,
+			Signature:             method.signature,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -309,9 +313,10 @@ func NewDirectResolverWithGeneratedSources(
 			method := generatedMethod{
 				importPath: descriptor.ImportPath, packageName: descriptor.Package,
 				clientType: descriptor.ClientType, method: descriptor.Method,
-				binding: binding,
+				binding: binding, signature: descriptor.Signature,
 			}
 			index.methods[key] = append(index.methods[key], method)
+			index.addSatisfier(method)
 			for _, fallbackImport := range index.fallbackImports(protocol, descriptor.ImportPath) {
 				fallbackKey := syntaxFallbackKey(fallbackImport, descriptor.Method)
 				index.methodFallback[fallbackKey] = append(
@@ -461,6 +466,10 @@ func validateDirectDescriptor(protocol string, descriptor DirectDescriptor) erro
 		if constructor == "" || index > 0 && descriptor.Constructors[index-1] >= constructor {
 			return errors.New("direct descriptor constructors are not canonical")
 		}
+	}
+	if len(descriptor.Signature) > MaxMethodSignatureBytes ||
+		descriptor.Signature != "" && !strings.HasPrefix(descriptor.Signature, "func(") {
+		return errors.New("direct descriptor signature is invalid")
 	}
 	return nil
 }

@@ -1150,6 +1150,7 @@ func emitGeneratedSymbols(
 		record.Operation = symbol.Operation
 		record.Constructors = slices.Clone(symbol.Constructors)
 		record.GeneratorRelativePath = symbol.GeneratorRelativePath
+		record.Signature = symbol.Signature
 		if state == StateResolved && len(candidates) == 1 {
 			record.DeclarationPath = candidates[0].DeclarationPath
 			record.DeclarationLineage = candidates[0].DeclarationLineage

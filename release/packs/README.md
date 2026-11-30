@@ -33,7 +33,10 @@ against the in-tree trust anchor.
   `operation-impact-*-1.2.0` artifacts PHEBS-50 added on 2026-11-28, and the three
   `thrift-contract-*-1.2.0` artifacts PHEBS-52 added on 2026-11-29, and the nine
   `thrift-caller-map-*`, `thrift-caller-comparison-*` and
-  `thrift-operation-impact-*-1.4.0` artifacts PHEBS-56 added on 2026-11-29. The records bind their
+  `thrift-operation-impact-*-1.4.0` artifacts PHEBS-56 added on 2026-11-29, and the eighteen
+  `caller-map-*`, `caller-comparison-*` and `operation-impact-*-1.3.0` and
+  `thrift-caller-map-*`, `thrift-caller-comparison-*` and
+  `thrift-operation-impact-*-1.5.0` artifacts PHEBS-56 option B added on 2026-11-29. The records bind their
   digests and the complete census, so never edit, add or remove a file
   without re-qualifying the affected pack.
 - `templates/` holds one `PackRelease` template per pack, derived from the

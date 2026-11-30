@@ -1766,6 +1766,22 @@ resolver catalog (pack 1.9.0) names the rule, so every caller leaf is rescanned
 once after the upgrade. gRPC callers are unchanged. No configuration is
 involved.
 
+### Callers through a local interface one generated client satisfies (PHEBS-56)
+
+gRPC Caller Map claim 1.3.0 and Thrift Caller Map claim 1.5.0 (with their
+comparison and operation Impact claims) resolve a call made through a struct
+field, parameter or variable whose type is an interface declared in the
+caller's own file, when every method of that interface has the same parameter
+and result types as the method of exactly one generated client type in the
+repository. Types are compared as written, through each file's imports, so
+`opts ...grpc.CallOption` must be declared as the generated client declares it.
+An interface that no client, or more than one, satisfies keeps the call an
+explicit abstention, as does one declared in another file, one that embeds
+another interface, and a generic one. The resolver catalog (pack 1.10.0) now
+records each generated method's signature, so every catalog is rebuilt and
+every caller leaf rescanned once after the upgrade. No configuration is
+involved.
+
 ### Thrift Caller Map release selection (PHEBS-42)
 
 The Thrift Caller Map recipe `phebs.thrift.caller.go`, claim version 1.0.0, is

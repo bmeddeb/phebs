@@ -186,7 +186,7 @@ var releasedClaims = map[string]string{
 // claim 1.2.0 (PHEBS-50) its declared-descriptor attribution.
 const (
 	callerComparisonPackID       = "phebs.grpc.caller.comparison"
-	callerComparisonClaimVersion = "1.2.0"
+	callerComparisonClaimVersion = "1.3.0"
 )
 
 // thriftCallerComparisonPackID is the PHEBS-44 claim: caller comparison for
@@ -195,17 +195,17 @@ const (
 // Thrift pairs stay unreleased.
 const (
 	thriftCallerComparisonPackID       = "phebs.thrift.caller.comparison"
-	thriftCallerComparisonClaimVersion = "1.4.0"
+	thriftCallerComparisonClaimVersion = "1.5.0"
 )
 const operationImpactPackID = "phebs.contract.impact.operation"
-const operationImpactClaimVersion = "1.2.0" // PHEBS-50
+const operationImpactClaimVersion = "1.3.0" // PHEBS-56
 
 // thriftOperationImpactPackID is the PHEBS-45 claim: the operation Impact
 // report for exact Thrift endpoints, admitted only beside the released Thrift
 // Caller Map recipe (see releasedThriftOperationImpact).
 const (
 	thriftOperationImpactPackID       = "phebs.thrift.impact.operation"
-	thriftOperationImpactClaimVersion = "1.4.0"
+	thriftOperationImpactClaimVersion = "1.5.0"
 )
 
 // changeImpactPackID is the PHEBS-41 composed change-impact claim: the
@@ -550,10 +550,12 @@ func mergeExtractors(dark, released []extract.Extractor) []extract.Extractor {
 // (resolver pack 1.7.0); the extractor recipe is unchanged. Claim 1.2.0
 // (PHEBS-50) binds clients whose .proto is not committed, or is stale, to the
 // declaration proto-contract 5.0.0 reads from the generated descriptor
-// (resolver pack 1.8.0).
+// (resolver pack 1.8.0). Claim 1.3.0 (PHEBS-56, resolver pack 1.10.0) also
+// resolves calls through a local interface that exactly one generated client
+// satisfies.
 const (
 	callerMapPackID       = "phebs.grpc.caller.go"
-	callerMapClaimVersion = "1.2.0"
+	callerMapClaimVersion = "1.3.0"
 )
 
 // callerMapRecipe is the fixed in-tree extractor set implementing the T47.2a
@@ -587,12 +589,14 @@ func (releasedGRPCCaller) Version() string { return "1.6.0-released.1" }
 // the resolver catalog's hash-verified thriftrw provenance (resolver pack
 // 1.4.0); the extractor recipe is unchanged. Claim 1.4.0 (PHEBS-56, resolver
 // pack 1.9.0) makes calls through a local client interface explicit
-// abstentions when the file imports only the thriftrw module package. Thrift
+// abstentions when the file imports only the thriftrw module package, and
+// claim 1.5.0 (PHEBS-56, resolver pack 1.10.0) resolves calls through a local
+// interface that exactly one generated client satisfies. Thrift
 // caller comparison is its own claim (thriftCallerComparisonPackID, PHEBS-44), and so is Thrift
 // operation Impact (thriftOperationImpactPackID, PHEBS-45).
 const (
 	thriftCallerMapPackID       = "phebs.thrift.caller.go"
-	thriftCallerMapClaimVersion = "1.4.0"
+	thriftCallerMapClaimVersion = "1.5.0"
 )
 
 // thriftCallerMapRecipe carries the Thrift declaration extractor for the same
