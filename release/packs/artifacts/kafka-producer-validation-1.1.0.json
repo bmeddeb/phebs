@@ -1,0 +1,130 @@
+{
+  "schema": "phebs-final-release-validation-v1",
+  "pack_id": "phebs.kafka.producer",
+  "pack_claim_version": "1.1.0",
+  "source_commit": "608c54a4e8319d75024a55bb63a16782d731bd0a",
+  "binary_digest": "sha256:c291f5e91aeac2099154e8bb9102fc9e729efb72a3830b4f6de85b92d9ef0f93",
+  "binary_digest_scope": "CGO_ENABLED=0 go build -trimpath ./cmd/phebs at source_commit with go1.26.5 linux/amd64 on the test host; the released runtime is bound separately by its signed record.",
+  "qualification_artifact_id": null,
+  "qualification": "bounded-integration-tests (Ben's 2026-11-08 acceptance rule); no blind-label round",
+  "historical_measurement_scope": "No new truth population. A module-const row replaces exactly one selector-expr abstention at the same span; every other site keeps the row the T55.1/T56.1 measured rules give.",
+  "current_checks": [
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "./internal/extract/extractors/kafkago",
+        "-count=1",
+        "-timeout=180s"
+      ],
+      "pid": 868372,
+      "actual_wait": 0,
+      "seconds": 0.17603421211242676,
+      "tests_passed": 27,
+      "tests_skipped": 0,
+      "log_sha256": "262639649d862428f4a2dce4174e1fe814072d9a7a6b32538d2b073a75593845"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "./internal/extract",
+        "-count=1",
+        "-timeout=600s",
+        "-run",
+        "^Test(Kafka.*|.*Candidate.*|.*Imports.*|Pure.*|EvidencePartition.*|T40R1ExactKafka.*|ImplementationRevision.*)$"
+      ],
+      "pid": 868432,
+      "actual_wait": 0,
+      "seconds": 8.895277738571167,
+      "tests_passed": 92,
+      "tests_skipped": 0,
+      "log_sha256": "2e3b00fc859ad8a5461301e234642e152c67508d962675c33e57b526bf5f8671"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "./cmd/phebs",
+        "-count=1",
+        "-timeout=600s",
+        "-run",
+        "^Test(.*Kafka.*|.*Topic.*|ReleasedExtractors.*|StartupAdmissionAndDiscoveryMatrix|MergeExtractorsReleasedGovernsDomain|ReleaseLoadBindingsForDerivesEveryField|SignReleaseDerivesBindingsAndSelfVerifies|EvidenceExtractors.*|ProjectT421FinalCatalogMatchesFrozenLogicalRevisions)$"
+      ],
+      "pid": 868908,
+      "actual_wait": 0,
+      "seconds": 54.11432766914368,
+      "tests_passed": 36,
+      "tests_skipped": 0,
+      "log_sha256": "9b7fef09c5746591e41e036507bcb229daecceaf04542d8b4daf8a00ae31d848"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "./internal/api",
+        "-count=1",
+        "-timeout=300s",
+        "-run",
+        "^Test(.*Kafka.*|.*Topic.*)$"
+      ],
+      "pid": 869300,
+      "actual_wait": 0,
+      "seconds": 5.296746730804443,
+      "tests_passed": 35,
+      "tests_skipped": 0,
+      "log_sha256": "3aa5739f0856d2e98e9f256bcc1b4cddc67ca7f8a6f569c6640b2378fc3d8c27"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "./internal/mcp",
+        "-count=1",
+        "-timeout=300s",
+        "-run",
+        "^Test(.*Kafka.*|.*Topic.*)$"
+      ],
+      "pid": 869528,
+      "actual_wait": 0,
+      "seconds": 2.0376977920532227,
+      "tests_passed": 10,
+      "tests_skipped": 0,
+      "log_sha256": "573b94a80588cf271d767a512dca1309dbb456c016596024a07e115daf4dc4a4"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "./internal/packrelease",
+        "-count=1",
+        "-timeout=90s"
+      ],
+      "pid": 869641,
+      "actual_wait": 0,
+      "seconds": 0.3968513011932373,
+      "tests_passed": 106,
+      "tests_skipped": 0,
+      "log_sha256": "c71eacb280e6275f36e93e38687e398e79e0d41b8af43710bdf741e1288d8f6d"
+    }
+  ],
+  "build_receipt": "receipts/final-build-result.json; receipts/build-metadata.txt",
+  "review": {
+    "source": "PHEBS-57 (option A) moves phebs.kafka.producer to claim 1.1.0: kafkago 1.2.0 at implementation revision 1 binds a Topic written pkg.Name as module-const when pkg imports a package of the importing file's own Go module (or of a module its go.mod replaces with an unversioned relative directory whose go.mod declares that path) and the package declares Name once, or again with the same value, at package level as a const with a string literal initializer. The candidate view is kafka-go-paths-v3 (adds go.mod); the frozen T42 harness keeps kafka-go-paths-v2.",
+    "evidence": "Extractor tests for imported untyped, typed and explicitly typed consts on both planes, named imports, nested modules, a local replace and an equal redeclaration; refusals for a missing go.mod, another module without replace, a versioned replace, a replace whose target declares another module, an unparsable or mixed-clause package, conflicting declarations, a shadowing local, a dot import, an outside package with the same conventional name, a vendored importer, iota, const-to-const and var; a strict corpus that fails any fact not citing the latest read; a real-worker test publishing one module-const row and one selector-expr abstention. Run once with the real extractor over every dave repository at HEAD (cadence, grpc-go, microservices-demo, phebs, yarpc-go, gohive): no row changes; cadence's five abstentions are struct fields and stay refused.",
+    "security": "Unchanged reader posture: in-process go/parser over candidate-view blobs inside the site's extraction partition; go.mod is read with the shared resolverinput module-path parser and a local replace scan; no process execution, network or filesystem access beyond Corpus.Read.",
+    "steady_state_cost": "Per extraction, a path-only walk, then reads of each go.mod and each imported package's files only in partitions where a Kafka file uses a selector topic, plus one re-read of that file. Nothing per query, sync tick or startup. The revision bump re-extracts both Kafka planes once per repository on upgrade."
+  },
+  "not_established": [
+    "Precision, recall, completeness, runtime use, scale or latency/throughput SLO",
+    "Topic-name precision of module-const rows (no labelled population; the PHEBS-55 Meridian census counted 3 producer and 4 consumer selector-expr sites, not reachable from the validation host)",
+    "Packages or go.mod outside the site's extraction partition, go.work workspaces, versioned replaces, and topics passed through vars, struct fields, parameters or wrappers (option B)"
+  ],
+  "expires_at": "2027-01-12T23:59:59Z"
+}
