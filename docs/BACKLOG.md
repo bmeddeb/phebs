@@ -21559,6 +21559,13 @@ re-extracted once and no row changed, as measured before release. The gain
 on Meridian (at most 7 sites) is not yet measured, because Meridian is not
 reachable from `dave`. See the PHEBS-57 "Verified" bullet in `PLAN.md`.
 
+*PHEBS-57 closed (2026-12-01; B dropped by Ben):* Meridian's `kafkax.Publish`
+is a method on `*kafkax.Producer`, not a package function. Without
+name-based binding, B could bind at most 3 calls (trip-service ×2,
+payment-service ×1), all already `topics.X` constants; the `"order.placed"`
+example sits behind an interface. Nothing was built. See the 2026-12-01
+PHEBS-57 (B) ADR in `PLAN.md`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the

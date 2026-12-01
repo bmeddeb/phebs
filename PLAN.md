@@ -20593,3 +20593,26 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       probe deadline first, so a starved probe is refused without a fence.
       `95fe8f76` requires three consecutive refusals (10 ms each). Test
       only; no flake exemption was taken.
+- **2026-12-01 — PHEBS-57 (B) dropped; the ticket closes on A (Ben chose "Drop B, close ticket").**
+  Option B was a one-hop parameter flow so that `kafkax.Publish(ctx,
+  "order.placed", …)` would bind at the call site. Meridian's code (read
+  on `maria` by Ben's own grep, 2026-12-01; nothing copied to `dave`)
+  showed the premise was wrong: `Publish` is a method on
+  `*kafkax.Producer`, so a call binds only if its receiver is proved to be
+  that type, and name-based binding stays refused.
+  - **What B could reach.** Ten `.Publish(` calls in `services/`. Three
+    have a receiver declared as the concrete `*kafkax.Producer`
+    (trip-service ×2, payment-service ×1), and all three already pass
+    `topics.X` constants. The motivating `"order.placed"` and
+    `"order.completed"` (order-service) and `topics.RiderSignup`
+    (rider-service) go through local interfaces that tests fake.
+    delivery-dispatch's receiver type was not shown. kitchen and
+    driver-location use their own publishers without a topic argument.
+    The consumer list (`notification-service`'s package-level
+    `consumedTopics` slice → `NewConsumer` → struct field → `Consume`) is
+    a var, a field and two hops, outside B.
+  - **Decision.** At most 3 rows would not justify module-wide caller
+    discovery, field-type lookup and a wider read set. The wrapper's own
+    `Topic: topic` site keeps abstaining, which reports the gap honestly.
+    Nothing was built; no release follows.
+  - **Steady-state cost.** None: no code, view or claim changes.
