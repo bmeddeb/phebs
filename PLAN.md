@@ -20586,3 +20586,10 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       identical in all seven repositories, as measured before release.
     - Meridian was not re-run: it is not reachable from `dave`, so the
       expected gain there (at most 7 sites) is not established.
+    - The gates on the docs head (`1d467516`) failed once in `ci-go`:
+      `TestResyncOwnersDrainAllConnections` read 4 enqueues where 2 were
+      due. The owner-pause probe loops (five tests) took one refused
+      `Enter` as proof that `Pause` had fenced, but `Enter` checks the
+      probe deadline first, so a starved probe is refused without a fence.
+      `95fe8f76` requires three consecutive refusals (10 ms each). Test
+      only; no flake exemption was taken.
