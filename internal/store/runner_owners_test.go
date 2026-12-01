@@ -107,13 +107,18 @@ func TestRunnerOwnersIncludeSecondChildPersistenceAndReport(t *testing.T) {
 	go func() { paused <- owners.Pause(ctx) }()
 	// One spare slot lets the test observe that new turns actually park,
 	// without assuming scheduling order or adding a production test hook.
-	for {
-		probeCtx, stop := context.WithTimeout(ctx, time.Millisecond)
+	// A probe refused once may only have been starved past its deadline
+	// before Enter saw the fence (Enter checks the deadline first), so
+	// require consecutive refusals; an unfenced Enter admits at once.
+	for misses := 0; misses < 3; {
+		probeCtx, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 		probe, err := owners.Enter(probeCtx)
 		stop()
 		if err != nil {
-			break
+			misses++
+			continue
 		}
+		misses = 0
 		probe.End()
 	}
 	beats := state.heartbeats.Load()

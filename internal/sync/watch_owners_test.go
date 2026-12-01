@@ -54,13 +54,18 @@ func TestWatcherOwnersDrainEnqueueAndPreserveBaseline(t *testing.T) {
 	}
 	paused := make(chan error, 1)
 	go func() { paused <- owners.Pause(ctx) }()
-	for {
-		probeCtx, stop := context.WithTimeout(ctx, time.Millisecond)
+	// A probe refused once may only have been starved past its deadline
+	// before Enter saw the fence (Enter checks the deadline first), so
+	// require consecutive refusals; an unfenced Enter admits at once.
+	for misses := 0; misses < 3; {
+		probeCtx, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 		probe, err := owners.Enter(probeCtx)
 		stop()
 		if err != nil {
-			break
+			misses++
+			continue
 		}
+		misses = 0
 		probe.End()
 	}
 	select {
@@ -132,13 +137,18 @@ func TestResyncOwnersDrainAllConnections(t *testing.T) {
 	}
 	paused := make(chan error, 1)
 	go func() { paused <- owners.Pause(ctx) }()
-	for {
-		probeCtx, stop := context.WithTimeout(ctx, time.Millisecond)
+	// A probe refused once may only have been starved past its deadline
+	// before Enter saw the fence (Enter checks the deadline first), so
+	// require consecutive refusals; an unfenced Enter admits at once.
+	for misses := 0; misses < 3; {
+		probeCtx, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 		probe, err := owners.Enter(probeCtx)
 		stop()
 		if err != nil {
-			break
+			misses++
+			continue
 		}
+		misses = 0
 		probe.End()
 	}
 	select {
@@ -155,8 +165,8 @@ func TestResyncOwnersDrainAllConnections(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("resync turn did not drain")
 	}
-	if state.calls.Load() != 2 {
-		t.Fatal("pause did not cover the whole connection-enqueue turn")
+	if calls := state.calls.Load(); calls != 2 {
+		t.Fatalf("pause did not cover exactly the first connection-enqueue turn: calls=%d", calls)
 	}
 	if err := owners.Resume(); err != nil {
 		t.Fatal(err)
