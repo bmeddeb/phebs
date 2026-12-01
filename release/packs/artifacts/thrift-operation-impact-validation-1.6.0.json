@@ -1,0 +1,126 @@
+{
+ "schema": "phebs-final-release-validation-v1",
+ "pack_id": "phebs.thrift.impact.operation",
+ "pack_claim_version": "1.6.0",
+ "source_commit": "a3f80e7ed9f51ddcafe93a7dce9feee18ca6fb94",
+ "binary_digest": "sha256:108145372a3c499cd1a3acbb52dd688d5fa9058d23b90eb8ea6df7d19f074a25",
+ "binary_digest_scope": "CGO_ENABLED=0 go build -trimpath ./cmd/phebs at source_commit with go1.26.5 linux/amd64 on the test host; the released runtime is bound separately by its signed record.",
+ "qualification_artifact_id": null,
+ "qualification": "bounded-integration-tests (Ben's 2026-11-08 acceptance rule); no blind-label round",
+ "historical_measurement_scope": "No new truth population. Thrift operation Impact pages the same rows; claim 1.6.0 inherits the Caller Map's inherited-operation rows.",
+ "current_checks": [
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/extract/extractors/gocaller",
+    "-count=1",
+    "-timeout=180s"
+   ],
+   "pid": 1483313,
+   "actual_wait": 0,
+   "seconds": 0.9814367294311523,
+   "tests_passed": 27,
+   "tests_skipped": 0,
+   "log_sha256": "b9d119da3619d128432c3f688f9b8d7001363103269e078c3290ca12b37a5497"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/resolvermaterialize",
+    "-count=1",
+    "-timeout=300s"
+   ],
+   "pid": 1483387,
+   "actual_wait": 0,
+   "seconds": 5.840738773345947,
+   "tests_passed": 220,
+   "tests_skipped": 0,
+   "log_sha256": "b9f147b2ff1bc616becac4fc9fdd0d7318c10f5e5ba79b54d7e8262cc193d974"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/callerexecute",
+    "-count=1",
+    "-timeout=600s"
+   ],
+   "pid": 1483925,
+   "actual_wait": 0,
+   "seconds": 1.8703293800354004,
+   "tests_passed": 127,
+   "tests_skipped": 1,
+   "log_sha256": "7fbd7ddad44f8956d1955603d6c220c439761d3780116cfea7a92efed503ee7c"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./cmd/phebs",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(Thrift.*|.*Atlas.*|CallerMap(PackIdentityAndRecipeFrozen|Released.*|Discovery.*|Ordinary.*|Registration.*)|CallerComparisonReleasedAdmission|OperationImpact.*|ChangeImpactReleasedAdmission|ReleasedExtractors.*|StartupAdmissionAndDiscoveryMatrix|MergeExtractorsReleasedGovernsDomain|ReleaseLoadBindingsForDerivesEveryField|SignReleaseDerivesBindingsAndSelfVerifies|EvidenceExtractors.*)$"
+   ],
+   "pid": 1484115,
+   "actual_wait": 0,
+   "seconds": 9.501436710357666,
+   "tests_passed": 218,
+   "tests_skipped": 0,
+   "log_sha256": "4005f959d8e0e0a558b37db10204e418c7fdcd7063a6deff3e1a91e954668145"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/api",
+    "-count=1",
+    "-timeout=300s",
+    "-run",
+    "^Test(.*Thrift.*|.*Catalog.*|Exact(Thrift)?CallerMap.*|.*CallerComparison.*|.*OperationImpact.*)$"
+   ],
+   "pid": 1484614,
+   "actual_wait": 0,
+   "seconds": 11.268914222717285,
+   "tests_passed": 195,
+   "tests_skipped": 0,
+   "log_sha256": "85a0cb0c560083b2b60e92ccee03a948dad5521b089d51c424d674ba21453ab8"
+  },
+  {
+   "command": [
+    "go",
+    "test",
+    "-json",
+    "./internal/packrelease",
+    "-count=1",
+    "-timeout=90s"
+   ],
+   "pid": 1485476,
+   "actual_wait": 0,
+   "seconds": 0.5516462326049805,
+   "tests_passed": 106,
+   "tests_skipped": 0,
+   "log_sha256": "5e9dd178cc3e26acc7b1de88ee051dce27afce1a17f2ee59686d6efb6d712138"
+  }
+ ],
+ "build_receipt": "receipts/final-build-result.json; receipts/build-metadata.txt",
+ "review": {
+  "source": "PHEBS-51 moves phebs.thrift.impact.operation to claim 1.6.0: methods an Apache Thrift child client inherits through extends bind to the parent declaration's operation when the child service declares extends Parent or extends scope.Parent and the generated child client struct has exactly one field, an embedded pointer to that parent client, whose package its import proves (thrift-extends-embedded-client-v1, one level). Mapped generated Go sources are parsed for the resolver catalog up to 10 MiB (was 4 MiB), so large generated clients are described instead of withheld. Resolver pack 1.11.0; grpc-caller and thrift-caller stay 1.6.0.",
+  "evidence": "Unit tests: inherited calls resolve with the parent lineage and generated source; a child-declared method shadows the parent's; six missing or mismatched proofs leave both promoted calls as abstentions; every refusal reason; the embedding shapes the generator does and does not write; generated sources of 4 MiB + 1, 6,050,000 bytes and exactly 10 MiB are described and one byte more is refused. Measured once on gohive's two 6.05 MB hive_metastore.go copies: 0.15-0.17 s and about 74 MB allocated per parse, 261 operations each, and the ThriftHiveMetastoreClient -> fb303.FacebookServiceClient embedding.",
+  "security": "Existing Caller Map, comparison, report and citation fences retained; the generated-source bound is enforced before any read (declared size) and again on the parsed content, and strict record decoding refuses unknown fields.",
+  "steady_state_cost": "Per catalog build: at most one parse per mapped generated source, now up to 10 MiB, plus one inherited_client row per embedding and the parent's operations on the child client. Every catalog re-materializes and every caller leaf rescans once. Nothing per query or sync tick."
+ },
+ "not_established": [
+  "Precision, recall, completeness, runtime use, safe retirement, scale or latency/throughput SLO",
+  "Any memory envelope: one 6 MB generated file allocated about 74 MB to parse, measured once",
+  "Inheritance beyond one level of extends, and inheritance by thriftrw/YARPC clients"
+ ],
+ "expires_at": "2027-01-12T23:59:59Z"
+}
