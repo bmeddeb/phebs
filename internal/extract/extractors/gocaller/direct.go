@@ -12,7 +12,13 @@ import (
 	"github.com/bmeddeb/phebs/internal/extract/sdk"
 )
 
-const MaxDirectGeneratedSourceBytes = maxGeneratedBytes
+// MaxDirectGeneratedSourceBytes bounds one mapped generated Go source parsed
+// for the resolver catalog. PHEBS-51 (Ben, 2026-12-01: "admit large generated
+// Go files") raised it from the 4 MiB extraction scan bound to the 10 MiB
+// per-file extraction read cap, so a generated client such as gohive's
+// 6 MB hive_metastore.go is described instead of withheld. The extraction
+// scans in this package keep maxGeneratedBytes.
+const MaxDirectGeneratedSourceBytes int64 = 10 << 20
 
 // GeneratedSymbol is the syntax-only descriptor extracted from one generated
 // base-lane Go source. Attribution and immutable blob provenance are added by
@@ -152,7 +158,7 @@ func describeGeneratedSource(
 	if generatedPath == "" {
 		return nil, nil, errors.New("generated path is required")
 	}
-	if len(content) > maxGeneratedBytes {
+	if int64(len(content)) > MaxDirectGeneratedSourceBytes {
 		return nil, nil, errors.New("generated source exceeds syntax bound")
 	}
 	if !utf8.ValidString(content) {

@@ -54,7 +54,7 @@ func IsThriftRWModuleSource(content string) bool {
 // MethodName() spellings from one thriftrw-generated Go file. ok is false when
 // the file is not a thriftrw module source or declares no ThriftModule.
 func ParseThriftRWModule(filePath, content string) (module ThriftRWModule, ok bool, err error) {
-	if len(content) > maxGeneratedBytes {
+	if int64(len(content)) > MaxDirectGeneratedSourceBytes {
 		return ThriftRWModule{}, false, errors.New("thriftrw module source exceeds syntax bound")
 	}
 	if !utf8.ValidString(content) || !IsThriftRWModuleSource(content) {
@@ -177,7 +177,7 @@ func stringLiteral(expression ast.Expr) (string, bool) {
 // alone does not name the parent. ok is false when no method uses a helper or
 // helpers go through more than one package.
 func YARPCClientModuleImport(filePath, content string) (importPath string, ok bool, err error) {
-	if len(content) > maxGeneratedBytes || !utf8.ValidString(content) || !IsThriftRWYARPCClient(content) {
+	if int64(len(content)) > MaxDirectGeneratedSourceBytes || !utf8.ValidString(content) || !IsThriftRWYARPCClient(content) {
 		return "", false, errors.New("not a thriftrw-plugin-yarpc client source")
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), filePath, content, parser.SkipObjectResolution)
@@ -238,7 +238,7 @@ func DescribeThriftRWYARPCClient(
 	if generatedPath == "" {
 		return nil, errors.New("generated path is required")
 	}
-	if len(content) > maxGeneratedBytes || !utf8.ValidString(content) || !IsThriftRWYARPCClient(content) {
+	if int64(len(content)) > MaxDirectGeneratedSourceBytes || !utf8.ValidString(content) || !IsThriftRWYARPCClient(content) {
 		return nil, errors.New("not a thriftrw-plugin-yarpc client source")
 	}
 	file, err := parser.ParseFile(token.NewFileSet(), generatedPath, content, parser.SkipObjectResolution)

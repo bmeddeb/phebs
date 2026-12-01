@@ -16,7 +16,7 @@ func TestGeneratedSymbolProjectionPolicyAndBoundaries(t *testing.T) {
 	if policy.MaxGeneratedSymbolSources != 25_000 ||
 		policy.MaxGeneratedSymbolDescriptors != 100_000 ||
 		policy.MaxGeneratedSymbolIdentityBytes != 32<<20 ||
-		policy.MaxGeneratedSymbolSourceBytes != 4<<20 ||
+		policy.MaxGeneratedSymbolSourceBytes != 10<<20 ||
 		policy.GeneratedSymbolIdentityAccounting !=
 			"catalog-wide-unique-source-plus-descriptor-v1" {
 		t.Fatalf("generated-symbol policy = %+v", policy)

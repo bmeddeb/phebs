@@ -2,6 +2,7 @@ package gocaller
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -77,5 +78,44 @@ func TestThriftClientEmbeddingsAdmitOnlyTheGeneratorShape(t *testing.T) {
 		"grpc", "gen/child/child.go", "example.invalid/gen/child", embeddingSource,
 	); err == nil && grpc != nil {
 		t.Fatalf("gRPC reported embeddings %+v", grpc)
+	}
+}
+
+// TestCatalogGeneratedSourceBoundAdmitsLargeGeneratedFiles is PHEBS-51 (Ben,
+// 2026-12-01): a mapped generated source over the 4 MiB extraction scan bound
+// is described for the resolver catalog up to MaxDirectGeneratedSourceBytes,
+// and one byte more is still refused.
+func TestCatalogGeneratedSourceBoundAdmitsLargeGeneratedFiles(t *testing.T) {
+	if MaxDirectGeneratedSourceBytes != 10<<20 || maxGeneratedBytes != 4<<20 {
+		t.Fatalf("bounds = %d / %d", MaxDirectGeneratedSourceBytes, maxGeneratedBytes)
+	}
+	pad := func(n int64) string {
+		filler := "\n// " + strings.Repeat("x", 76)
+		content := embeddingSource
+		for int64(len(content))+int64(len(filler)) <= n {
+			content += filler
+		}
+		return content + strings.Repeat("\n", int(n)-len(content))
+	}
+	for _, size := range []int64{maxGeneratedBytes + 1, 6_050_000, MaxDirectGeneratedSourceBytes} {
+		content := pad(size)
+		if int64(len(content)) != size {
+			t.Fatalf("padded to %d, want %d", len(content), size)
+		}
+		_, embeddings, err := DescribeGeneratedSourceWithEmbeddings(
+			"thrift", "gen/child/child.go", "example.invalid/gen/child", content,
+		)
+		if err != nil || len(embeddings) != 2 {
+			t.Fatalf("%d bytes: embeddings=%d err=%v", size, len(embeddings), err)
+		}
+	}
+	if _, _, err := DescribeGeneratedSourceWithEmbeddings(
+		"thrift", "gen/child/child.go", "example.invalid/gen/child",
+		pad(MaxDirectGeneratedSourceBytes+1),
+	); err == nil {
+		t.Fatal("a source one byte over the catalog bound was described")
+	}
+	if _, _, err := ParseThriftRWModule("gen/m.go", pad(MaxDirectGeneratedSourceBytes+1)); err == nil {
+		t.Fatal("a thriftrw module one byte over the catalog bound was parsed")
 	}
 }
