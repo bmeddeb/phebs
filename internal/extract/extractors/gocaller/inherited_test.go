@@ -91,10 +91,7 @@ func TestCatalogGeneratedSourceBoundAdmitsLargeGeneratedFiles(t *testing.T) {
 	}
 	pad := func(n int64) string {
 		filler := "\n// " + strings.Repeat("x", 76)
-		content := embeddingSource
-		for int64(len(content))+int64(len(filler)) <= n {
-			content += filler
-		}
+		content := embeddingSource + strings.Repeat(filler, (int(n)-len(embeddingSource))/len(filler))
 		return content + strings.Repeat("\n", int(n)-len(content))
 	}
 	for _, size := range []int64{maxGeneratedBytes + 1, 6_050_000, MaxDirectGeneratedSourceBytes} {
