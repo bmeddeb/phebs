@@ -20620,6 +20620,16 @@ as blocked: no eligible target exists. MED-514/515 are cancelled as optional
 research. The rows above keep their 2026-11-22 bytes. See the 2026-12-01 MED
 triage ADR in `PLAN.md`.
 
+*PHEBS-60 (2026-12-01, first combined-scale run):* the next-product-program
+row now has its first ticket. `TestLinuxCombinedScaleRequiredNative` runs
+the frozen T42.1 corpus (2,031,604 files, 10,000 services) on `dave`.
+Against v0.3.25 with the plan's nine domains, cold converges in 627 s with
+all 10,000 services current. The one-file, one-service delta does not meet
+the cost model: it reruns all 57 partitions, rewrites all 10,000 service
+rows and doubles the data root to 37 GiB. With the default-on packs, two
+refused `scip-*-field` partitions keep services and relationships dark.
+Three follow-ups are in Kite Backlog. See the PHEBS-60 ADR in `PLAN.md`.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

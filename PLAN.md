@@ -20722,3 +20722,52 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     quality result. Historical rehearsal records keep their bytes.
   - **Steady-state cost.** Documentation and tracker only: zero runtime,
     request, sync, publication, startup, lock, cache, storage or child cost.
+- **2026-12-01 — PHEBS-60: first combined-scale run on `dave`; cold converges, deltas rebuild everything (Ben: "Yes, start PHEBS-52", renumbered PHEBS-60 in Kite).**
+  This is the first ticket of the two-million-owner × 10,000-service program
+  in `docs/ROADMAP.md`. It replaces the retired T42.2 ceremony with one
+  tagged native test, `TestLinuxCombinedScaleRequiredNative`
+  (`spike/t421/combined_scale_native_linux_test.go`, build tag
+  `phebs_combined_scale_native`). The test streams the frozen T42.1 V4
+  plan's physical revisions into a bare repository through `git
+  fast-import` and requires every commit to equal the plan's. It writes the
+  plan's three 10,000-service catalogs and runs a release runtime with the
+  plan's frozen configuration for epochs a, b and a-return. It waits only on
+  product endpoints and samples RSS, MemAvailable and data-root bytes.
+  Revision B changes one unowned structural leaf, and catalog b renames
+  one service.
+  - **Run 1: release default-on packs, v0.3.25.** Cold indexing and
+    observation converged. Extraction settled at 62/64 partitions: the
+    `scip-proto-field` and `scip-thrift-field` domains, which the packs add
+    to the plan's nine, refused the corpus's two-byte `index.scip` as
+    `unsupported_input`/`scip_producer`, because the released recipe admits
+    only scip-go 0.2.7. With those two domains refused, `/api/services`
+    stayed 404 and `/api/service-relationships` stayed 422 for 15 minutes
+    after a restart. **Two refused partitions in optional domains keep the
+    whole repository's service catalog and relationships dark.**
+  - **Run 2: `release_selection.package_default: off` (the plan's nine
+    domains), v0.3.25, 12 CPUs, 14.9 GiB RAM.**
+    - **Cold (epoch a) passes:** 2,031,604 files converged in 627 s:
+      indexed, observation current (21,601 records), extraction 57/57
+      current, and all 10,000 services live and current at `a-v1`. Peak
+      sampled RSS of the server tree was 3.1 GiB, minimum MemAvailable
+      8.3 GiB, data root 18.8 GiB.
+    - **Delta (epoch b) fails the cost model:** one changed file and one
+      renamed service took 707 s, longer than cold. All 57 partitions ran
+      again (`reused:false`), all 10,000 service rows changed (state
+      control revision 40 → 82, as for cold), and the data root doubled to
+      37.4 GiB. Indexing took about 460 s and connection sync about 450 s.
+      The two retained zoekt generations take 37 GiB. Epoch a-return was
+      not reached.
+  - **Not established:** an SLO, a scale envelope beyond this one host
+    and corpus, the semantic profile, restore at this scale, and behavior
+    under default-on packs once the SCIP refusal no longer blocks.
+  - **Follow-ups (Kite, Backlog):**
+    - a refused optional extraction domain must not keep the service
+      catalog and relationships dark;
+    - a one-file commit must not rewrite every service state row;
+    - search indexing and sync must not re-pay the whole repository, and
+      retaining a second full generation, for a one-file commit.
+  - **Steady-state cost.** Test and documentation only: zero runtime,
+    request, sync, publication, startup, lock, cache, storage or child
+    cost. The tagged test is not in the gates. It needs about 40 GiB of
+    disk and roughly 25 minutes per run on `dave`.
