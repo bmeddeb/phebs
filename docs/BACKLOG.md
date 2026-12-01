@@ -20611,6 +20611,15 @@ T47.2b and T49.1b label rounds (MED-514/515) stay optional research. Retired
 ceremony items keep their historical bytes and are not reopened. This snapshot
 changes no runtime, UI, receipt, release artifact or acceptance threshold.
 
+*MED triage (2026-12-01, Ben: "Apply triage"):* MED-494 closes as Done
+(every child is Done). MED-500 closes as covered by MED-498's native
+backup/restore pass, which proves restored launch. MED-501 closes as covered
+by the exact-head merge gates. MED-504 closes with the posture "single-node
+envelope retained" and no scale or SLO claim. MED-506 (T45.9) is cancelled
+as blocked: no eligible target exists. MED-514/515 are cancelled as optional
+research. The rows above keep their 2026-11-22 bytes. See the 2026-12-01 MED
+triage ADR in `PLAN.md`.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

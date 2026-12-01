@@ -20686,3 +20686,39 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       crypto library and the release-key documentation put in the three
       executables, as in `v0.3.24`; the key body and the key's file name
       appear nowhere in the stage, the re-extracted copy or the tarball.
+- **2026-12-01 — Kite MED triage: four lanes close as covered, three are cancelled (Ben: "Apply triage").**
+  After PHEBS-51 the only open Kite items were MED imports from the
+  qualification era. Each was checked against the 2026-11-22 inventory in
+  `docs/BACKLOG.md` and the 2026-11-08 integration-test acceptance.
+  - **MED-494 (T42.H2) closes as Done.** Its five children (MED-495 to
+    MED-499) are Done, and the inventory already says nothing is open in
+    the lane.
+  - **MED-500 (T42.2v, restored launch) closes as covered by MED-498.** On
+    2026-11-22 its scope was cut to a focused integration test that
+    exercises restored launch. `TestLinuxPressureRestoreRequiredNative`
+    (three passes at `d55c53a5`, 2026-11-24) runs a live `phebs backup`, a
+    clean stop and `phebs restore` into an empty data root. The restored
+    server's search results match the pre-backup ones exactly, and it
+    indexes a new commit. This is the same kind of closure as MED-499
+    against the V24 pass.
+  - **MED-501 (T42.2n, exact-tree acceptance) closes as covered by the
+    merge gates.** Under the 2026-11-08 rule its static, normal/race and
+    docs gates are the ci-static/ci-go/ci-race run on the exact head that
+    every merge already requires. The signed readiness step existed to feed
+    the retired freeze (MED-502).
+  - **MED-504 (T42.3) closes with the posture "single-node envelope
+    retained".** No scale, SLO, cohort or topology claim is made, because
+    none is measured. The ticket's Workbench flow is retired. `GATE2-V2`
+    and `DO_NOT_RELEASE` wording for those old programs is unchanged.
+  - **MED-506 (T45.9) is cancelled as blocked.** No eligible authorized
+    5,000-service/12-GB target or host exists. The T45.6 waiver and the
+    generated-evidence STOP stay unpassed. A new ticket can reopen it if a
+    target appears.
+  - **MED-514 and MED-515 (T47.2b, T49.1b label rounds) are cancelled as
+    optional research.** They were never dependencies, and no human
+    labelers are scheduled.
+  - **Not established:** a scale envelope, an SLO, the host 7.0 kernel for
+    the pressure/restore composition (the guest ran 6.8), or any label
+    quality result. Historical rehearsal records keep their bytes.
+  - **Steady-state cost.** Documentation and tracker only: zero runtime,
+    request, sync, publication, startup, lock, cache, storage or child cost.
