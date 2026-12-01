@@ -12,6 +12,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/callerexecute"
 	"github.com/bmeddeb/phebs/internal/diagnostics"
 	"github.com/bmeddeb/phebs/internal/downstreamauthority"
+	"github.com/bmeddeb/phebs/internal/extract"
 	"github.com/bmeddeb/phebs/internal/extractionpublication"
 	"github.com/bmeddeb/phebs/internal/focusedindex"
 	"github.com/bmeddeb/phebs/internal/lifecycle"
@@ -278,12 +279,7 @@ func recoverServePublications(d *serveDeps) error {
 	var relationshipRuntime *relationshippublication.Runtime
 	var reconcileRelationship func(context.Context, string) error
 	if d.resolverRegistry.Enabled() {
-		relationshipDomains := make([]downstreamauthority.DomainIdentity, 0, len(d.exs))
-		for _, extractor := range d.exs {
-			relationshipDomains = append(relationshipDomains, downstreamauthority.DomainIdentity{
-				Domain: extractor.Domain(), Version: extractor.Version(),
-			})
-		}
+		relationshipDomains := relationshipRequiredDomains(d.exs)
 		relationshipRuntime = &relationshippublication.Runtime{
 			DataDir: cfg.Server.DataDir, Store: st, Cache: d.observationCache,
 			InventoryCache: d.observationInventoryCache, Domains: relationshipDomains,
@@ -420,4 +416,30 @@ func startServeLifecycleController(d *serveDeps) error {
 		d.exact.state.lifecycle = lifecycleControl
 	}
 	return nil
+}
+
+// relationshipRequiredDomains is the upstream extraction domain set that the
+// relationship publication binds and requires to be usable. PHEBS-61: the
+// field-reference domains (scip-proto-field, scip-thrift-field) feed only the
+// field-reference API and never a relationship component, so a durable
+// refusal there (for example an index.scip from an unadmitted SCIP producer)
+// is that domain's own reported gap and must not keep the repository's
+// relationships and v3 services dark. Every topology domain stays required.
+func relationshipRequiredDomains(
+	extractors []extract.Extractor,
+) []downstreamauthority.DomainIdentity {
+	domains := make([]downstreamauthority.DomainIdentity, 0, len(extractors))
+	for _, extractor := range extractors {
+		if fieldReferenceDomain(extractor.Domain()) {
+			continue
+		}
+		domains = append(domains, downstreamauthority.DomainIdentity{
+			Domain: extractor.Domain(), Version: extractor.Version(),
+		})
+	}
+	return domains
+}
+
+func fieldReferenceDomain(domain string) bool {
+	return domain == "scip-proto-field" || domain == "scip-thrift-field"
 }

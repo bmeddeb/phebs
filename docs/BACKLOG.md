@@ -20630,6 +20630,12 @@ rows and doubles the data root to 37 GiB. With the default-on packs, two
 refused `scip-*-field` partitions keep services and relationships dark.
 Three follow-ups are in Kite Backlog. See the PHEBS-60 ADR in `PLAN.md`.
 
+*PHEBS-61 (2026-12-01, first PHEBS-60 follow-up):* a durable refusal in a
+field-reference domain (`scip-proto-field`, `scip-thrift-field`) no longer
+keeps relationships and v3 services dark. Relationships now require only the
+topology domains, and a refused topology domain still fails closed. See the
+PHEBS-61 ADR in `PLAN.md`.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

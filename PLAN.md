@@ -20771,3 +20771,28 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     request, sync, publication, startup, lock, cache, storage or child
     cost. The tagged test is not in the gates. It needs about 40 GiB of
     disk and roughly 25 minutes per run on `dave`.
+- **2026-12-01 — PHEBS-61: a refused field-reference domain no longer keeps services and relationships dark (Ben: "once merged, take PHEBS-61 next").**
+  - **Cause.** The relationship runtime required every enabled extractor's
+    domain to be usable. A durable `terminal_refusal` root is a settled
+    store row, and `downstreamauthority.RequireUsable` rejects it (by
+    design). So one refused `scip-proto-field` or `scip-thrift-field`
+    domain marked the repository's relationships unavailable. The v3
+    service runtime waits on current relationships, so `/api/services`
+    never went current either.
+  - **Decision.** The relationship upstream now binds only the topology
+    domains (`relationshipRequiredDomains` in `cmd/phebs/serve_store.go`).
+    The two field-reference domains are dropped from it: no relationship
+    component reads their facts (resolver, RPC and Kafka postings read
+    observations), and the field-reference API reports them on its own.
+    `RequireUsable` is unchanged. A refusal in a required topology domain
+    still fails closed, and relationships stay unavailable then.
+    Admitting refusals as gaps there is a separate decision and is not
+    taken here.
+  - **Acceptance.** A focused test pins the required set. Then a PHEBS-60
+    rerun with the default-on packs on the released binary: dev builds
+    cannot load the signed default packs.
+  - **Steady-state cost.** Zero per-request, sync or startup cost. The
+    upstream digest of an installation with the field packs enabled
+    changes once, so each such repository rebuilds its relationships
+    once after the upgrade. The upstream authority shrinks by two domain
+    entries.
