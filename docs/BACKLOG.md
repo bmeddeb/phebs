@@ -21552,6 +21552,13 @@ fields, parameters and wrappers still abstain. Option B (one-hop parameter
 flow, for `lib/kafkax.Publish(ctx, "order.placed", …)`) follows as its own
 release. See the 2026-12-01 PHEBS-57 ADR in `PLAN.md`.
 
+*PHEBS-57 (A) closed (2026-12-01; B stays open under the same ticket):*
+[`v0.3.24`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.24) (from
+`56f5a775`) ships the `module-const` binding. On `dave` both Kafka planes
+re-extracted once and no row changed, as measured before release. The gain
+on Meridian (at most 7 sites) is not yet measured, because Meridian is not
+reachable from `dave`. See the PHEBS-57 "Verified" bullet in `PLAN.md`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the

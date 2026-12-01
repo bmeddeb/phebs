@@ -20569,3 +20569,20 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     of each `go.mod` and of each imported package's files, only in
     partitions where a Kafka file uses a selector topic, plus one re-read
     of that file. Nothing per query, sync tick or startup.
+  - **Verified (2026-12-01).** The first gate run on `b7182990` failed in
+    `ci-go`: the retained T30.4 planner replay (`spike/t304`) counted the
+    new `go.mod` candidates and drifted from its pinned identity. The fix
+    (`56f5a775`) selects the retired `kafka-go-paths-v2` view through the
+    existing seam, as `spike/t421` does, so the historical artifact keeps
+    its bytes; validation stays bound to `608c54a4`, since the fix touches
+    only spike test code. The gates then passed on `56f5a775` on `dave`
+    (`ci-static` 5 s with a warm cache, `ci-go` 4203 s, `ci-race` 981 s).
+    `v0.3.24` (runtime sha256 `379b0a31…`) was installed on `dave`.
+    - All 24 Kafka runs (12 repositories, both planes) re-extracted under
+      implementation revision 1 and published within about a minute.
+    - The same 10 topics; per topic, assertions and evidence (path and
+      lines) are identical; the unresolved census is unchanged (producer
+      `selector-expr` 8, consumer 2). Atlas items and caller rows are
+      identical in all seven repositories, as measured before release.
+    - Meridian was not re-run: it is not reachable from `dave`, so the
+      expected gain there (at most 7 sites) is not established.
