@@ -1,0 +1,36 @@
+{
+ "bindings": [
+  "literal",
+  "same-file-const",
+  "module-const (PHEBS-57: imported package-level const of the same Go module or a locally replaced module, in the same extraction partition)"
+ ],
+ "candidate_view": "kafka-go-paths-v3: every .go file and every go.mod",
+ "census": {
+  "schema": "kafka-topic-census-v1",
+  "unavailable_planes": "every unreleased plane"
+ },
+ "excluded": [
+  "kafka-producer (its own release, phebs.kafka.producer)",
+  "franz-go",
+  "confluent-kafka-go"
+ ],
+ "pack_claim_version": "1.1.0",
+ "pack_id": "phebs.kafka.consumer",
+ "recipe": {
+  "extractors": [
+   "kafka-consumer@1.2.0"
+  ],
+  "implementation_revision": 1,
+  "registry": "cmd/phebs packRecipes"
+ },
+ "schema": "phebs-extractor-pack-manifest-v1",
+ "scope": "KafkaReleasedPlanes: topic usage over released planes only; no Impact, operation consumers, field references, coverage, compatibility or Atlas",
+ "surfaces": {
+  "capability": "kafka-topic-usage",
+  "http": [
+   "GET /api/find_kafka_topic_usage",
+   "GET /api/proof_bundles/{id}"
+  ],
+  "mcp_tool": "find_kafka_topic_usage"
+ }
+}

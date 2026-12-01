@@ -56,6 +56,16 @@ dataflow, no cross-file resolution, and no propagation through expressions
 or vars. No franz-go recognition (recorded deferred family). No
 accuracy percentage (GATE2-V2 remains `NOT_ESTABLISHED`).
 
+**PHEBS-57 (2026-12-01, Ben's option A).** Both planes, released as claim
+1.1.0 (`kafkago` 1.2.0 at implementation revision 1), also bind a topic
+spelled `pkg.Name` when `pkg` imports a package of the importing file's own Go
+module (or of a module its `go.mod` replaces with a local directory) and that
+package declares `Name` once as a const with a string literal initializer
+(binding `module-const`). The candidate view becomes `kafka-go-paths-v3`
+(every `.go` file and every `go.mod`). Vars, struct fields, parameters and
+wrapper functions still abstain. The rule and its refusals are in
+`release/packs/artifacts/kafka-producer-card-1.1.0.md`.
+
 **Incomplete analysis representation.** Non-literal topics emit
 tier-`unresolved` `UNRESOLVED_KAFKA_PRODUCER` assertions whose object names
 one of six frozen shape classes; oversized or unparseable files emit one

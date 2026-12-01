@@ -20524,3 +20524,48 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     `~/phebs-instance/receipts/phebs56b-2026-11-29/` on `dave` and
     `~/phebs-meridian/receipts/phebs56b-2026-11-30-after/` on `maria`
     (`SUMMARY.md` in each).
+- **2026-12-01 — PHEBS-57 (A): Kafka topics bind imported same-module constants (Ben chose A, then B; found by the PHEBS-55 Meridian run).**
+  Goal: turn Meridian's `selector-expr` abstentions (producer 3, consumer 4)
+  into topic rows where Go itself leaves no doubt about the value. Meridian
+  names its topics once in `lib/topics` and writes `topics.DispatchOfferSent`
+  at every site; KD6 bound only literals and same-file consts.
+  - **Rule.** `module-const`: a Topic written `pkg.Name` binds when `pkg` is
+    an import whose path lies inside the importing file's own module (the
+    deepest `go.mod` above it), or inside a module that `go.mod` replaces
+    with an unversioned relative directory whose `go.mod` declares that
+    path. The package's non-test files must all parse and share one package
+    clause, and `Name` must be declared at package level as a const with its
+    own string-literal initializer, once or again with the same value. The
+    lookup is by import path, module root and package clause, never by name
+    across the repository. A shadowing local, a dot import, a vendored
+    importer, an outside import whose conventional name matches, iota,
+    expression or const-to-const initializers, versioned replaces and
+    go.work all stay `selector-expr`. Group ids are unchanged.
+  - **Read discipline.** The extractor stays streaming. A file whose
+    selector needs a `go.mod` or a package not yet loaded loads it, then
+    re-reads its own blob (digest checked) before emitting, so every fact
+    still cites the latest trusted read. Files without selector topics read
+    nothing extra.
+  - **Candidate view.** `kafka-go-paths-v3` adds every `go.mod`. The frozen
+    T42 harness keeps `kafka-go-paths-v2` through the retired-enumeration
+    seam PHEBS-50 introduced (now also accepted for the Kafka planes), so
+    the retained, digest-pinned T42 plans keep their bytes.
+  - **Non-claim.** Only the site's extraction partition is visible: a
+    `go.mod` or package outside it leaves the site abstaining, and a package
+    that straddles a partition boundary is judged on its visible files.
+  - **Versions.** `kafkago` stays 1.2.0 at implementation revision 1 (each
+    repository's Kafka planes re-extract once). Producer and consumer
+    claims 1.0.5/1.0.4 → 1.1.0 with new cards and manifests, approval
+    `ben-meddeb-2026-12-01-phebs57-kafka-module-const`; Topics keeps claim
+    1.0.3, whose wording ("the spellings the two released recipes
+    resolve") still holds; the fourteen other templates move one patch.
+  - **Measured before release.** With the real extractor over every `dave`
+    repository at HEAD (cadence, grpc-go, microservices-demo, phebs,
+    yarpc-go, gohive) nothing changes: cadence's five Kafka abstentions are
+    struct fields (`p.topic`, `c.topic`), which stay refused. Meridian is
+    not reachable from `dave`; its expected gain is at most the 7
+    `selector-expr` sites the PHEBS-55 census counted.
+  - **Steady-state cost.** Per extraction, one path-only walk plus one read
+    of each `go.mod` and of each imported package's files, only in
+    partitions where a Kafka file uses a selector topic, plus one re-read
+    of that file. Nothing per query, sync tick or startup.

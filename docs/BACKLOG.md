@@ -21543,6 +21543,15 @@ gRPC from 21 and 51 to 44 and 28. All 32 new edges were checked against
 `TOPOLOGY.md`, with no false edge; one real edge the document misses. On
 `dave` no resolved row changed. See the 2026-11-30 PHEBS-56 ADRs in `PLAN.md`.
 
+*PHEBS-57 (open, 2026-12-01; Ben chose A, then B; found by the PHEBS-55 Meridian run):*
+option A binds a Kafka topic spelled as an imported package-level const of
+the importing file's own Go module, or of a locally replaced module
+(`module-const`; producer and consumer claims 1.1.0, `kafkago` implementation
+revision 1, candidate view `kafka-go-paths-v3` with `go.mod`). Vars, struct
+fields, parameters and wrappers still abstain. Option B (one-hop parameter
+flow, for `lib/kafkax.Publish(ctx, "order.placed", …)`) follows as its own
+release. See the 2026-12-01 PHEBS-57 ADR in `PLAN.md`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the

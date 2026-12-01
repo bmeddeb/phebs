@@ -1,15 +1,15 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.kafka.consumer-1.0.28",
-  "release_version": "1.0.28",
+  "release_id": "rel-phebs.kafka.consumer-1.1.0",
+  "release_version": "1.1.0",
   "pack_id": "phebs.kafka.consumer",
-  "pack_claim_version": "1.0.4",
+  "pack_claim_version": "1.1.0",
   "card": {
-    "artifact_id": "kafka-consumer-card-1.0.4.md",
+    "artifact_id": "kafka-consumer-card-1.1.0.md",
     "digest": ""
   },
   "manifest": {
-    "artifact_id": "kafka-consumer-manifest-1.0.4.json",
+    "artifact_id": "kafka-consumer-manifest-1.1.0.json",
     "digest": ""
   },
   "implementation": {
@@ -20,16 +20,17 @@
   },
   "referenced_artifacts_root_digest": "",
   "validation": {
-    "artifact_id": "kafka-consumer-validation-1.0.4.json",
+    "artifact_id": "kafka-consumer-validation-1.1.0.json",
     "digest": "",
     "applies": true,
     "expires_at": "2027-01-12T23:59:59Z",
     "expiry_trigger": null
   },
   "derived_status": "released",
-  "approved_at": "2026-10-20T00:00:00Z",
+  "approved_at": "2026-12-01T00:00:00Z",
   "approval_records": [
     "ben-meddeb-2026-10-14-linux-track-atlas-mcp",
-    "ben-meddeb-2026-10-20-exact-binary-rebinding-no-claim-expansion"
+    "ben-meddeb-2026-10-20-exact-binary-rebinding-no-claim-expansion",
+    "ben-meddeb-2026-12-01-phebs57-kafka-module-const"
   ]
 }
