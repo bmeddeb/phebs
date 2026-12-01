@@ -1788,6 +1788,27 @@ server's dispatch into its own handler (`h.impl.Method`) was listed as an
 abstention for its operation; those rows are gone, and abstentions in
 hand-written code are unchanged.
 
+### Inherited Thrift operations and large generated clients (PHEBS-51)
+
+Thrift Caller Map claim 1.6.0 (with its comparison and operation Impact
+claims) resolves a call to a method an Apache Thrift child client inherits
+through `extends`, such as gohive's `ThriftHiveMetastoreClient` calling
+`fb303.FacebookService` methods. Both proofs must hold: the child service's
+declaration says `extends Parent` or `extends scope.Parent`, and the generated
+child client struct has exactly one field, an embedded pointer to the parent's
+generated client, whose package its import proves. Inheritance is followed one
+level only; a method the child declares itself is not inherited, and
+thriftrw/YARPC clients do not inherit.
+
+The same release (with gRPC Caller Map claim 1.4.0) parses mapped generated Go
+sources up to 10 MiB for the resolver catalog, up from 4 MiB, so a large
+generated client such as gohive's 6 MB `hive_metastore.go` is described
+instead of withheld as `generated_source_too_large`. Observation still records
+a source over 4 MiB as a `source_limit` gap, and Caller Map still abstains on a
+hand-written caller source over 4 MiB. The resolver catalog (pack 1.11.0) is
+rebuilt and every caller leaf rescanned once after the upgrade. No
+configuration is involved.
+
 ### Thrift Caller Map release selection (PHEBS-42)
 
 The Thrift Caller Map recipe `phebs.thrift.caller.go`, claim version 1.0.0, is

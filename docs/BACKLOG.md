@@ -21566,6 +21566,12 @@ payment-service ×1), all already `topics.X` constants; the `"order.placed"`
 example sits behind an interface. Nothing was built. See the 2026-12-01
 PHEBS-57 (B) ADR in `PLAN.md`.
 
+*PHEBS-51 (in progress, 2026-12-01; Ben chose option 2):* methods inherited
+through Thrift `extends` (rule `thrift-extends-embedded-client-v1`) and generated
+Go sources up to 10 MiB for the resolver catalog (was 4 MiB), so gohive's
+6.05 MB `hive_metastore.go` is described. Resolver pack 1.11.0; gRPC caller
+claims 1.4.0 and Thrift 1.6.0. See the 2026-12-01 PHEBS-51 ADR in `PLAN.md`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the

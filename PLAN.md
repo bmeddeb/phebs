@@ -20616,3 +20616,48 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     `Topic: topic` site keeps abstaining, which reports the gap honestly.
     Nothing was built; no release follows.
   - **Steady-state cost.** None: no code, view or claim changes.
+- **2026-12-01 — PHEBS-51: inherited Thrift operations, and generated Go sources up to 10 MiB for the resolver catalog (Ben: "admit large generated Go files for PHEBS-51").**
+  Goal: gohive's 26 `ThriftHiveMetastoreClient` call sites. PHEBS-52
+  published ThriftHiveMetastore's declaration; the client still could not
+  bind, because its methods come from `fb303.FacebookServiceClient` through
+  `extends` and its generated `hive_metastore.go` (6.05 MB, root and `v2/`)
+  was withheld as `generated_source_too_large`. On 2026-11-29 Ben chose
+  option 1 (PHEBS-52) and parked option 2; on 2026-12-01 he chose option 2,
+  reversing the 4 MiB catalog bound for generated sources only.
+  - **Inherited operations** (`ac0e7d6d`, rebased as `00ce6296`).
+    Rule `thrift-extends-embedded-client-v1`, unchanged from the
+    2026-11-29 build: a promoted method binds to the parent declaration's
+    operation only when the child service declares `extends Parent` or
+    `extends scope.Parent` (scope = basename of the declaration the parent's
+    generated client maps to) and the generated child client struct has
+    exactly one field, an embedded pointer to that parent client, whose
+    package the file's import proves. One level; a child-declared method
+    shadows; gRPC and thriftrw/YARPC are unchanged.
+  - **Bound** (`181d8570`). `MaxDirectGeneratedSourceBytes`, and so the
+    resolver policy's `MaxGeneratedSymbolSourceBytes`, is 10 MiB, the
+    existing per-file extraction read cap. It bounds the catalog parsers
+    only. Unchanged: the gocaller extraction scans (4 MiB), the PHEBS-43
+    observation gap (4 MiB, `source_limit`), and Caller Map's 4 MiB bound on
+    hand-written caller sources. It applies to gRPC `*.pb.go` and
+    `_grpc.pb.go` candidates too, so the gRPC claims move as well.
+  - **Measured before release.** On `dave`, parsing each gohive copy took
+    0.15–0.17 s and allocated about 74 MB, giving 261 operations and the
+    `ThriftHiveMetastoreClient` → `fb303.FacebookServiceClient` embedding.
+    A 10 MiB source would allocate roughly 125 MB; sources are parsed one
+    at a time per catalog build, under the existing 512 MiB input-blob
+    budget.
+  - **Versions.** Resolver pack 1.10.0 → 1.11.0, so every catalog is
+    rebuilt and every caller leaf rescanned once. gRPC Caller Map,
+    comparison and operation Impact claims 1.3.0 → 1.4.0 and Thrift
+    1.5.0 → 1.6.0, with new cards and manifests; approval
+    `ben-meddeb-2026-12-01-phebs51-inherited-ops-large-generated`; expiry
+    unchanged. The ten other templates take a patch bump. grpc-caller and
+    thrift-caller stay 1.6.0.
+  - **Non-claims.** Inheritance beyond one level, thriftrw/YARPC
+    inheritance, and any memory or latency envelope. A generated source
+    over 10 MiB is still `generated_source_too_large`.
+  - **Steady-state cost.** Per catalog build: at most one parse per mapped
+    generated source, now up to 10 MiB (about 74 MB transient for 6 MB),
+    plus one inherited_client row per embedding and the parent's operations
+    copied onto the child client. Nothing per query, sync tick or startup
+    beyond the one-time rebuild.
