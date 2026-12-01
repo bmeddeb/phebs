@@ -21572,6 +21572,14 @@ Go sources up to 10 MiB for the resolver catalog (was 4 MiB), so gohive's
 6.05 MB `hive_metastore.go` is described. Resolver pack 1.11.0; gRPC caller
 claims 1.4.0 and Thrift 1.6.0. See the 2026-12-01 PHEBS-51 ADR in `PLAN.md`.
 
+*PHEBS-51 closed (2026-12-01):*
+[`v0.3.25`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.25) (from
+`46fab9b5`) ships inherited Thrift operations and the 10 MiB catalog bound.
+On `dave` gohive's 26 inherited `fb303` call sites resolve, each to its own
+copy, and admitting the 6.05 MB client resolves 520 `ThriftHiveMetastore`
+calls in the generated remote tools; caller rows in the other six
+repositories are unchanged. See the PHEBS-51 "Verified" bullet in `PLAN.md`.
+
 ## Epic 49 · Contract Atlas and declaration production readiness
 
 **Current acceptance (2026-10-17):** use the integration-test amendment at the

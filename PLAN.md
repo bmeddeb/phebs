@@ -20661,3 +20661,28 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     plus one inherited_client row per embedding and the parent's operations
     copied onto the child client. Nothing per query, sync tick or startup
     beyond the one-time rebuild.
+  - **Verified (2026-12-01).** The first validation run at `163ace05`
+    failed: the new bound test padded its 10 MiB source by repeated string
+    concatenation and passed the package's 180 s timeout. The fix
+    (`a3f80e7e`) builds the same bytes with one `strings.Repeat` (0.13 s);
+    validation is bound to `a3f80e7e`. The gates then passed on `46fab9b5`
+    on `dave` (`ci-static` 76 s, `ci-go` 4219 s, `ci-race` 999 s).
+    `v0.3.25` (runtime sha256 `260bae5a…`) was installed on `dave`; all 24
+    resolver catalog jobs finished and the caller leaves settled within
+    about eight minutes.
+    - gohive: the 26 `fb303.FacebookService` call sites in the two
+      `thrift_hive_metastore-remote.go` copies, 52 `unresolved` rows on
+      `v0.3.24`, now resolve, each to the `fb303` declaration of its own
+      copy (root or `v2/`). Admitting the 6.05 MB client also resolves 520
+      `ThriftHiveMetastore` calls in the same two files (260 per copy, one
+      per operation; eight sampled rows each name the call on that line)
+      and shows 8 new `unresolved` rows in `example/main_meta.go`. Rows:
+      42 resolved and 60 abstaining before, 588 and 16 after.
+    - Caller rows are identical in the other six repositories (grpc-go,
+      microservices-demo, t2114, phebs, cadence, yarpc-go). Atlas items
+      are identical in all seven, except that phebs's items carry the new
+      main commit `46fab9b5`, which `dave` synced during the window.
+    - The release key scan's marker check matched only the strings Go's
+      crypto library and the release-key documentation put in the three
+      executables, as in `v0.3.24`; the key body and the key's file name
+      appear nowhere in the stage, the re-extracted copy or the tarball.
