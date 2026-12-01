@@ -293,7 +293,8 @@ func measurementPolicies(t *testing.T) []candidate.Policy {
 	extractors := []extract.Extractor{
 		protodecl.New(), grpcgo.New(), scipfield.New(), gocaller.NewGRPC(),
 		thriftdecl.New(), thriftgo.New(), gocaller.NewThrift(),
-		thriftfield.New(), kafkago.NewProducer(), kafkago.NewConsumer(),
+		thriftfield.New(), retiredKafkaGo{kafkago.NewProducer()},
+		retiredKafkaGo{kafkago.NewConsumer()},
 	}
 	policies, err := extract.CandidatePolicies(extractors)
 	if err != nil {
@@ -322,6 +323,13 @@ func measurementPolicies(t *testing.T) []candidate.Policy {
 	}
 	return policies
 }
+
+// retiredKafkaGo keeps the Kafka planes on their T30.4 .go-only candidate
+// view. PHEBS-57 (2026-12-01) added go.mod to the production view
+// (kafka-go-paths-v3); this replay must keep proving the retained identity.
+type retiredKafkaGo struct{ extract.Extractor }
+
+func (retiredKafkaGo) RetiredEnumerationPolicy() string { return "kafka-go-paths-v2" }
 
 type stageSnapshot struct {
 	files  map[string][]byte
