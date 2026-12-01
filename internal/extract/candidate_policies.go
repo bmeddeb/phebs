@@ -18,7 +18,7 @@ const (
 	scipProtoEnumeration      = "scip-proto-field-paths-v4"
 	scipThriftEnumeration     = "scip-thrift-field-paths-v4"
 	goCallerEnumeration       = "go-caller-paths-v3"
-	kafkaGoEnumeration        = "kafka-go-paths-v2"
+	kafkaGoEnumeration        = "kafka-go-paths-v3"
 	fixedRootSymlinkPolicy    = "fixed-root-regular-v1"
 	contractMaxRecords        = 2048
 )
@@ -107,7 +107,21 @@ func CandidatePolicies(extractors []Extractor) ([]candidate.Policy, error) {
 			policy.Enumerate = callerCandidatePath
 		case "kafka-producer", "kafka-consumer":
 			policy.EnumerationPolicy = kafkaGoEnumeration
-			policy.Enumerate = hasSuffix(".go")
+			// PHEBS-57: go.mod files map an imported package to its
+			// directory for module-const topic resolution.
+			policy.Enumerate = func(filePath string) bool {
+				return strings.HasSuffix(filePath, ".go") ||
+					filePath == "go.mod" || strings.HasSuffix(filePath, "/go.mod")
+			}
+			if retired, ok := extractor.(RetiredEnumerationExtractor); ok {
+				if retired.RetiredEnumerationPolicy() != retiredKafkaGoEnumeration {
+					return nil, fmt.Errorf(
+						"candidate policy extractor %d requests unknown retired enumeration %q",
+						index, retired.RetiredEnumerationPolicy())
+				}
+				policy.EnumerationPolicy = retiredKafkaGoEnumeration
+				policy.Enumerate = hasSuffix(".go")
+			}
 		default:
 			return nil, fmt.Errorf(
 				"extractor domain %q has no candidate enumeration policy", domain)
@@ -160,9 +174,14 @@ func ProtoGoDescriptorCandidatePath(filePath string) bool {
 // PHEBS-50.
 const retiredProtoContractEnumeration = "proto-contract-paths-v1"
 
+// retiredKafkaGoEnumeration is the Kafka planes' .go-only view before
+// PHEBS-57 added go.mod.
+const retiredKafkaGoEnumeration = "kafka-go-paths-v2"
+
 // RetiredEnumerationExtractor lets a frozen historical harness (the retired
-// T42 combined-scale plans) measure proto-contract under the enumeration its
-// retained plans were frozen with. Only proto-contract-paths-v1 is accepted;
+// T42 combined-scale plans) measure a domain under the enumeration its
+// retained plans were frozen with. Only proto-contract-paths-v1 (for
+// proto-contract) and kafka-go-paths-v2 (for the Kafka planes) are accepted;
 // no released or runtime extractor implements it.
 type RetiredEnumerationExtractor interface {
 	RetiredEnumerationPolicy() string

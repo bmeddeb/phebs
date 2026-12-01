@@ -251,19 +251,38 @@ func CombinedCandidatePolicies() ([]candidate.Policy, error) {
 	}))
 }
 
-// FreezeTimeExtractors replaces proto-contract with its freeze-time view.
-// PHEBS-50 (2026-11-28) widened the production view to protoc-gen-go
-// *.pb.go; the T42 profiles and retained, digest-pinned plans were measured
-// with .proto only and keep their bytes. The synthetic fixture's *.pb.go
-// files embed no descriptor, so extraction output is the same either way.
+// FreezeTimeExtractors replaces proto-contract and the Kafka planes with
+// their freeze-time views. PHEBS-50 (2026-11-28) widened the production
+// proto-contract view to protoc-gen-go *.pb.go, and PHEBS-57 (2026-12-01)
+// added go.mod to the Kafka view; the T42 profiles and retained,
+// digest-pinned plans were measured with .proto only and .go only and keep
+// their bytes. The synthetic fixture's *.pb.go files embed no descriptor,
+// and without go.mod in view no Kafka selector topic resolves, so
+// extraction output is the same as at freeze time.
 func FreezeTimeExtractors(extractors []extract.Extractor) []extract.Extractor {
 	result := slices.Clone(extractors)
 	for index, extractor := range result {
-		if extractor.Domain() == "proto-contract" {
+		switch extractor.Domain() {
+		case "proto-contract":
 			result[index] = freezeTimeProtoContract{extractor}
+		case "kafka-producer", "kafka-consumer":
+			result[index] = freezeTimeKafkaGo{extractor}
 		}
 	}
 	return result
+}
+
+type freezeTimeKafkaGo struct{ extract.Extractor }
+
+// RetiredEnumerationPolicy selects the freeze-time .go-only candidate view.
+func (freezeTimeKafkaGo) RetiredEnumerationPolicy() string { return "kafka-go-paths-v2" }
+
+// ImplementationRevision keeps the wrapped reader's revision identity.
+func (value freezeTimeKafkaGo) ImplementationRevision() uint32 {
+	if revisioner, ok := value.Extractor.(sdk.ImplementationRevisioner); ok {
+		return revisioner.ImplementationRevision()
+	}
+	return 0
 }
 
 type freezeTimeProtoContract struct{ extract.Extractor }

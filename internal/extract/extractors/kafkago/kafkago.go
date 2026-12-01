@@ -5,7 +5,8 @@
 // `topic:<literal>` objects that carry no cluster, environment, runtime, or
 // completeness claim. Recognition is qualified-selector shapes over the two
 // sarama import paths and segmentio/kafka-go; the topic must be a string
-// literal or same-file const inside Kafka's own naming bounds; everything
+// literal, a same-file const, or (PHEBS-57) an imported package-level const
+// of the same Go module, inside Kafka's own naming bounds; everything
 // else emits an UNRESOLVED_KAFKA_* assertion with the frozen shape class —
 // production code is expected to be abstention-dominant, and every surface
 // must present that volume as the honest norm.
@@ -88,6 +89,10 @@ func (stats diagnosticStats) counters() []sdk.DiagnosticCounter {
 func (k kafkaGo) Domain() string  { return k.domain }
 func (k kafkaGo) Version() string { return version }
 
+// ImplementationRevision 1 (PHEBS-57) resolves Topic selectors that name an
+// imported same-module const; the bump re-extracts each repository once.
+func (kafkaGo) ImplementationRevision() uint32 { return 1 }
+
 // Candidate admits every Go file; eligibility (round-one import present,
 // not a _test.go fixture) is decided inside Extract per KD5 so the worker's
 // read discipline still covers the whole population.
@@ -108,7 +113,11 @@ func (k kafkaGo) Extract(
 	}
 	repo := corpus.RepoName()
 	unresolved := make(map[string]struct{})
-	err := corpus.WalkFiles(ctx, func(relPath string) error {
+	modules, err := newModuleIndex(ctx, corpus)
+	if err != nil {
+		return sdk.Coverage{}, err
+	}
+	err = corpus.WalkFiles(ctx, func(relPath string) error {
 		if !k.Candidate(relPath) {
 			return nil
 		}
@@ -143,11 +152,10 @@ func (k kafkaGo) Extract(
 		if diagnostics != nil {
 			diagnostics.supportedLibraryImports += int64(len(aliases))
 		}
-		scan := &fileScan{
-			fset: fset, aliases: aliases,
-			collectDiagnostics: diagnostics != nil,
+		scan, err := scanWithModuleConstants(ctx, corpus, modules, relPath, blob, fset, file, aliases, diagnostics != nil)
+		if err != nil {
+			return err
 		}
-		ast.Inspect(file, scan.visit)
 		if diagnostics != nil {
 			diagnostics.producerCallsInspected += scan.producerCallsInspected
 			diagnostics.consumerCallsInspected += scan.consumerCallsInspected
@@ -403,7 +411,7 @@ type topicEvidence struct {
 	library    string
 	plane      string
 	topic      string
-	binding    string // "literal" | "same-file-const"
+	binding    string // "literal" | "same-file-const" | "module-const"
 	shape      string
 	tier       string
 	groupID    string
@@ -473,9 +481,74 @@ func defaultAlias(path string) string {
 	return base
 }
 
+// scanWithModuleConstants scans one parsed file. When a selector topic needs
+// go.mod files or an imported package that is not loaded yet, it loads them,
+// re-reads relPath so the file is again the current trusted read (facts must
+// cite the latest Read), and scans again. Each round loads at least one new
+// directory, so the loop ends.
+func scanWithModuleConstants(
+	ctx context.Context,
+	corpus sdk.Corpus,
+	modules *moduleIndex,
+	relPath string,
+	blob sdk.Blob,
+	fset *token.FileSet,
+	file *ast.File,
+	aliases map[string]libraryImport,
+	collectDiagnostics bool,
+) (*fileScan, error) {
+	imports := collectImports(file)
+	readsBefore := modules.readCount
+	for {
+		selectors := &selectorResolver{
+			index: modules, filePath: relPath, imports: imports,
+			pending: make(map[string]struct{}),
+		}
+		scan := &fileScan{
+			fset: fset, aliases: aliases, selectors: selectors,
+			collectDiagnostics: collectDiagnostics,
+		}
+		ast.Inspect(file, scan.visit)
+		progressed := false
+		if selectors.needsMod {
+			if err := modules.loadModules(ctx, corpus); err != nil {
+				return nil, err
+			}
+			progressed = true
+		}
+		directories := make([]string, 0, len(selectors.pending))
+		for directory := range selectors.pending {
+			if _, loaded := modules.packages[directory]; !loaded {
+				directories = append(directories, directory)
+			}
+		}
+		sort.Strings(directories)
+		for _, directory := range directories {
+			if _, err := modules.loadPackage(ctx, corpus, directory); err != nil {
+				return nil, err
+			}
+			progressed = true
+		}
+		if progressed {
+			continue
+		}
+		if modules.readCount != readsBefore {
+			again, err := corpus.Read(ctx, relPath)
+			if err != nil {
+				return nil, fmt.Errorf("re-read %s: %w", relPath, err)
+			}
+			if again.Digest != blob.Digest {
+				return nil, fmt.Errorf("re-read %s: blob digest changed", relPath)
+			}
+		}
+		return scan, nil
+	}
+}
+
 type fileScan struct {
 	fset                   *token.FileSet
 	aliases                map[string]libraryImport
+	selectors              *selectorResolver
 	evidence               []topicEvidence
 	abstentions            []topicAbstention
 	producerCallsInspected int64
@@ -698,12 +771,20 @@ func (s *fileScan) consumeSlice(arg ast.Expr, imported libraryImport) {
 }
 
 // resolveTopic applies the literal-or-abstain boundary (KD6): a string
-// literal or a same-file const resolves; everything else abstains with its
-// shape class. There is no dataflow, no cross-file resolution, and no var
-// admission — a var is mutable state, not a declaration-strength spelling.
+// literal or a same-file const resolves, and since PHEBS-57 so does an
+// imported package-level const of the same module (module-const);
+// everything else abstains with its shape class. There is no dataflow and
+// no var admission — a var is mutable state, not a declaration-strength
+// spelling.
 func (s *fileScan) resolveTopic(expr ast.Expr, imported libraryImport, plane, shape, group string) {
 	tier := tierForShape(shape)
 	value, binding, ok := s.stringConstant(expr)
+	if !ok {
+		if selector, isSelector := expr.(*ast.SelectorExpr); isSelector && s.selectors != nil {
+			value, ok = s.selectors.resolve(selector)
+			binding = bindingModuleConst
+		}
+	}
 	if !ok {
 		s.abstain(imported, plane, shapeClass(expr), tier, expr)
 		return
