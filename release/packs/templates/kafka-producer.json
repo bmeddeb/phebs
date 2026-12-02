@@ -1,7 +1,7 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.kafka.producer-1.1.1",
-  "release_version": "1.1.1",
+  "release_id": "rel-phebs.kafka.producer-1.1.2",
+  "release_version": "1.1.2",
   "pack_id": "phebs.kafka.producer",
   "pack_claim_version": "1.1.0",
   "card": {
