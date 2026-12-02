@@ -20825,3 +20825,191 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       The count is reported as `extraction_refused_field_reference`.
       Two earlier attempts mis-counted (one log only; then both epochs'
       generations); the reported run used the final rule.
+- **2026-12-02 — PHEBS-63: one-file commits index only changed files (Ben: "Approve delta builds").**
+  - **Cause.** PHEBS-60's delta epoch paid a cold run for one changed file:
+    about 450 s of indexing, about 450 s of connection sync, a second full
+    zoekt generation (+19 GiB) and 57/57 extraction partitions again.
+    - *Sync was a lock wait, not a fetch.* At startup `EnqueueMissing` and
+      the watcher's first tick both enqueue a sync, although the watcher's
+      comment said its first tick "only records baselines". `syncGeneric`
+      takes the repository lock before `git fetch --prune`, and indexing
+      holds that lock for its whole run. In the run log the second sync
+      job's `handle_ms` (446,531) equals the concurrent index job's
+      (449,307), both finish within 3 s, its real fetch took tens of
+      milliseconds, and the index it chained was a 13 s no-op.
+    - *Indexing rebuilt everything.* The zoekt child always ran with
+      `-incremental=false` and no `-delta`. Publication then re-hashed
+      every shard four times (stage manifest, candidate validation, the
+      current generation before it became prior, candidate install), and
+      the source census re-listed the whole tree with `git ls-tree -r`.
+  - **Decision.**
+    - *Sync.* The watcher's first tick now enqueues only when the bare
+      mirror does not already carry the source's symbolic HEAD, HEAD
+      commit and allowlisted refs (lock-free reads; fetch updates refs
+      atomically). A missing mirror, a detached source, any read error or
+      any mismatch keeps the first-tick enqueue, so a move between the
+      startup fetch and the baseline is still caught. `syncGeneric` is
+      unchanged.
+    - *Zoekt delta builds inside immutable generations.* A whole build
+      whose revision selectors and branches equal the current
+      generation's, and which is not forced and not under the frozen T42
+      semantic accounting, seeds its private stage with symbolic links to
+      the current generation's shards and `.meta` sidecars under zoekt's
+      own shard names and runs the same child with `-delta
+      -delta_threshold=192`. Zoekt reads the seeds and replaces each
+      sidecar link by rename; after a successful delta the shard links
+      become hard links to the same inodes. Every inherited shard keeps
+      its name, ordinal and content digest. Zoekt's own fallback to a
+      full build inside the child is recognised (it removes every seed)
+      and published as an ordinary full build. Any other outcome — child
+      error, an inconsistent stage, an inherited inode whose identity
+      moved, more than 256 shards — discards the stage and reruns the
+      unchanged full build in a fresh one.
+    - *Compaction.* A full build is used when the current generation has
+      more than 192 shards (64 below `MaxSearchGenerationShards`), after 64
+      consecutive deltas (`delta_builds` in the whole manifest), when
+      tombstoned paths reach 10% of the files offered, when forced, and
+      when revisions change shape. The first build of a repository is
+      always full.
+    - *Sidecars are manifest members.* `phebs-whole-shard-set-v1` members
+      gain optional `meta_digest`/`meta_bytes` (≤ 256 MiB) for
+      `<shard>.meta`, and the manifest an optional `delta_builds`; both are
+      omitted for full builds, so full-build manifests and digests keep
+      their bytes. Full validation hashes a declared sidecar; receipt
+      validation checks its size; an undeclared sidecar is refused,
+      because zoekt would read it in place of the shard's own metadata.
+      Generation inventory, lifecycle deletion, flat install and removal,
+      reconcile, archive expectations and the search reader's identity
+      fence all carry sidecars with their shard.
+    - *Inherited shards are hashed once per build, then carried.* While
+      the child runs, every current shard and sidecar the delta will
+      inherit is hashed against its manifest digest, with its complete
+      identity (inode, size, mtime and ctime) unchanged across the hash.
+      A mismatch abandons the delta, is always logged as corruption, and
+      the publication's validation of the current generation then fails
+      closed. Afterwards, within the same publication, a member's digest is
+      reused only while its path is that hashed inode with the same size
+      and mtime and a ctime moved solely by this process's attested
+      link-count operations (below). Any other member, and every new
+      shard and source member, is hashed. This trust applies to the stage
+      manifest, the candidate validation, the validation of the current
+      generation before it becomes prior (only when it is exactly the
+      generation the seed hashed) and the candidate install. Every other
+      validator — startup recovery, prior reactivation, archive, search
+      binding — still hashes every byte.
+    - *Attested link-count changes.* Linking, unlinking or renaming a
+      shared inode changes its ctime, which the search reader's identity
+      fence treats as a possible content change. A process-local registry
+      records the ctime transitions this process causes with link, unlink
+      and rename on an inode whose size and mtime are unchanged and whose
+      pre-operation ctime is the last one recorded. The fence admits a
+      ctime change only when the registry holds the reader's bound ctime
+      followed by the observed one; writes, utimes, foreign links and
+      unobserved transitions still fail it. This covers the delta's links
+      and renames, the flat compatibility relink at every publication
+      (which previously broke readers bound to the outgoing generation)
+      and lifecycle retirement. The residual window is the instant
+      between the pre-operation stat and the operation.
+    - *Incremental census.* With a current generation of the same
+      revision shape, the source census streams the current generation's
+      owner records (fully re-validated as they are read), applies each
+      moved revision's `git diff-tree -r -z --no-renames
+      --ignore-submodules=none A B`, sizes new blobs with `ls-tree -l` of
+      the new commit over the changed paths as literal pathspecs (chunks
+      of at most 1,024 paths or 96 KiB, each record matching the diff's
+      new mode and object ID), and emits through the same accumulator as
+      the full
+      census. Every diff's old side must equal the prior placement, and
+      every unmoved revision's recomputed digest must equal its prior; any
+      disagreement, more than 262,144 changed paths, or the frozen T42
+      semantic accounting falls back to the full streamed census. A test
+      proves byte-identical members and root digest across adds, deletes,
+      renames, mode changes, symlink retargets, file/symlink and
+      file/directory type changes, gitlink add/move/removal and
+      member-boundary shifts, for one and two revisions and chained.
+  - **Reinterpreted, not reversed.**
+    - *T40.5* still selects immutable whole-repository generation
+      directories through one current/prior root, and no file inside a
+      published generation is ever written. A generation may now share
+      inodes with the generation it was built on. Zoekt only creates new
+      files with `os.CreateTemp` and renames them into place
+      (`index/builder.go:1077`, `:778`; sidecars
+      `index/tombstones.go:71` via `builder.go:739`), and in delta mode
+      deletes nothing (`builder.go:759`); in its full-build fallback it
+      only unlinks the stage's seed links (`builder.go:799`). It opens
+      existing shards read-only (`index/read.go:632`, `:438`). The seeds
+      it sees are symbolic links in a private stage, so it never resolves
+      a write to a published inode.
+    - *T34.1* still binds one census under policy
+      `git-ls-tree-physical-owner-v1`. The incremental derivation produces
+      exactly the bytes that one `ls-tree` census produces for the same
+      revisions; the policy names the result, not the child that produced
+      it. Source members are not reused by name: their names embed the
+      revision-set digest and their boundaries are record counts.
+    - *PLAN 2787/2973/2992* named zoekt delta builds as the freshness
+      lever. They are now the default for steady-state commits, with full
+      builds as compaction and fallback.
+  - **Rejected alternatives.**
+    - Skipping the locked fetch inside `syncGeneric`: it would publish the
+      repository row outside the lock or skip it, and does not remove the
+      duplicate intent.
+    - Hard-linking seeds before the child runs: linking changes the
+      current generation's inode ctime, which the search reader's
+      per-shard fence treats as a change, for the whole build instead of
+      the publication step.
+    - Rewriting inherited shards, or reflink copies: rewriting is the
+      O(repository) cost this removes; reflinks need filesystem support
+      `dave` is not known to have.
+    - Mutable current-generation directories, or generations that name
+      files in another generation: they break T40.5's self-contained
+      immutable generation and its lifecycle.
+    - Reusing extraction partitions by content: a separate decision for
+      Ben, not taken here.
+  - **Retention bound.** Current plus one prior generation within the
+    unchanged 96 GiB pair caps and 48 GiB per-generation caps. A delta
+    generation's receipt and root reference record `inherited_from` and
+    `inherited_allocated_bytes`; when the current generation inherited from
+    exactly the retained prior, the allocated pair bound counts those
+    shared blocks once. Every root write re-derives the discount from the
+    members that are, on disk at that moment, the same inodes in both
+    generations, and keeps the smaller value, so restored or copied
+    generations lose it. Logical bytes still count every name. Allocated
+    bytes inherited from any other generation are not discounted, and
+    inherited bytes may not exceed the generation's own allocation. With
+    today's caps the pair bound cannot bind; the discount keeps the
+    allocated figure accurate.
+  - **Risks.**
+    - Attestations are process-local: a reader in another process, or one
+      bound before a restart, still rebinds (re-hashes) after a link-count
+      change. Stage cleanup after a failed publication is not attested and
+      also makes bound readers rebind.
+    - Each delta re-reads the inherited shards once to hash them. That is
+      O(repository) bytes read, overlapped with the child, instead of the
+      former four hashes per publication.
+    - Tombstoned documents stay in older shards until compaction and are
+      still scanned before zoekt filters them.
+    - The `zoektShardName` mirror of zoekt's naming must follow zoekt
+      upgrades; a mismatch makes zoekt find no seeds and build in full.
+  - **Steady-state cost.** One-file commit, after this change: one watcher
+    `rev-parse` per tick as before, plus at most one mirror comparison
+    (three Git reads) on the first tick. The index job reads the current
+    generation's controls and one shard's metadata, hashes the inherited
+    shards and sidecars once concurrently with the child, runs `diff-tree`
+    and one `ls-tree -l` per 1,024 changed paths (all through the existing
+    bounded `git_output` boundary, at most 128 MiB each, so the frozen T42
+    dispatch inventory is unchanged), streams and re-hashes the source members
+    once in the census and three more times in validation (each about
+    0.5 GB at 2 million files), runs one zoekt child that reads only
+    changed blobs, rewrites one sidecar per inherited shard (each carries
+    the cumulative tombstones), and in publication hashes only the delta
+    shards and sidecars. Each link, unlink or rename adds one open, two
+    stats and one short mutex-held registry update (at most 65,536 inodes,
+    32 ctimes each); a fence mismatch adds one registry lookup. Disk grows
+    by the delta shards, the sidecars and one new set
+    of source members (about 0.5 GB at 2 million files, since member names
+    change every commit). Unchanged costs, outside this ticket: the search
+    reader re-hashes every shard of a newly published generation before
+    serving it, and extraction still reruns every partition. Full builds
+    (first build, compaction, fallback, force) cost exactly what they cost
+    before. PHEBS-60's acceptance run on `dave` measures the result; no
+    number is claimed here.

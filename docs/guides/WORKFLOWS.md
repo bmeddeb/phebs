@@ -1342,7 +1342,8 @@ file across renames, map lines to commits, and render commit metadata,
 changed-file statistics, and bounded unified diffs.
 - **Repos** (`#/repos`) — sync/index state per repo (polled every 3 s),
 orphan flags, indexed commit, and administrator-only **Reindex** controls
-(a forced rebuild defeats the incremental short-circuit). The control names
+(a forced rebuild defeats the incremental short-circuit and always performs a
+full, compacting build rather than a zoekt delta). The control names
 the focused unit it replaces, or says **whole repository** when no unit is
 committed. The backing
 `/api/repo-status` response also reports any committed analysis-unit name,

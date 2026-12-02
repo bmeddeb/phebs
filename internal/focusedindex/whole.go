@@ -33,7 +33,23 @@ type WholeShardMember struct {
 	ContentDigest  string `json:"content_digest"`
 	ContentBytes   int64  `json:"content_bytes"`
 	MetadataDigest string `json:"metadata_digest"`
+	// MetaDigest and MetaBytes bind the zoekt ".meta" sidecar that a delta
+	// build writes beside every inherited shard (PHEBS-63). Zoekt reads
+	// "<shard>.meta" in place of the embedded repository metadata, so the
+	// sidecar carries the current branch versions and file tombstones. Both
+	// are empty for full builds, which keeps full-build manifests
+	// byte-identical to the pre-delta schema; an undeclared sidecar on disk
+	// is refused.
+	MetaDigest string `json:"meta_digest,omitempty"`
+	MetaBytes  int64  `json:"meta_bytes,omitempty"`
 }
+
+// MetaName is the zoekt sidecar name for this member.
+func (member WholeShardMember) MetaName() string {
+	return member.Name + wholeMetaSuffix
+}
+
+const wholeMetaSuffix = ".meta"
 
 // WholeManifest gives the asynchronous whole-repository reader an exact,
 // durable generation receipt. Digest identifies publication content, not
@@ -43,7 +59,11 @@ type WholeManifest struct {
 	Repository string                  `json:"repository"`
 	Revisions  []store.IndexedRevision `json:"revisions"`
 	Members    []WholeShardMember      `json:"members"`
-	Digest     string                  `json:"digest"`
+	// DeltaBuilds counts consecutive zoekt delta builds layered on the last
+	// full build (PHEBS-63 compaction input). Zero, and omitted, for a full
+	// build.
+	DeltaBuilds int    `json:"delta_builds,omitempty"`
+	Digest      string `json:"digest"`
 }
 
 func WholeManifestName(repository string) string {
@@ -147,6 +167,22 @@ func createWholeStageManifest(
 	stageDir, repository string,
 	revisions []store.IndexedRevision,
 ) (WholeManifest, error) {
+	return createWholeStageManifestInherited(
+		ctx, stageDir, repository, revisions, nil,
+	)
+}
+
+// createWholeStageManifestInherited canonicalizes zoekt's stage names. A
+// shard inherited from the current generation keeps that generation's
+// content digest only while the staged name is still the same inode, size and
+// modification time that the seed recorded; any other shard, including an
+// inherited one whose identity moved, is hashed.
+func createWholeStageManifestInherited(
+	ctx context.Context,
+	stageDir, repository string,
+	revisions []store.IndexedRevision,
+	seed *WholeDeltaSeed,
+) (WholeManifest, error) {
 	if err := ValidateRevisions(revisions); err != nil {
 		return WholeManifest{}, err
 	}
@@ -160,11 +196,35 @@ func createWholeStageManifest(
 			"whole-repository builder produced no shards",
 		)
 	}
+	if len(shards) > MaxSearchGenerationShards {
+		return WholeManifest{}, fmt.Errorf(
+			"whole-repository builder produced %d shards, above %d",
+			len(shards), MaxSearchGenerationShards,
+		)
+	}
+	sidecars, err := filepath.Glob(filepath.Join(stageDir, "*.zoekt"+wholeMetaSuffix))
+	if err != nil {
+		return WholeManifest{}, err
+	}
+	shardSet := make(map[string]bool, len(shards))
+	for _, shard := range shards {
+		shardSet[shard] = true
+	}
+	for _, sidecar := range sidecars {
+		if !shardSet[strings.TrimSuffix(sidecar, wholeMetaSuffix)] {
+			return WholeManifest{}, errors.New(
+				"whole-repository stage contains an orphan metadata sidecar",
+			)
+		}
+	}
 	expectedBranches := wholeExpectedBranches(revisions)
 	manifest := WholeManifest{
 		Schema: WholeManifestSchema, Repository: repository,
 		Revisions: append([]store.IndexedRevision(nil), revisions...),
 		Members:   make([]WholeShardMember, 0, len(shards)),
+	}
+	if seed != nil && seed.applied {
+		manifest.DeltaBuilds = seed.deltaBuilds + 1
 	}
 	for ordinal, shard := range shards {
 		if err := ctx.Err(); err != nil {
@@ -194,28 +254,70 @@ func createWholeStageManifest(
 			repository, metadata.IndexFormatVersion, ordinal,
 		)
 		canonicalPath := filepath.Join(stageDir, name)
-		if err := os.Rename(shard, canonicalPath); err != nil {
+		inherited, trusted := seed.trustedDigest(filepath.Base(shard), info)
+		// Inherited ordinals keep their canonical names; a renamed inherited
+		// inode is hashed rather than trusted.
+		trusted = trusted && inherited.Name == name
+		hasSidecar := false
+		sidecarInfo, sidecarErr := os.Lstat(shard + wholeMetaSuffix)
+		switch {
+		case sidecarErr == nil && sidecarInfo.Mode().IsRegular():
+			hasSidecar = true
+		case sidecarErr == nil:
+			return WholeManifest{}, errors.New(
+				"whole-repository stage contains a special metadata sidecar",
+			)
+		case !errors.Is(sidecarErr, os.ErrNotExist):
+			return WholeManifest{}, sidecarErr
+		}
+		if err := attestedRename(shard, canonicalPath); err != nil {
 			return WholeManifest{}, err
 		}
-		contentDigest, contentBytes, err := DigestRegularFileContext(
-			ctx, canonicalPath,
-		)
+		member := WholeShardMember{
+			Ordinal: ordinal, Count: len(shards), Name: name,
+		}
+		if hasSidecar {
+			if err := attestedRename(
+				shard+wholeMetaSuffix, canonicalPath+wholeMetaSuffix,
+			); err != nil {
+				return WholeManifest{}, err
+			}
+			member.MetaDigest, member.MetaBytes, err = DigestRegularFileContext(
+				ctx, canonicalPath+wholeMetaSuffix,
+			)
+			if err != nil {
+				return WholeManifest{}, err
+			}
+			if member.MetaBytes <= 0 {
+				return WholeManifest{}, errors.New(
+					"whole-repository metadata sidecar is empty",
+				)
+			}
+		}
+		if trusted {
+			member.ContentDigest = inherited.ContentDigest
+			member.ContentBytes = inherited.ContentBytes
+		} else {
+			member.ContentDigest, member.ContentBytes, err = DigestRegularFileContext(
+				ctx, canonicalPath,
+			)
+			if err != nil {
+				return WholeManifest{}, err
+			}
+			if err := syncFile(canonicalPath); err != nil {
+				return WholeManifest{}, err
+			}
+		}
+		member.MetadataDigest, err = shardMetadataDigest(repositories, metadata)
 		if err != nil {
 			return WholeManifest{}, err
 		}
-		metadataDigest, err := shardMetadataDigest(repositories, metadata)
-		if err != nil {
-			return WholeManifest{}, err
+		if hasSidecar {
+			if err := syncFile(canonicalPath + wholeMetaSuffix); err != nil {
+				return WholeManifest{}, err
+			}
 		}
-		if err := syncFile(canonicalPath); err != nil {
-			return WholeManifest{}, err
-		}
-		manifest.Members = append(manifest.Members, WholeShardMember{
-			Ordinal: ordinal, Count: len(shards),
-			Name:          name,
-			ContentDigest: contentDigest, ContentBytes: contentBytes,
-			MetadataDigest: metadataDigest,
-		})
+		manifest.Members = append(manifest.Members, member)
 	}
 	manifest.Digest, err = WholeManifestDigest(manifest)
 	if err != nil {
@@ -251,6 +353,25 @@ func ValidateRepositorySearchGeneration(
 ) (repositoryindex.SearchManifest, error) {
 	whole, err := ValidateWholePublishedContext(
 		ctx, indexDir, repository, revisions,
+	)
+	if err != nil {
+		return repositoryindex.SearchManifest{}, err
+	}
+	return repositoryindex.ValidatePublished(
+		ctx, indexDir, repository, revisions, wholePhysicalRoot(whole),
+	)
+}
+
+// validateRepositorySearchGenerationTrusted is ValidateRepositorySearchGeneration
+// with the publishing indexer's inherited-inode trust (nil trusts nothing).
+func validateRepositorySearchGenerationTrusted(
+	ctx context.Context,
+	indexDir, repository string,
+	revisions []store.IndexedRevision,
+	seed *WholeDeltaSeed,
+) (repositoryindex.SearchManifest, error) {
+	whole, err := validateWholePublishedTrusted(
+		ctx, indexDir, repository, revisions, false, seed,
 	)
 	if err != nil {
 		return repositoryindex.SearchManifest{}, err
@@ -360,6 +481,22 @@ func validateWholePublishedContext(
 	revisions []store.IndexedRevision,
 	allowPublicationMarker bool,
 ) (WholeManifest, error) {
+	return validateWholePublishedTrusted(
+		ctx, indexDir, repository, revisions, allowPublicationMarker, nil,
+	)
+}
+
+// validateWholePublishedTrusted is validateWholePublishedContext with an
+// optional inherited-shard trust set. Only the publishing indexer supplies
+// one, for members it hard-linked from the current generation; a member whose
+// path is no longer that exact inode, size and modification time is hashed.
+func validateWholePublishedTrusted(
+	ctx context.Context,
+	indexDir, repository string,
+	revisions []store.IndexedRevision,
+	allowPublicationMarker bool,
+	seed *WholeDeltaSeed,
+) (WholeManifest, error) {
 	if err := ctx.Err(); err != nil {
 		return WholeManifest{}, err
 	}
@@ -378,15 +515,20 @@ func validateWholePublishedContext(
 			return WholeManifest{}, err
 		}
 		path := filepath.Join(indexDir, member.Name)
-		contentDigest, contentBytes, err := DigestRegularFileContext(ctx, path)
-		if err != nil || contentDigest != member.ContentDigest ||
-			contentBytes != member.ContentBytes {
-			if err != nil {
-				return WholeManifest{}, err
+		if !seed.trustedMember(member, path) {
+			contentDigest, contentBytes, err := DigestRegularFileContext(ctx, path)
+			if err != nil || contentDigest != member.ContentDigest ||
+				contentBytes != member.ContentBytes {
+				if err != nil {
+					return WholeManifest{}, err
+				}
+				return WholeManifest{}, fmt.Errorf(
+					"whole-repository content mismatch for %q", member.Name,
+				)
 			}
-			return WholeManifest{}, fmt.Errorf(
-				"whole-repository content mismatch for %q", member.Name,
-			)
+		}
+		if err := validateWholeMetaSidecar(ctx, indexDir, member, true); err != nil {
+			return WholeManifest{}, err
 		}
 		repositories, metadata, err := index.ReadMetadataPath(path)
 		if err != nil {
@@ -439,6 +581,11 @@ func ValidateWholeReceipt(
 				member.Name,
 			)
 		}
+		if err := validateWholeMetaSidecar(
+			context.Background(), indexDir, member, false,
+		); err != nil {
+			return WholeManifest{}, err
+		}
 		repositories, metadata, err := index.ReadMetadataPath(path)
 		if err != nil {
 			return WholeManifest{}, fmt.Errorf(
@@ -480,6 +627,7 @@ func validateWholeManifestIdentity(
 		return err
 	}
 	if manifest.Schema != WholeManifestSchema ||
+		manifest.DeltaBuilds < 0 ||
 		manifest.Repository != repository ||
 		!slices.Equal(manifest.Revisions, revisions) ||
 		len(manifest.Members) == 0 ||
@@ -501,6 +649,9 @@ func validateWholeManifestIdentity(
 			!validDigest(member.ContentDigest) ||
 			member.ContentBytes <= 0 ||
 			!validDigest(member.MetadataDigest) ||
+			(member.MetaDigest == "") != (member.MetaBytes == 0) ||
+			(member.MetaDigest != "" && !validDigest(member.MetaDigest)) ||
+			member.MetaBytes < 0 || member.MetaBytes > maxWholeMetaBytes ||
 			names[member.Name] ||
 			(ordinal > 0 && member.Name <= previousName) {
 			return errors.New(
@@ -509,6 +660,55 @@ func validateWholeManifestIdentity(
 		}
 		names[member.Name] = true
 		previousName = member.Name
+	}
+	return nil
+}
+
+// maxWholeMetaBytes bounds one zoekt sidecar. It carries one repository's
+// metadata plus the cumulative tombstoned paths; compaction forces a full
+// build long before this bound.
+const maxWholeMetaBytes int64 = 256 << 20
+
+// validateWholeMetaSidecar binds a declared sidecar's bytes (or, when hash is
+// false, its regular-file size) and refuses an undeclared sidecar: zoekt
+// would otherwise read unbound metadata and tombstones for the shard.
+func validateWholeMetaSidecar(
+	ctx context.Context,
+	directory string,
+	member WholeShardMember,
+	hash bool,
+) error {
+	path := filepath.Join(directory, member.MetaName())
+	if member.MetaDigest == "" {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf(
+				"whole-repository member %q has an undeclared metadata sidecar",
+				member.Name,
+			)
+		}
+		return nil
+	}
+	if !hash {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != member.MetaBytes {
+			return fmt.Errorf(
+				"whole-repository member %q metadata sidecar identity mismatch",
+				member.Name,
+			)
+		}
+		return nil
+	}
+	digest, size, err := DigestRegularFileContext(ctx, path)
+	if err != nil {
+		return err
+	}
+	if digest != member.MetaDigest || size != member.MetaBytes {
+		return fmt.Errorf(
+			"whole-repository member %q metadata sidecar mismatch", member.Name,
+		)
 	}
 	return nil
 }

@@ -818,11 +818,32 @@ func equalFocusedFingerprint(left, right focusedFingerprint) bool {
 			a.info.Size() != b.info.Size() ||
 			!a.info.ModTime().Equal(b.info.ModTime()) ||
 			!os.SameFile(a.info, b.info) ||
-			a.changeTime != b.changeTime {
+			!sameOrAttestedChangeTime(a, b) {
 			return false
 		}
 	}
 	return true
+}
+
+// sameOrAttestedChangeTime keeps ctime in the identity fence. The only ctime
+// movement it admits is one this process caused with link-count operations
+// on an otherwise unchanged inode (PHEBS-63 shared generation inodes and the
+// flat compatibility links); see focusedindex.AttestedChangeTime.
+func sameOrAttestedChangeTime(bound, observed focusedArtifactIdentity) bool {
+	if bound.changeTime == observed.changeTime {
+		return true
+	}
+	return focusedindex.AttestedChangeTime(
+		observed.info,
+		focusedindex.ChangeTime{
+			Seconds: bound.changeTime.seconds, Nanoseconds: bound.changeTime.nanoseconds,
+			Available: bound.changeTime.available,
+		},
+		focusedindex.ChangeTime{
+			Seconds: observed.changeTime.seconds, Nanoseconds: observed.changeTime.nanoseconds,
+			Available: observed.changeTime.available,
+		},
+	)
 }
 
 // The static mmap binding creates no hard links and therefore permits no

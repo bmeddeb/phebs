@@ -29,18 +29,16 @@ type treeRecord struct {
 }
 
 type treeStream struct {
-	ordinal     int
-	commit      string
-	command     *exec.Cmd
-	handle      dispatchadmission.PipedHandle
-	reader      *bufio.Reader
-	stderr      gitobj.StderrBuffer
-	current     *treeRecord
-	previous    string
-	done        bool
-	waited      bool
-	revisionSum hash.Hash
-	counts      RevisionMember
+	ordinal  int
+	commit   string
+	command  *exec.Cmd
+	handle   dispatchadmission.PipedHandle
+	reader   *bufio.Reader
+	stderr   gitobj.StderrBuffer
+	current  *treeRecord
+	previous string
+	done     bool
+	waited   bool
 }
 
 // BuildSourceGeneration performs one bounded, k-way streamed census over the
@@ -96,15 +94,7 @@ func BuildSourceGeneration(
 		}
 	}
 
-	writer := sourceWriter{
-		directory: stageDir, repository: repository,
-		revisions: revisions,
-	}
-	manifest := SourceManifest{
-		Schema: SourceManifestSchema, Repository: repository,
-		CensusPolicy: CensusPolicy,
-		Revisions:    slices.Clone(revisions),
-	}
+	acc := newCensusAccumulator(stageDir, repository, revisions, observation)
 	for {
 		if err := ctx.Err(); err != nil {
 			return SourceManifest{}, err
@@ -113,118 +103,27 @@ func BuildSourceGeneration(
 		if path == "" {
 			break
 		}
-		owners := make(map[string]SourceRecord, len(streams))
+		placements := make([]censusPlacement, 0, len(streams))
 		for _, stream := range streams {
 			if stream.current == nil || stream.current.path != path {
 				continue
 			}
-			current := *stream.current
-			if manifest.PlacementCount >= MaxPlacements {
-				return SourceManifest{}, invalidf(
-					"source placements exceed %d", MaxPlacements,
-				)
-			}
-			manifest.PlacementCount++
-			stream.counts.PlacementCount++
-			switch current.kind {
-			case "regular":
-				stream.counts.RegularCount++
-			case "symlink":
-				stream.counts.SymlinkCount++
-			case "gitlink":
-				stream.counts.GitlinkCount++
-			}
-			hashPlacement(stream.revisionSum, current)
-			record := SourceRecord{
-				Schema: SourceMemberSchema, Path: current.path,
-				Mode: current.mode, Kind: current.kind,
-				ObjectID:      current.objectID,
-				DeclaredBytes: current.declaredBytes,
-			}
-			key := recordKey(record)
-			owner := owners[key]
-			if owner.Schema == "" {
-				owner = record
-			}
-			owner.Revisions = append(owner.Revisions, stream.ordinal)
-			owners[key] = owner
+			placements = append(placements, censusPlacement{
+				ordinal: stream.ordinal, record: *stream.current,
+			})
 			if err := stream.advance(); err != nil {
 				return SourceManifest{}, err
 			}
 		}
-		keys := make([]string, 0, len(owners))
-		for key := range owners {
-			keys = append(keys, key)
-		}
-		slices.Sort(keys)
-		for _, key := range keys {
-			if manifest.OwnerCount >= MaxOwners {
-				return SourceManifest{}, invalidf(
-					"physical owners exceed %d", MaxOwners,
-				)
-			}
-			record := owners[key]
-			manifest.OwnerCount++
-			switch record.Kind {
-			case "regular":
-				manifest.RegularOwnerCount++
-				if record.DeclaredBytes > math.MaxInt64-manifest.RegularDeclaredBytes {
-					return SourceManifest{}, invalidf("regular source bytes overflow")
-				}
-				manifest.RegularDeclaredBytes += record.DeclaredBytes
-				if err := observation.add(record); err != nil {
-					return SourceManifest{}, err
-				}
-			case "symlink":
-				manifest.SymlinkOwnerCount++
-			case "gitlink":
-				manifest.GitlinkOwnerCount++
-			}
-			priorMembers := len(writer.members)
-			if err := writer.add(record); err != nil {
-				return SourceManifest{}, err
-			}
-			if observation != nil && len(writer.members) != priorMembers {
-				if err := observation.flush(ctx); err != nil {
-					return SourceManifest{}, err
-				}
-			}
+		if err := acc.addPath(ctx, placements); err != nil {
+			return SourceManifest{}, err
 		}
 	}
 	if err := waitTreeStreams(ctx, streams); err != nil {
 		return SourceManifest{}, err
 	}
-	members, encodedBytes, err := writer.finish()
+	manifest, err := acc.finish(stageDir)
 	if err != nil {
-		return SourceManifest{}, err
-	}
-	manifest.Members = members
-	manifest.EncodedMemberBytes = encodedBytes
-	for ordinal, stream := range streams {
-		revision := revisions[ordinal]
-		stream.counts.Ordinal = ordinal
-		stream.counts.Selector = revision.Selector
-		stream.counts.Branch = revision.Branch
-		stream.counts.Commit = revision.Commit
-		stream.counts.Digest = "sha256:" +
-			hex.EncodeToString(stream.revisionSum.Sum(nil))
-		manifest.RevisionMembers = append(
-			manifest.RevisionMembers, stream.counts,
-		)
-	}
-	manifest.Digest, err = SourceManifestDigest(manifest)
-	if err != nil {
-		return SourceManifest{}, err
-	}
-	if err := ValidateSourceManifest(manifest); err != nil {
-		return SourceManifest{}, err
-	}
-	if err := writeControl(
-		filepath.Join(stageDir, SourceManifestName(repository)), manifest,
-	); err != nil {
-		return SourceManifest{}, err
-	}
-	if err := syncDirectory(stageDir); err != nil {
 		return SourceManifest{}, err
 	}
 	failed = false
@@ -234,6 +133,164 @@ func BuildSourceGeneration(
 		// report and still refuses cancellation or a failed observation sink.
 		observation.succeeded = true
 		observation.regularOwners = uint64(manifest.RegularOwnerCount)
+	}
+	return manifest, nil
+}
+
+type censusPlacement struct {
+	ordinal int
+	record  treeRecord
+}
+
+// censusAccumulator turns path-ordered placements into owners, members and
+// per-revision digests. The full streamed census and the PHEBS-63
+// incremental census share it, so equal placements yield equal bytes.
+type censusAccumulator struct {
+	writer      sourceWriter
+	manifest    SourceManifest
+	observation *sourceCensusObservation
+	counts      []RevisionMember
+	sums        []hash.Hash
+}
+
+func newCensusAccumulator(
+	stageDir, repository string,
+	revisions []store.IndexedRevision,
+	observation *sourceCensusObservation,
+) *censusAccumulator {
+	acc := &censusAccumulator{
+		writer: sourceWriter{
+			directory: stageDir, repository: repository,
+			revisions: revisions,
+		},
+		manifest: SourceManifest{
+			Schema: SourceManifestSchema, Repository: repository,
+			CensusPolicy: CensusPolicy,
+			Revisions:    slices.Clone(revisions),
+		},
+		observation: observation,
+		counts:      make([]RevisionMember, len(revisions)),
+		sums:        make([]hash.Hash, len(revisions)),
+	}
+	for ordinal := range revisions {
+		acc.sums[ordinal] = sha256.New()
+		_, _ = acc.sums[ordinal].Write(
+			[]byte("phebs-repository-source-revision-v1\x00"),
+		)
+	}
+	return acc
+}
+
+// addPath records one path's placements, given in ascending ordinal order.
+func (acc *censusAccumulator) addPath(ctx context.Context, placements []censusPlacement) error {
+	manifest := &acc.manifest
+	owners := make(map[string]SourceRecord, len(placements))
+	for _, placement := range placements {
+		current := placement.record
+		counts := &acc.counts[placement.ordinal]
+		if manifest.PlacementCount >= MaxPlacements {
+			return invalidf(
+				"source placements exceed %d", MaxPlacements,
+			)
+		}
+		manifest.PlacementCount++
+		counts.PlacementCount++
+		switch current.kind {
+		case "regular":
+			counts.RegularCount++
+		case "symlink":
+			counts.SymlinkCount++
+		case "gitlink":
+			counts.GitlinkCount++
+		}
+		hashPlacement(acc.sums[placement.ordinal], current)
+		record := SourceRecord{
+			Schema: SourceMemberSchema, Path: current.path,
+			Mode: current.mode, Kind: current.kind,
+			ObjectID:      current.objectID,
+			DeclaredBytes: current.declaredBytes,
+		}
+		key := recordKey(record)
+		owner := owners[key]
+		if owner.Schema == "" {
+			owner = record
+		}
+		owner.Revisions = append(owner.Revisions, placement.ordinal)
+		owners[key] = owner
+	}
+	keys := make([]string, 0, len(owners))
+	for key := range owners {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		if manifest.OwnerCount >= MaxOwners {
+			return invalidf(
+				"physical owners exceed %d", MaxOwners,
+			)
+		}
+		record := owners[key]
+		manifest.OwnerCount++
+		switch record.Kind {
+		case "regular":
+			manifest.RegularOwnerCount++
+			if record.DeclaredBytes > math.MaxInt64-manifest.RegularDeclaredBytes {
+				return invalidf("regular source bytes overflow")
+			}
+			manifest.RegularDeclaredBytes += record.DeclaredBytes
+			if err := acc.observation.add(record); err != nil {
+				return err
+			}
+		case "symlink":
+			manifest.SymlinkOwnerCount++
+		case "gitlink":
+			manifest.GitlinkOwnerCount++
+		}
+		priorMembers := len(acc.writer.members)
+		if err := acc.writer.add(record); err != nil {
+			return err
+		}
+		if acc.observation != nil && len(acc.writer.members) != priorMembers {
+			if err := acc.observation.flush(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (acc *censusAccumulator) finish(stageDir string) (SourceManifest, error) {
+	members, encodedBytes, err := acc.writer.finish()
+	if err != nil {
+		return SourceManifest{}, err
+	}
+	manifest := acc.manifest
+	manifest.Members = members
+	manifest.EncodedMemberBytes = encodedBytes
+	for ordinal, revision := range manifest.Revisions {
+		counts := acc.counts[ordinal]
+		counts.Ordinal = ordinal
+		counts.Selector = revision.Selector
+		counts.Branch = revision.Branch
+		counts.Commit = revision.Commit
+		counts.Digest = "sha256:" +
+			hex.EncodeToString(acc.sums[ordinal].Sum(nil))
+		manifest.RevisionMembers = append(manifest.RevisionMembers, counts)
+	}
+	manifest.Digest, err = SourceManifestDigest(manifest)
+	if err != nil {
+		return SourceManifest{}, err
+	}
+	if err := ValidateSourceManifest(manifest); err != nil {
+		return SourceManifest{}, err
+	}
+	if err := writeControl(
+		filepath.Join(stageDir, SourceManifestName(manifest.Repository)), manifest,
+	); err != nil {
+		return SourceManifest{}, err
+	}
+	if err := syncDirectory(stageDir); err != nil {
+		return SourceManifest{}, err
 	}
 	return manifest, nil
 }
@@ -295,10 +352,6 @@ func startTreeStream(
 		return nil, err
 	}
 	stream.reader = bufio.NewReaderSize(stdout, 64<<10)
-	stream.revisionSum = sha256.New()
-	_, _ = stream.revisionSum.Write(
-		[]byte("phebs-repository-source-revision-v1\x00"),
-	)
 	return stream, nil
 }
 

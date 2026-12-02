@@ -408,13 +408,13 @@ func TestLegacyCommittedPublicationSurvivesUnmatchedSearchTransition(t *testing.
 	}
 	candidate, err := createImmutableSearchGeneration(
 		t.Context(), indexDir, wholeStage, sourceStage, repository,
-		revisionsB, source, whole, search, SearchBlobReaderGoGit,
+		revisionsB, source, whole, search, SearchBlobReaderGoGit, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	marker, err := prepareSearchGenerationTransition(
-		t.Context(), indexDir, repository, candidate,
+		t.Context(), indexDir, repository, candidate, nil,
 	)
 	if err != nil || marker.Previous != nil {
 		t.Fatalf("legacy transition marker = %+v, %v", marker, err)

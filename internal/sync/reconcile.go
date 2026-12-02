@@ -356,7 +356,10 @@ func reconcileFocusedArtifacts(
 		if entry.IsDir() {
 			continue
 		}
-		if focusedindex.IsManagedShardName(name) {
+		// PHEBS-63 delta sidecars share their shard's ownership.
+		if focusedindex.IsManagedShardName(name) ||
+			strings.HasSuffix(name, ".zoekt.meta") &&
+				focusedindex.IsManagedShardName(strings.TrimSuffix(name, ".meta")) {
 			owned := false
 			if strings.HasPrefix(name, "phebs-whole-") {
 				for _, prefix := range liveWholePrefixes {

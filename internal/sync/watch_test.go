@@ -331,3 +331,94 @@ func TestWatchConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+// PHEBS-63: a mirror that already matches the source makes the first tick
+// record its baseline only; a later move still enqueues. A missing mirror
+// keeps the first-tick enqueue (covered by the tests above without DataDir).
+func TestWatcherFirstTickSkipsWhenMirrorMatches(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	origin := t.TempDir()
+	gitc(t, origin, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(origin, "a.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "add", ".")
+	gitc(t, origin, "commit", "-m", "one")
+	dataDir := t.TempDir()
+	name, err := sync.RepoName(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror, err := sync.SafeRepoDir(dataDir, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(mirror), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "clone", "-q", "--mirror", origin, mirror)
+
+	st := &watchQueueStore{}
+	conn := config.Connection{Name: "w", Type: "git", URL: origin, Watch: true}
+	w := &sync.Watcher{Store: st, Conns: []config.Connection{conn}, Interval: 20 * time.Millisecond, DataDir: dataDir}
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	pending := func() bool {
+		jobs, _ := st.ListJobs(ctx, store.JobSync, store.StatusPending)
+		return len(jobs) > 0
+	}
+	time.Sleep(300 * time.Millisecond) // many ticks, including the first
+	if pending() {
+		t.Fatal("first tick enqueued although the mirror matches the source")
+	}
+	if err := os.WriteFile(filepath.Join(origin, "b.txt"), []byte("y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "add", ".")
+	gitc(t, origin, "commit", "-m", "two")
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && !pending() {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !pending() {
+		t.Fatal("HEAD move after a matching baseline did not enqueue")
+	}
+}
+
+// A mirror behind the source keeps the first-tick enqueue.
+func TestWatcherFirstTickEnqueuesWhenMirrorBehind(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	origin := t.TempDir()
+	gitc(t, origin, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(origin, "a.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "add", ".")
+	gitc(t, origin, "commit", "-m", "one")
+	dataDir := t.TempDir()
+	name, _ := sync.RepoName(origin)
+	mirror, _ := sync.SafeRepoDir(dataDir, name)
+	if err := os.MkdirAll(filepath.Dir(mirror), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "clone", "-q", "--mirror", origin, mirror)
+	gitc(t, origin, "commit", "--allow-empty", "-m", "two")
+
+	st := &watchQueueStore{}
+	conn := config.Connection{Name: "w", Type: "git", URL: origin, Watch: true}
+	w := &sync.Watcher{Store: st, Conns: []config.Connection{conn}, Interval: 20 * time.Millisecond, DataDir: dataDir}
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if jobs, _ := st.ListJobs(ctx, store.JobSync, store.StatusPending); len(jobs) > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("first tick did not enqueue for a mirror behind its source")
+}

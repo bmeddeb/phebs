@@ -117,13 +117,29 @@ func PublishWholeGeneration(
 	revisions []store.IndexedRevision,
 	source repositoryindex.SourceManifest,
 ) error {
+	return PublishWholeGenerationDelta(
+		ctx, indexDir, shardStageDir, sourceStageDir, repository,
+		revisions, source, nil,
+	)
+}
+
+// PublishWholeGenerationDelta is PublishWholeGeneration for a stage that may
+// hold a finalized zoekt delta (PHEBS-63). The seed only spares rehashing
+// inherited inodes; a nil or unapplied seed validates every byte.
+func PublishWholeGenerationDelta(
+	ctx context.Context,
+	indexDir, shardStageDir, sourceStageDir, repository string,
+	revisions []store.IndexedRevision,
+	source repositoryindex.SourceManifest,
+	seed *WholeDeltaSeed,
+) error {
 	if err := repositoryindex.ValidateSourceGeneration(
 		ctx, sourceStageDir, source,
 	); err != nil {
 		return err
 	}
-	manifest, err := createWholeStageManifest(
-		ctx, shardStageDir, repository, revisions,
+	manifest, err := createWholeStageManifestInherited(
+		ctx, shardStageDir, repository, revisions, seed,
 	)
 	if err != nil {
 		return err
@@ -137,13 +153,13 @@ func PublishWholeGeneration(
 	}
 	candidate, err := createImmutableSearchGeneration(
 		ctx, indexDir, shardStageDir, sourceStageDir, repository,
-		revisions, source, manifest, search, SearchBlobReaderGoGit,
+		revisions, source, manifest, search, SearchBlobReaderGoGit, seed,
 	)
 	if err != nil {
 		return err
 	}
 	marker, err := prepareSearchGenerationTransition(
-		ctx, indexDir, repository, candidate,
+		ctx, indexDir, repository, candidate, seed,
 	)
 	if err != nil {
 		return err
@@ -151,7 +167,7 @@ func PublishWholeGeneration(
 	if search.Digest == "" {
 		return errors.New("repository search generation has no digest")
 	}
-	return completeSearchGenerationTransition(ctx, indexDir, marker)
+	return completeSearchGenerationTransition(ctx, indexDir, marker, seed)
 }
 
 func FinishPublication(indexDir, repository string) error {
@@ -210,7 +226,7 @@ func removeRepositoryArtifacts(
 				repositoryindex.IsArtifactName(repository, name) ||
 				(strings.HasPrefix(
 					name, WholeShardPrefix(repository)+"_v",
-				) && strings.HasSuffix(name, ".zoekt")) {
+				) && (strings.HasSuffix(name, ".zoekt") || strings.HasSuffix(name, ".zoekt"+wholeMetaSuffix))) {
 				removals = append(removals, path)
 			}
 			continue
@@ -223,7 +239,7 @@ func removeRepositoryArtifacts(
 		}
 		if strings.HasPrefix(
 			name, WholeShardPrefix(repository)+"_v",
-		) && strings.HasSuffix(name, ".zoekt") {
+		) && (strings.HasSuffix(name, ".zoekt") || strings.HasSuffix(name, ".zoekt"+wholeMetaSuffix)) {
 			remove = true
 		}
 		if preserveMarker && name == PublishingName(repository) {
@@ -255,7 +271,7 @@ func removeRepositoryArtifacts(
 		return err
 	}
 	for _, path := range removals {
-		if err := os.Remove(path); err != nil &&
+		if err := attestedRemove(path); err != nil &&
 			!errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -306,7 +322,7 @@ func moveRegular(source, destination string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("refuse to publish special artifact %q", filepath.Base(source))
 	}
-	if err := os.Rename(source, destination); err != nil {
+	if err := attestedRename(source, destination); err != nil {
 		return err
 	}
 	return syncFile(destination)

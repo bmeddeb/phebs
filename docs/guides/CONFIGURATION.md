@@ -1093,6 +1093,14 @@ bisect) keeps the last good index until you land somewhere.
 
 End-to-end latency is roughly `watch tick (≤3 s) + poll_interval + index time`. With `sync.poll_interval: 1s`, a commit is searchable in ~1–2 s.
 
+At startup the boot sync covers every connection; the watcher's first tick
+only queues another sync when the mirror does not already match the source.
+A commit on top of an indexed repository is indexed as a zoekt delta: only
+the changed files are rebuilt, and unchanged shards are shared with the
+previous search generation. A full rebuild still happens for the first index,
+after many deltas or tombstones (compaction), when a delta cannot be applied,
+and for an administrator **Reindex**.
+
 ### Orphans and cleanup
 
 A repo no connection claims (you removed the connection or narrowed its

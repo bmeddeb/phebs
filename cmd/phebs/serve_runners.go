@@ -443,7 +443,7 @@ func startServeSyncRunners(d *serveDeps) error {
 	if watched := phebssync.Watched(cfg); len(watched) > 0 {
 		log.Printf("watch mode: polling %d local repo(s)", len(watched))
 		d.runBackground(func() {
-			(&phebssync.Watcher{Store: st, Conns: watched, Revisions: cfg.Revisions, Owners: owners}).Run(ctx)
+			(&phebssync.Watcher{Store: st, Conns: watched, Revisions: cfg.Revisions, Owners: owners, DataDir: cfg.Server.DataDir}).Run(ctx)
 		})
 	}
 	// T7.5: periodic freshness for remote connections

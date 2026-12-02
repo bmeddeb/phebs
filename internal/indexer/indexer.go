@@ -437,14 +437,30 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 	defer func() { _ = os.RemoveAll(workspace) }()
 	var sourceManifest repositoryindex.SourceManifest
 	var sourceStageDir string
+	// PHEBS-63: a whole build on top of a current generation is a zoekt delta
+	// unless forced, compacting, or under the frozen T42 semantic accounting.
+	var delta *focusedindex.WholeDeltaSeed
+	allowIncremental := unit == nil && !force && !dispatchadmission.ProductionSemanticSelected()
+	if allowIncremental {
+		seed, reason, planErr := focusedindex.PlanWholeDelta(ctx, indexDir, repo.Name, revisions)
+		switch {
+		case planErr != nil:
+			ix.verbosef("index %s: delta plan unavailable, full build: %v", repo.Name, planErr)
+		case seed == nil:
+			ix.verbosef("index %s: full build: %s", repo.Name, reason)
+		default:
+			delta = seed
+		}
+	}
 	if unit == nil {
 		sourceStageDir = filepath.Join(workspace, "source")
 		ix.verbosef(
 			"index %s: starting repository source census revisions=%d",
 			repo.Name, len(revisions),
 		)
-		sourceManifest, err = repositoryindex.BuildSourceGeneration(
-			ctx, dir, sourceStageDir, repo.Name, revisions,
+		sourceManifest, err = ix.buildSourceGeneration(
+			ctx, dir, sourceStageDir, indexDir, repo.Name, revisions, delta,
+			allowIncremental,
 		)
 		if err != nil {
 			return fmt.Errorf("index %s: source generation: %w", repo.Name, err)
@@ -486,28 +502,27 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 	// child a real build is wanted. Leaving zoekt's own incremental skip on
 	// silently no-ops a force job when HEAD and the on-disk shard are unchanged.
 	childName := "zoekt-git-index"
-	var cmd *exec.Cmd
 	resultPath := filepath.Join(workspace, "result.json")
-	if unit != nil {
-		if ix.FocusedBin == "" {
-			return fmt.Errorf("index %s: focused-index child is unavailable", repo.Name)
+	newCommand := func(isDelta bool) (*exec.Cmd, error) {
+		if unit != nil {
+			if ix.FocusedBin == "" {
+				return nil, fmt.Errorf("index %s: focused-index child is unavailable", repo.Name)
+			}
+			scope := ix.AnalysisUnits[repo.Name]
+			requestPath := filepath.Join(workspace, "request.json")
+			if err := focusedindex.WriteControlFile(requestPath, focusedindex.Request{
+				Schema:    focusedindex.RequestSchema,
+				RepoDir:   dir,
+				OutputDir: stageDir,
+				Scope:     scope,
+				Revisions: revisions,
+			}); err != nil {
+				return nil, fmt.Errorf("index %s: write focused request: %w", repo.Name, err)
+			}
+			return exec.CommandContext(
+				ctx, ix.FocusedBin, "-request", requestPath, "-result", resultPath,
+			), nil
 		}
-		scope := ix.AnalysisUnits[repo.Name]
-		requestPath := filepath.Join(workspace, "request.json")
-		if err := focusedindex.WriteControlFile(requestPath, focusedindex.Request{
-			Schema:    focusedindex.RequestSchema,
-			RepoDir:   dir,
-			OutputDir: stageDir,
-			Scope:     scope,
-			Revisions: revisions,
-		}); err != nil {
-			return fmt.Errorf("index %s: write focused request: %w", repo.Name, err)
-		}
-		childName = "phebs-focused-index"
-		cmd = exec.CommandContext(
-			ctx, ix.FocusedBin, "-request", requestPath, "-result", resultPath,
-		)
-	} else {
 		args := []string{
 			"-index", stageDir,
 			"-incremental=false",
@@ -516,6 +531,12 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 			"-shard_limit=104857600",
 			"-max_trigram_count=20000",
 		}
+		if isDelta {
+			// zoekt refuses (and itself falls back to a full build) above this
+			// many existing shards; PlanWholeDelta checked the same bound.
+			args = append(args, "-delta",
+				fmt.Sprintf("-delta_threshold=%d", focusedindex.DeltaMaxExistingShards))
+		}
 		if len(revisions) > 1 {
 			branches := make([]string, 0, len(revisions))
 			for _, revision := range revisions {
@@ -523,46 +544,97 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 			}
 			args = append(args, "-branches="+strings.Join(branches, ","))
 		}
-		cmd = exec.CommandContext(ctx, ix.Bin, append(args, dir)...)
+		cmd := exec.CommandContext(ctx, ix.Bin, append(args, dir)...)
 		cmd.Env = goGitChildEnvironment(os.Environ())
+		return cmd, nil
 	}
-	ix.verbosef(
-		"index %s: starting %s revisions=%d force=%t",
-		repo.Name, childName, len(revisions), force,
-	)
-	start := time.Now()
-	out := newChildOutput(ix.logger(), fmt.Sprintf("index %s: %s: ", repo.Name, childName), ix.Verbose)
-	cmd.Stdout, cmd.Stderr = out, out
-	var offers *indexOfferOutput
-	if dispatchadmission.ProductionSemanticSelected() {
-		offers, err = selectedIndexOfferOutput(ctx, out, unit != nil)
-		if err != nil {
-			return fmt.Errorf("index %s: native offer coverage: %w", repo.Name, err)
-		}
-		cmd.Env = append(cmd.Env, IndexOfferEnvironment+"=v1")
-		cmd.Stdout, cmd.Stderr = offers, offers
-	}
-	expectedSHA256 := os.Getenv("PHEBS_ZOEKT_GIT_INDEX_SHA256")
 	if unit != nil {
-		expectedSHA256 = os.Getenv("PHEBS_FOCUSED_INDEX_SHA256")
-	} else if ix.BinSHA256 != "" {
-		expectedSHA256 = ix.BinSHA256
+		childName = "phebs-focused-index"
 	}
-	if err := verifyIndexExecutable(cmd.Path, expectedSHA256); err != nil {
-		return fmt.Errorf("index %s: verify %s identity before launch: %w", repo.Name, childName, err)
-	}
-	runErr := dispatchadmission.RunProduction(ctx, dispatchadmission.SiteIndexBuild, cmd)
-	if offers != nil {
-		runErr = errors.Join(runErr, offers.finish(runErr))
-	}
-	out.Flush()
-	if runErr != nil {
-		err := runErr
-		wrapped := fmt.Errorf("index %s: %s: %w\n%s", repo.Name, childName, err, out.String())
-		if ctx.Err() != nil {
-			return fmt.Errorf("%v: %w", wrapped, ctx.Err())
+	runChild := func(isDelta bool) error {
+		cmd, err := newCommand(isDelta)
+		if err != nil {
+			return err
 		}
-		return classifyChild(wrapped, err, out.String())
+		ix.verbosef(
+			"index %s: starting %s revisions=%d force=%t delta=%t",
+			repo.Name, childName, len(revisions), force, isDelta,
+		)
+		out := newChildOutput(ix.logger(), fmt.Sprintf("index %s: %s: ", repo.Name, childName), ix.Verbose)
+		cmd.Stdout, cmd.Stderr = out, out
+		var offers *indexOfferOutput
+		if dispatchadmission.ProductionSemanticSelected() {
+			offers, err = selectedIndexOfferOutput(ctx, out, unit != nil)
+			if err != nil {
+				return fmt.Errorf("index %s: native offer coverage: %w", repo.Name, err)
+			}
+			cmd.Env = append(cmd.Env, IndexOfferEnvironment+"=v1")
+			cmd.Stdout, cmd.Stderr = offers, offers
+		}
+		expectedSHA256 := os.Getenv("PHEBS_ZOEKT_GIT_INDEX_SHA256")
+		if unit != nil {
+			expectedSHA256 = os.Getenv("PHEBS_FOCUSED_INDEX_SHA256")
+		} else if ix.BinSHA256 != "" {
+			expectedSHA256 = ix.BinSHA256
+		}
+		if err := verifyIndexExecutable(cmd.Path, expectedSHA256); err != nil {
+			return fmt.Errorf("index %s: verify %s identity before launch: %w", repo.Name, childName, err)
+		}
+		runErr := dispatchadmission.RunProduction(ctx, dispatchadmission.SiteIndexBuild, cmd)
+		if offers != nil {
+			runErr = errors.Join(runErr, offers.finish(runErr))
+		}
+		out.Flush()
+		if runErr != nil {
+			err := runErr
+			wrapped := fmt.Errorf("index %s: %s: %w\n%s", repo.Name, childName, err, out.String())
+			if ctx.Err() != nil {
+				return fmt.Errorf("%v: %w", wrapped, ctx.Err())
+			}
+			return classifyChild(wrapped, err, out.String())
+		}
+		return nil
+	}
+	start := time.Now()
+	defer delta.Close()
+	if delta != nil {
+		if seedErr := delta.Seed(ctx, stageDir); seedErr != nil {
+			ix.reportDeltaRefusal(repo.Name, "delta seed refused", seedErr)
+			delta.Close()
+			delta = nil
+			if err := resetStage(stageDir); err != nil {
+				return fmt.Errorf("index %s: reset build stage: %w", repo.Name, err)
+			}
+		}
+	}
+	runErr := runChild(delta != nil)
+	if delta != nil {
+		if runErr == nil {
+			runErr = delta.Finalize(stageDir)
+		}
+		if runErr != nil {
+			if ctx.Err() != nil {
+				return runErr
+			}
+			// Any delta failure falls back to the unchanged full-build path
+			// in a fresh stage; the current generation was never written.
+			ix.reportDeltaRefusal(repo.Name, "delta build failed", runErr)
+			delta.Close()
+			delta = nil
+			if err := resetStage(stageDir); err != nil {
+				return fmt.Errorf("index %s: reset build stage: %w", repo.Name, err)
+			}
+			runErr = runChild(false)
+		}
+	}
+	if runErr != nil {
+		return runErr
+	}
+	if delta.Applied() {
+		ix.verbosef("index %s: delta build inherited %d shards", repo.Name, delta.InheritedShards())
+		deltaBuilds.Inc()
+	} else if unit == nil {
+		fullBuilds.Inc()
 	}
 	duration := time.Since(start)
 	indexDuration.Observe(duration.Seconds())
@@ -626,9 +698,9 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 		); err != nil {
 			return ix.failPublication(ctx, repo.Name, indexDir, err, false)
 		}
-	} else if err := focusedindex.PublishWholeGeneration(
+	} else if err := focusedindex.PublishWholeGenerationDelta(
 		ctx, indexDir, stageDir, sourceStageDir, repo.Name, revisions,
-		sourceManifest,
+		sourceManifest, delta,
 	); err != nil {
 		return ix.failPublication(ctx, repo.Name, indexDir, err, true)
 	}
@@ -958,6 +1030,14 @@ var (
 		Name:    "phebs_index_duration_seconds",
 		Help:    "Wall time of successful zoekt-git-index child runs.",
 		Buckets: prometheus.ExponentialBuckets(0.1, 2, 12), // 100ms .. ~3.4min
+	})
+	deltaBuilds = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "phebs_index_delta_builds_total",
+		Help: "Whole-repository index builds published as a zoekt delta (PHEBS-63).",
+	})
+	fullBuilds = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "phebs_index_full_builds_total",
+		Help: "Whole-repository index builds published as a full zoekt build.",
 	})
 	shardBytes = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "phebs_index_shard_bytes",

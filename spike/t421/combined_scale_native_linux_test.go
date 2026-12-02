@@ -104,6 +104,11 @@ type combinedScaleEpochResult struct {
 	// ExtractionRefused counts settled partitions whose only failure is a
 	// field-reference pack refusing a corpus without a SCIP producer.
 	ExtractionRefused int `json:"extraction_refused_field_reference"`
+	// PHEBS-63: summed handle time of this epoch's successful index jobs
+	// (job lifecycle log; 0 when job diagnostics are off) and the extraction
+	// partitions this epoch did not materialize.
+	IndexSeconds     float64 `json:"index_seconds"`
+	ReusedPartitions int     `json:"reused_partitions"`
 }
 
 type combinedScaleResult struct {
@@ -443,7 +448,12 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 	if err := server.stop(); err != nil {
 		return err
 	}
+	serverLog := server.logPath
 	server = nil
+	result.ReusedPartitions = result.ExtractionPartitions - result.ExtractionAttempts
+	if result.IndexSeconds, err = combinedScaleIndexSeconds(serverLog); err != nil {
+		return err
+	}
 	result.DataRootBytes, err = combinedScaleDiskBytes(run.dataRoot)
 	if err != nil {
 		return err
@@ -981,4 +991,33 @@ func combinedScaleScanRefusals(raw []byte, latest map[string]bool, generations m
 			(timing.Domain == "scip-proto-field" || timing.Domain == "scip-thrift-field") &&
 			timing.Classification == "unsupported_input" && timing.Dimension == "scip_producer"
 	}
+}
+
+// combinedScaleIndexSeconds sums handle_ms over successful index-job
+// lifecycle reports in one epoch's server log (PHEBS-63).
+func combinedScaleIndexSeconds(logPath string) (float64, error) {
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, line := range strings.Split(string(raw), "\n") {
+		_, report, found := strings.Cut(line, "job lifecycle: ")
+		if !found {
+			continue
+		}
+		var event struct {
+			Schema   string `json:"schema"`
+			Event    string `json:"event"`
+			Kind     string `json:"kind"`
+			HandleMS int64  `json:"handle_ms"`
+		}
+		if json.Unmarshal([]byte(report), &event) != nil || event.Schema != "phebs-job-lifecycle-v1" {
+			continue
+		}
+		if event.Kind == "indexing_job" && event.Event == "done" {
+			total += event.HandleMS
+		}
+	}
+	return float64(total) / 1000, nil
 }

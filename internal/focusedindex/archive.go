@@ -882,6 +882,9 @@ func archiveRepositorySearchExpectations(
 	}
 	for _, member := range whole.Members {
 		files[member.Name] = archiveExpectation{digest: member.ContentDigest}
+		if member.MetaDigest != "" {
+			files[member.MetaName()] = archiveExpectation{digest: member.MetaDigest}
+		}
 	}
 	root, rootErr := ReadSearchGenerationRoot(indexDir, search.Repository)
 	if rootErr == nil {
@@ -1307,6 +1310,9 @@ func validatedPublicationsContext(ctx context.Context, indexDir string) (map[str
 		}
 		for _, member := range whole.Members {
 			files[member.Name] = true
+			if member.MetaDigest != "" {
+				files[member.MetaName()] = true
+			}
 		}
 		receiptName := searchGenerationArchiveReceiptName(search.Repository)
 		if _, statErr := os.Lstat(filepath.Join(indexDir, receiptName)); statErr == nil {

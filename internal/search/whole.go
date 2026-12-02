@@ -1031,10 +1031,15 @@ func wholePublicationSnapshot(
 	if err != nil {
 		return focusedindex.WholeManifest{}, nil, err
 	}
-	names := make([]string, 0, len(manifest.Members)+3)
+	names := make([]string, 0, 2*len(manifest.Members)+3)
 	names = append(names, focusedindex.WholeManifestName(repository))
 	for _, member := range manifest.Members {
 		names = append(names, member.Name)
+		if member.MetaDigest != "" {
+			// zoekt reads the sidecar by path when it opens the shard, so
+			// its identity is fenced with the shard's (PHEBS-63).
+			names = append(names, member.MetaName())
+		}
 	}
 	searchPath := filepath.Join(
 		indexDir, repositoryindex.SearchManifestName(repository),

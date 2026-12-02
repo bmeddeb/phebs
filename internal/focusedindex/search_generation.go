@@ -61,6 +61,11 @@ type SearchGenerationRef struct {
 	AllocatedState   string                  `json:"allocated_state"`
 	ShardCount       int                     `json:"shard_count"`
 	FileCount        int                     `json:"file_count"`
+	// InheritedFrom and InheritedAllocatedBytes record the hard-linked shard
+	// inodes a delta generation shares with the generation it was built on
+	// (PHEBS-63). The retained pair bound counts those bytes once.
+	InheritedFrom           string `json:"inherited_from,omitempty"`
+	InheritedAllocatedBytes int64  `json:"inherited_allocated_bytes,omitempty"`
 }
 
 type SearchGenerationReceipt struct {
@@ -78,6 +83,9 @@ type SearchGenerationReceipt struct {
 	AllocatedState    string                  `json:"allocated_state"`
 	ShardCount        int                     `json:"shard_count"`
 	FileCount         int                     `json:"file_count"`
+	// See SearchGenerationRef.InheritedFrom.
+	InheritedFrom           string `json:"inherited_from,omitempty"`
+	InheritedAllocatedBytes int64  `json:"inherited_allocated_bytes,omitempty"`
 }
 
 // SearchGenerationControls is one exact immutable search-generation view.
@@ -226,11 +234,76 @@ func validateSearchGenerationRoot(root SearchGenerationRoot, repository string) 
 			return errors.New("retained search logical bytes exceed policy")
 		}
 		if root.Current.AllocatedState == "exact" && root.Prior.AllocatedState == "exact" &&
-			root.Current.AllocatedBytes > MaxRetainedSearchAllocatedBytes-root.Prior.AllocatedBytes {
+			root.Current.AllocatedBytes-sharedWithPrior(root) > MaxRetainedSearchAllocatedBytes-root.Prior.AllocatedBytes {
 			return errors.New("retained search allocated bytes exceed policy")
 		}
 	}
 	return nil
+}
+
+// sharedWithPrior is the allocated byte count of hard-linked inodes the
+// current generation inherited from exactly the retained prior. Those blocks
+// are allocated once, so the retained pair bound counts them once.
+func sharedWithPrior(root SearchGenerationRoot) int64 {
+	if root.Prior == nil || root.Current.InheritedFrom == "" ||
+		root.Current.InheritedFrom != root.Prior.GenerationDigest {
+		return 0
+	}
+	return root.Current.InheritedAllocatedBytes
+}
+
+// verifySharedWithPrior bounds the recorded inherited-bytes discount by the
+// allocated bytes of current members that are, on disk now, the very inodes
+// of the prior's same-named members. Restored or copied generations share
+// nothing and lose the discount; an unreadable inventory loses it too, so the
+// persisted pair bound never under-counts.
+func verifySharedWithPrior(indexDir string, root SearchGenerationRoot) SearchGenerationRoot {
+	if root.Current.InheritedFrom == "" {
+		return root
+	}
+	verified := int64(0)
+	if root.Prior != nil && root.Prior.GenerationDigest == root.Current.InheritedFrom {
+		verified = sharedInodeBytes(indexDir, root.Repository, root.Current, *root.Prior)
+	}
+	if verified < root.Current.InheritedAllocatedBytes {
+		root.Current.InheritedAllocatedBytes = verified
+	}
+	if root.Current.InheritedAllocatedBytes == 0 {
+		root.Current.InheritedFrom = ""
+	}
+	return root
+}
+
+func sharedInodeBytes(indexDir, repository string, current, prior SearchGenerationRef) int64 {
+	currentDir, err := searchGenerationDirectory(indexDir, repository, current.GenerationDigest)
+	if err != nil {
+		return 0
+	}
+	priorDir, err := searchGenerationDirectory(indexDir, repository, prior.GenerationDigest)
+	if err != nil {
+		return 0
+	}
+	whole, err := ReadWholeManifest(currentDir, repository, current.Revisions)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, member := range whole.Members {
+		mine, err := os.Lstat(filepath.Join(currentDir, member.Name))
+		if err != nil {
+			return 0
+		}
+		theirs, err := os.Lstat(filepath.Join(priorDir, member.Name))
+		if err != nil || !mine.Mode().IsRegular() || !os.SameFile(mine, theirs) {
+			continue
+		}
+		blocks, ok := allocatedFileBytes(mine)
+		if !ok {
+			return 0
+		}
+		total += blocks
+	}
+	return total
 }
 
 func validateSearchGenerationRef(ref SearchGenerationRef) error {
@@ -242,10 +315,19 @@ func validateSearchGenerationRef(ref SearchGenerationRef) error {
 		ref.FileCount < 1 || ref.FileCount > MaxSearchGenerationFiles ||
 		(ref.AllocatedState != "exact" && ref.AllocatedState != "unavailable") ||
 		(ref.AllocatedState == "exact" && (ref.AllocatedBytes < 1 || ref.AllocatedBytes > MaxSearchGenerationAllocatedBytes)) ||
-		(ref.AllocatedState == "unavailable" && ref.AllocatedBytes != 0) {
+		(ref.AllocatedState == "unavailable" && ref.AllocatedBytes != 0) ||
+		!validInheritance(ref.InheritedFrom, ref.InheritedAllocatedBytes, ref.AllocatedState, ref.AllocatedBytes, ref.GenerationDigest) {
 		return errors.New("invalid search generation reference")
 	}
 	return nil
+}
+
+func validInheritance(from string, inherited int64, state string, allocated int64, self string) bool {
+	if from == "" {
+		return inherited == 0
+	}
+	return validDigest(from) && from != self && inherited >= 0 &&
+		(state == "exact" && inherited <= allocated || state != "exact" && inherited == 0)
 }
 
 func readSearchGenerationReceipt(directory, repository string) (SearchGenerationReceipt, error) {
@@ -360,13 +442,16 @@ func searchGenerationFiles(
 	source repositoryindex.SourceManifest,
 	whole WholeManifest,
 ) []string {
-	files := make([]string, 0, len(source.Members)+len(whole.Members)+3)
+	files := make([]string, 0, len(source.Members)+2*len(whole.Members)+3)
 	for _, member := range source.Members {
 		files = append(files, member.Name)
 	}
 	files = append(files, repositoryindex.SourceManifestName(source.Repository))
 	for _, member := range whole.Members {
 		files = append(files, member.Name)
+		if member.MetaDigest != "" {
+			files = append(files, member.MetaName())
+		}
 	}
 	files = append(files, WholeManifestName(source.Repository))
 	files = append(files, repositoryindex.SearchManifestName(source.Repository))
@@ -412,6 +497,7 @@ func measureSearchGeneration(directory string, files []string, shardNames map[st
 }
 
 func writeSearchGenerationRoot(indexDir string, root SearchGenerationRoot) error {
+	root = verifySharedWithPrior(indexDir, root)
 	if err := validateSearchGenerationRoot(root, root.Repository); err != nil {
 		return err
 	}
@@ -501,7 +587,8 @@ func generationRefFromReceipt(receipt SearchGenerationReceipt) SearchGenerationR
 		Revisions:        slices.Clone(receipt.Revisions),
 		LogicalBytes:     receipt.LogicalBytes, AllocatedBytes: receipt.AllocatedBytes,
 		AllocatedState: receipt.AllocatedState, ShardCount: receipt.ShardCount,
-		FileCount: receipt.FileCount,
+		FileCount:     receipt.FileCount,
+		InheritedFrom: receipt.InheritedFrom, InheritedAllocatedBytes: receipt.InheritedAllocatedBytes,
 	}
 }
 
@@ -665,6 +752,7 @@ func createImmutableSearchGeneration(
 	whole WholeManifest,
 	search repositoryindex.SearchManifest,
 	readerMode string,
+	seed *WholeDeltaSeed,
 ) (SearchGenerationRef, error) {
 	if search.Repository != repository || search.Digest == "" ||
 		search.SourceGenerationDigest != source.Digest ||
@@ -711,19 +799,23 @@ func createImmutableSearchGeneration(
 	}()
 	files := searchGenerationFiles(source, whole)
 	shards := make(map[string]bool, len(whole.Members))
+	sidecars := make(map[string]bool, len(whole.Members))
 	for _, member := range whole.Members {
 		shards[member.Name] = true
+		if member.MetaDigest != "" {
+			sidecars[member.MetaName()] = true
+		}
 	}
 	for _, name := range files {
 		from := sourceStageDir
-		if shards[name] || name == WholeManifestName(repository) {
+		if shards[name] || sidecars[name] || name == WholeManifestName(repository) {
 			from = shardStageDir
 		}
 		if err := moveRegular(filepath.Join(from, name), filepath.Join(stage, name)); err != nil {
 			return SearchGenerationRef{}, err
 		}
 	}
-	if _, err := ValidateRepositorySearchGeneration(ctx, stage, repository, revisions); err != nil {
+	if _, err := validateRepositorySearchGenerationTrusted(ctx, stage, repository, revisions, seed); err != nil {
 		return SearchGenerationRef{}, fmt.Errorf("validate immutable search generation: %w", err)
 	}
 	logical, allocated, allocatedState, err := measureSearchGeneration(stage, files, shards)
@@ -744,6 +836,13 @@ func createImmutableSearchGeneration(
 	}
 	if readerMode == SearchBlobReaderGoGit {
 		receipt.FallbackReadCount = offered
+	}
+	if seed.Applied() && allocatedState == "exact" {
+		inherited, ok := seed.inheritedAllocatedBytes(stage, whole)
+		if ok && inherited > 0 && inherited <= allocated {
+			receipt.InheritedFrom = seed.GenerationDigest()
+			receipt.InheritedAllocatedBytes = inherited
+		}
 	}
 	if err := WriteControlFile(filepath.Join(stage, searchGenerationReceiptName), receipt); err != nil {
 		return SearchGenerationRef{}, err
@@ -774,6 +873,16 @@ func createImmutableSearchGeneration(
 func validateImmutableSearchGeneration(
 	ctx context.Context, indexDir, repository, digest string,
 ) (SearchGenerationReceipt, error) {
+	return validateImmutableSearchGenerationTrusted(ctx, indexDir, repository, digest, nil)
+}
+
+// validateImmutableSearchGenerationTrusted accepts the publishing indexer's
+// delta seed, which spares rehashing members that are still the exact inodes
+// it inherited; every other byte is validated as before.
+func validateImmutableSearchGenerationTrusted(
+	ctx context.Context, indexDir, repository, digest string,
+	seed *WholeDeltaSeed,
+) (SearchGenerationReceipt, error) {
 	directory, err := searchGenerationDirectory(indexDir, repository, digest)
 	if err != nil {
 		return SearchGenerationReceipt{}, err
@@ -788,8 +897,8 @@ func validateImmutableSearchGeneration(
 		}
 		return SearchGenerationReceipt{}, errors.New("search generation directory identity mismatch")
 	}
-	search, err := ValidateRepositorySearchGeneration(
-		ctx, directory, repository, receipt.Revisions,
+	search, err := validateRepositorySearchGenerationTrusted(
+		ctx, directory, repository, receipt.Revisions, seed,
 	)
 	if err != nil || search.Digest != digest || search.SourceGenerationDigest != receipt.SourceDigest {
 		if err != nil {
@@ -812,7 +921,8 @@ func validateImmutableSearchGeneration(
 	}
 	logical, allocated, allocatedState, err := measureSearchGeneration(directory, files, shards)
 	if err != nil || logical != receipt.LogicalBytes ||
-		len(files) != receipt.FileCount || len(whole.Members) != receipt.ShardCount {
+		len(files) != receipt.FileCount || len(whole.Members) != receipt.ShardCount ||
+		!validInheritance(receipt.InheritedFrom, receipt.InheritedAllocatedBytes, receipt.AllocatedState, receipt.AllocatedBytes, receipt.SearchDigest) {
 		if err != nil {
 			return SearchGenerationReceipt{}, err
 		}
@@ -825,6 +935,11 @@ func validateImmutableSearchGeneration(
 	// return its values to callers without rewriting the immutable receipt.
 	receipt.AllocatedState = allocatedState
 	receipt.AllocatedBytes = allocated
+	if !validInheritance(receipt.InheritedFrom, receipt.InheritedAllocatedBytes, allocatedState, allocated, receipt.SearchDigest) {
+		// The shared-block discount is a current-host measurement too; when
+		// it no longer fits, count every block (never under-count).
+		receipt.InheritedFrom, receipt.InheritedAllocatedBytes = "", 0
+	}
 	return receipt, nil
 }
 
@@ -1045,8 +1160,15 @@ func adoptLegacySearchGeneration(
 func installStableSearchGeneration(
 	ctx context.Context, indexDir, repository string, ref SearchGenerationRef,
 ) error {
-	receipt, err := validateImmutableSearchGeneration(
-		ctx, indexDir, repository, ref.GenerationDigest,
+	return installStableSearchGenerationTrusted(ctx, indexDir, repository, ref, nil)
+}
+
+func installStableSearchGenerationTrusted(
+	ctx context.Context, indexDir, repository string, ref SearchGenerationRef,
+	seed *WholeDeltaSeed,
+) error {
+	receipt, err := validateImmutableSearchGenerationTrusted(
+		ctx, indexDir, repository, ref.GenerationDigest, seed,
 	)
 	if err != nil || !sameSearchRevisions(receipt.Revisions, ref.Revisions) {
 		if err != nil {
@@ -1070,7 +1192,7 @@ func installStableSearchGeneration(
 		return err
 	}
 	for _, name := range searchGenerationFiles(source, whole) {
-		if err := os.Link(filepath.Join(directory, name), filepath.Join(indexDir, name)); err != nil {
+		if err := attestedLink(filepath.Join(directory, name), filepath.Join(indexDir, name)); err != nil {
 			return err
 		}
 		if err := syncFile(filepath.Join(indexDir, name)); err != nil {
@@ -1082,11 +1204,18 @@ func installStableSearchGeneration(
 
 func prepareSearchGenerationTransition(
 	ctx context.Context, indexDir, repository string, candidate SearchGenerationRef,
+	seed *WholeDeltaSeed,
 ) (searchGenerationMarker, error) {
 	var previous *SearchGenerationRoot
 	root, err := ReadSearchGenerationRoot(indexDir, repository)
 	if err == nil {
-		if _, err := validateImmutableSearchGeneration(ctx, indexDir, repository, root.Current.GenerationDigest); err != nil {
+		// A delta seed's trust is bound to the inodes it read from exactly
+		// this current generation; any other current is validated in full.
+		trust := seed
+		if !seed.Applied() || seed.GenerationDigest() != root.Current.GenerationDigest {
+			trust = nil
+		}
+		if _, err := validateImmutableSearchGenerationTrusted(ctx, indexDir, repository, root.Current.GenerationDigest, trust); err != nil {
 			return searchGenerationMarker{}, err
 		}
 		previous = &root
@@ -1151,7 +1280,7 @@ func ReactivatePriorSearchGeneration(
 	if err := writeSearchGenerationMarker(indexDir, marker); err != nil {
 		return false, err
 	}
-	if err := completeSearchGenerationTransition(ctx, indexDir, marker); err != nil {
+	if err := completeSearchGenerationTransition(ctx, indexDir, marker, nil); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -1174,12 +1303,13 @@ func prospectiveSearchGenerationRoot(marker searchGenerationMarker) (SearchGener
 
 func completeSearchGenerationTransition(
 	ctx context.Context, indexDir string, marker searchGenerationMarker,
+	seed *WholeDeltaSeed,
 ) error {
 	if err := startPublication(indexDir, marker.Repository); err != nil {
 		_ = removeSearchTransition(indexDir, marker.Repository)
 		return err
 	}
-	if err := installStableSearchGeneration(ctx, indexDir, marker.Repository, marker.Candidate); err != nil {
+	if err := installStableSearchGenerationTrusted(ctx, indexDir, marker.Repository, marker.Candidate, seed); err != nil {
 		return err
 	}
 	root, err := prospectiveSearchGenerationRoot(marker)

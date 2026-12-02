@@ -20644,6 +20644,20 @@ relationships serving, although both field-reference packs refuse the
 corpus; `v0.3.25` never published services. The delta still rewrites all
 10,000 rows (PHEBS-62). See the PHEBS-61 "Verified" bullet in `PLAN.md`.
 
+*PHEBS-63 (2026-12-02, second PHEBS-60 follow-up; Ben: "Approve delta builds"):*
+a one-file commit no longer pays a cold run. The watcher's first tick no
+longer queues a second startup sync behind the index lock when the mirror
+already matches its source. Whole-repository builds on top of a current
+generation are zoekt delta builds inside a new immutable generation: unchanged
+shards are hashed once per build, then hard-linked with their digests,
+readers bound to the outgoing generation keep answering through attested
+link-count changes, `.meta` sidecars are manifest
+members, and the source census applies `git diff-tree` to the prior
+generation, byte-identical to a full census. Full builds remain the first
+build, compaction (192 shards, 64 deltas, 10% tombstones), force and every
+fallback. Extraction partition reuse is not part of this ticket. See the
+PHEBS-63 ADR in `PLAN.md`.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

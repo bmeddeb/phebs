@@ -12,6 +12,8 @@ package sync
 import (
 	"context"
 	"log"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +29,15 @@ type Watcher struct {
 	Revisions config.RevisionAllowlist
 	Interval  time.Duration // default 3s
 	Owners    *dispatchadmission.Owners
+	// DataDir, when set, lets the first tick compare each source with its
+	// bare mirror. A mirror that already carries the source's HEAD branch,
+	// HEAD commit and allowlisted refs only records the baseline: boot-time
+	// EnqueueMissing already owns that sync, and a second intent would wait
+	// on the repository lock behind the startup index (PHEBS-63). Without a
+	// DataDir, or on any mismatch or read error, the first tick still
+	// enqueues so a move between the startup fetch and the baseline is never
+	// lost.
+	DataDir string
 }
 
 // Watched filters cfg down to the connections a Watcher should poll.
@@ -40,7 +51,8 @@ func Watched(cfg *config.Config) []config.Connection {
 	return out
 }
 
-// Run polls until ctx is cancelled. The first tick only records baselines —
+// Run polls until ctx is cancelled. The first tick records baselines and
+// enqueues only when the mirror does not already match the source —
 // boot-time EnqueueMissing already syncs everything once. A moved HEAD
 // enqueues the connection's sync job; dedupe and the sync→index chain do
 // the rest. Debounce is inherent: at most one in-flight sync per connection,
@@ -75,6 +87,10 @@ func (w *Watcher) Run(ctx context.Context) {
 				continue // repo busy or gone; next tick retries
 			}
 			prev, seen := last[conn.Name]
+			if !seen && w.mirrorMatches(ctx, source, fingerprint) {
+				last[conn.Name] = fingerprint
+				continue
+			}
 			if !seen || prev != fingerprint {
 				if err := store.EnqueuePending(ctx, w.Store, store.JobSync, conn.Name, false); err != nil {
 					continue // do not advance the baseline until the intent is durable
@@ -87,6 +103,33 @@ func (w *Watcher) Run(ctx context.Context) {
 		}
 		turn.End()
 	}
+}
+
+// mirrorMatches reports whether the bare mirror already holds the source's
+// symbolic HEAD, HEAD commit and allowlisted refs. Reads are lock-free:
+// fetch updates refs atomically, so a concurrent sync yields either the old
+// or the new value and a mismatch simply keeps the enqueue.
+func (w *Watcher) mirrorMatches(ctx context.Context, source genericGitSource, fingerprint string) bool {
+	if w.DataDir == "" {
+		return false
+	}
+	mirror, err := SafeRepoDir(w.DataDir, source.repoName)
+	if err != nil {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(mirror, "HEAD")); err != nil {
+		return false
+	}
+	mirrorPrint, err := watchFingerprint(ctx, mirror, w.Revisions[source.repoName])
+	if err != nil || mirrorPrint != fingerprint {
+		return false
+	}
+	sourceRef, err := runGit(ctx, source.localPath, "symbolic-ref", "-q", "HEAD")
+	if err != nil || sourceRef == "" {
+		return false // detached source: let the sync decide
+	}
+	mirrorRef, err := runGit(ctx, mirror, "symbolic-ref", "-q", "HEAD")
+	return err == nil && mirrorRef == sourceRef
 }
 
 func watchFingerprint(ctx context.Context, dir string, configured map[string]string) (string, error) {

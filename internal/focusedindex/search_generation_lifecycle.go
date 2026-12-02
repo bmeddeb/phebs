@@ -415,7 +415,7 @@ func deleteSearchGenerationStepContext(ctx context.Context, directory string, bu
 		if ctx != nil && ctx.Err() != nil {
 			return deleted, false, ctx.Err()
 		}
-		if err := os.Remove(path); err != nil {
+		if err := attestedRemove(path); err != nil {
 			return deleted, false, err
 		}
 		deleted++
@@ -436,7 +436,7 @@ func validSearchGenerationEntry(name string) bool {
 	return name == searchGenerationReceiptName ||
 		isIgnorableSearchMetadata(name) ||
 		strings.HasPrefix(name, "phebs-source-") && (strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".manifest.json")) ||
-		strings.HasPrefix(name, "phebs-whole-") && (strings.HasSuffix(name, ".zoekt") || strings.HasSuffix(name, ".manifest.json")) ||
+		strings.HasPrefix(name, "phebs-whole-") && (strings.HasSuffix(name, ".zoekt") || strings.HasSuffix(name, ".zoekt"+wholeMetaSuffix) || strings.HasSuffix(name, ".manifest.json")) ||
 		strings.HasPrefix(name, "phebs-search-") && strings.HasSuffix(name, ".manifest.json")
 }
 
@@ -453,7 +453,7 @@ func removeSearchLifecycleRegular(path string) error {
 	if err != nil || !os.SameFile(before, current) || !current.Mode().IsRegular() {
 		return errors.New("search lifecycle metadata identity changed before removal")
 	}
-	return os.Remove(path)
+	return attestedRemove(path)
 }
 
 func searchGenerationControlDeletePriority(name string) int {
