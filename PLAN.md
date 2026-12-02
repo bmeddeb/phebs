@@ -20796,3 +20796,32 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     changes once, so each such repository rebuilds its relationships
     once after the upgrade. The upstream authority shrinks by two domain
     entries.
+  - **Verified (2026-12-02).** The gates passed on `dd951a98` on `dave`
+    (`ci-static` 84 s, `ci-go` 4390 s, `ci-race` 1014 s), and on the
+    sixteen-template patch bump `c2fdfbd2` (97 s, 4457 s, 1057 s).
+    [`v0.3.26`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.26)
+    (runtime sha256 `26b5d57e…`) was installed on `dave`; the key scan
+    found nothing in the stage, the re-extracted copy or the tarball.
+    - PHEBS-60 combined-scale reruns on the released binary with the
+      default-on packs (`package_default` empty): both
+      `scip-proto-field` and `scip-thrift-field` partitions settle as
+      `terminal_refusal` (`unsupported_input`, `scip_producer`: the
+      synthetic corpus has no SCIP producer), yet epoch a converges in
+      632 s with all 10,000 services current, and relationships answer
+      with rows. On `v0.3.25` the same request never published
+      `/api/services` (404 for 15 minutes). Epoch b converges in 718 s,
+      again 10,000 current.
+    - The run then fails only the PHEBS-62 assertion: epoch b changes
+      all 10,000 service rows (state control revision 40 to 82).
+    - The "partitioned extraction publication is stale" and "extraction
+      authority fence is busy" lines appear three or four times right
+      after a restart that interrupted a publication, on both releases,
+      and stop; they are not a loop.
+    - The combined-scale test now tolerates exactly those refusals: it
+      counts, in the newest extraction generation across the run's
+      server logs, partitions whose latest outcome is a field-reference
+      `terminal_refusal` for `scip_producer`, and requires that count to
+      equal the failed count. Any other failure still fails the epoch.
+      The count is reported as `extraction_refused_field_reference`.
+      Two earlier attempts mis-counted (one log only; then both epochs'
+      generations); the reported run used the final rule.

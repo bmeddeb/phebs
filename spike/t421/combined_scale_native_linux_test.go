@@ -101,6 +101,9 @@ type combinedScaleEpochResult struct {
 	ExtractionPartitions  int     `json:"extraction_partitions"`
 	ExtractionAttempts    int     `json:"extraction_materialized"`
 	ExtractionDomains     int     `json:"extraction_domains"`
+	// ExtractionRefused counts settled partitions whose only failure is a
+	// field-reference pack refusing a corpus without a SCIP producer.
+	ExtractionRefused int `json:"extraction_refused_field_reference"`
 }
 
 type combinedScaleResult struct {
@@ -422,6 +425,7 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 	result.ObservationPartitions, result.ObservationAttempts = summary.observationPartitions, summary.observationAttempts
 	result.ExtractionPartitions, result.ExtractionAttempts = summary.extraction.Total, summary.extraction.Materialized
 	result.ExtractionDomains = summary.extraction.Domains
+	result.ExtractionRefused = summary.refusedFieldReference
 	if result.CatalogServiceCount != combinedScaleServices {
 		return fmt.Errorf("catalog service count %d", result.CatalogServiceCount)
 	}
@@ -653,6 +657,7 @@ type combinedScaleExtraction struct {
 type combinedScaleSummary struct {
 	repository            combinedScaleServiceRepository
 	extraction            combinedScaleExtraction
+	refusedFieldReference int
 	observationRecords    int
 	observationPartitions int
 	observationAttempts   int
@@ -691,6 +696,14 @@ func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScale
 		indexed := row.IndexedCommit == commit && row.LatestStatus == "done"
 		observed := observationErr == nil && observation.State == "current"
 		extracted := extractionErr == nil && extraction.State == "current"
+		refused := 0
+		if extractionErr == nil && extraction.State == "settled" && extraction.Failed > 0 {
+			// PHEBS-61: the default-on field-reference packs refuse this
+			// synthetic corpus (no SCIP producer). Those refusals, and only
+			// those, are tolerated; every failure must be accounted for.
+			refused = combinedScaleRefusedFieldReference(filepath.Dir(server.logPath))
+			extracted = refused == extraction.Failed
+		}
 		catalogued := inventoryErr == nil && inventory.Repository.SourceCommit == commit &&
 			inventory.Repository.Authority.Version == version &&
 			inventory.Repository.CatalogServiceCount == combinedScaleServices &&
@@ -704,6 +717,7 @@ func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScale
 		if indexed && observed && extracted && catalogued {
 			summary.repository = inventory.Repository
 			summary.extraction = extraction
+			summary.refusedFieldReference = refused
 			if observation.Publication != nil {
 				summary.observationRecords = observation.Publication.RecordCount
 			}
@@ -722,8 +736,8 @@ func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScale
 		if observation.Schedule != nil && observation.Schedule.State == "failed" {
 			return summary, fmt.Errorf("observation schedule failed (%s)", state)
 		}
-		if extractionErr == nil && extraction.State == "settled" && extraction.Failed > 0 {
-			return summary, fmt.Errorf("extraction settled with failures (%s)", state)
+		if extractionErr == nil && extraction.State == "settled" && extraction.Failed > refused {
+			return summary, fmt.Errorf("extraction settled with failures (%s refused_field_reference=%d)", state, refused)
 		}
 		if time.Now().After(deadline) {
 			return summary, fmt.Errorf("not converged within %s: %s", wait, state)
@@ -915,4 +929,56 @@ func combinedScaleDiskBytes(root string) (uint64, error) {
 		return nil
 	})
 	return total, err
+}
+
+// combinedScaleRefusedFieldReference counts distinct extraction partitions of
+// the most recently logged extraction generation whose latest outcome is a
+// field-reference pack's terminal refusal for a missing SCIP producer. Logs
+// are read in epoch order because a settled generation may have been logged
+// by an earlier epoch's server. Any other terminal outcome is not counted, so
+// it still fails convergence.
+func combinedScaleRefusedFieldReference(work string) int {
+	latest := map[string]bool{}
+	generations := map[string]string{}
+	newest := ""
+	for epoch := 1; ; epoch++ {
+		raw, err := os.ReadFile(filepath.Join(work, fmt.Sprintf("server-%d.log", epoch)))
+		if err != nil {
+			break
+		}
+		combinedScaleScanRefusals(raw, latest, generations, &newest)
+	}
+	count := 0
+	for identity, refused := range latest {
+		if refused && generations[identity] == newest {
+			count++
+		}
+	}
+	return count
+}
+
+func combinedScaleScanRefusals(raw []byte, latest map[string]bool, generations map[string]string, newest *string) {
+	const marker = "extraction partition timing: "
+	for _, line := range strings.Split(string(raw), "\n") {
+		index := strings.Index(line, marker)
+		if index < 0 {
+			continue
+		}
+		var timing struct {
+			Identity       string `json:"identity"`
+			Generation     string `json:"generation"`
+			Domain         string `json:"domain"`
+			Outcome        string `json:"outcome"`
+			Classification string `json:"refusal_classification"`
+			Dimension      string `json:"refusal_dimension"`
+		}
+		if json.Unmarshal([]byte(line[index+len(marker):]), &timing) != nil || timing.Identity == "" {
+			continue
+		}
+		generations[timing.Identity] = timing.Generation
+		*newest = timing.Generation
+		latest[timing.Identity] = timing.Outcome == "terminal_refusal" &&
+			(timing.Domain == "scip-proto-field" || timing.Domain == "scip-thrift-field") &&
+			timing.Classification == "unsupported_input" && timing.Dimension == "scip_producer"
+	}
 }

@@ -20636,6 +20636,14 @@ keeps relationships and v3 services dark. Relationships now require only the
 topology domains, and a refused topology domain still fails closed. See the
 PHEBS-61 ADR in `PLAN.md`.
 
+*PHEBS-61 closed (2026-12-02):*
+[`v0.3.26`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.26) (from
+`c2fdfbd2`) is installed on `dave`. The PHEBS-60 rerun with the default-on
+packs converges cold in 632 s with all 10,000 services current and
+relationships serving, although both field-reference packs refuse the
+corpus; `v0.3.25` never published services. The delta still rewrites all
+10,000 rows (PHEBS-62). See the PHEBS-61 "Verified" bullet in `PLAN.md`.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
