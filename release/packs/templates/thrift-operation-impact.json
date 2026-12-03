@@ -1,7 +1,7 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.thrift.impact.operation-1.6.1",
-  "release_version": "1.6.1",
+  "release_id": "rel-phebs.thrift.impact.operation-1.6.2",
+  "release_version": "1.6.2",
   "pack_id": "phebs.thrift.impact.operation",
   "pack_claim_version": "1.6.0",
   "card": {
