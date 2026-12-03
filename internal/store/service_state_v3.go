@@ -718,8 +718,11 @@ func (s *Surreal) BeginServiceStateV3Reconcile(
 	if summaryErr != nil && !errors.Is(summaryErr, ErrNotFound) {
 		return ServiceStateV3Begin{}, fmt.Errorf("begin service state v3 reconcile: summary: %w", summaryErr)
 	}
+	// A legacy (pre-PHEBS-62) summary is never treated as reconciled: the next
+	// reconcile rewrites every row once into the service-local v2 identity.
 	if summary != nil && summary.CatalogGeneration == candidate.Generation.Root.Digest &&
-		summary.CatalogControlRevision == candidate.ControlRevision {
+		summary.CatalogControlRevision == candidate.ControlRevision &&
+		!servicecatalogv3.IsLegacyRepositoryState(*summary) {
 		if err := s.retireTerminalServiceStateV3Schedule(
 			ctx, repository, serviceStateV3Reconcile,
 		); err != nil {
@@ -772,9 +775,13 @@ func (s *Surreal) BeginServiceStateV3Activation(
 	}
 	summary, err := s.getRawServiceStateV3Summary(ctx, repository)
 	if err != nil || summary.CatalogGeneration != candidate.Generation.Root.Digest ||
-		summary.CatalogControlRevision != candidate.ControlRevision {
+		summary.CatalogControlRevision != candidate.ControlRevision ||
+		servicecatalogv3.IsLegacyRepositoryState(*summary) {
 		return ServiceStateV3Begin{}, fmt.Errorf("begin service state v3 activation: unreconciled: %w", ErrConflict)
 	}
+	// The no-op requires the settled activation plan that binds this exact
+	// summary, not just a matching epoch: restore clears plans, and the
+	// zero-row activation must recreate the plan its authority readers need.
 	completed, err := s.completedServiceStateV3Activation(
 		ctx, repository, candidate.Generation.Root.Digest,
 		candidate.ControlRevision, searchGeneration, *summary,
@@ -913,6 +920,21 @@ func (s *Surreal) beginServiceStateV3Plan(
 			plan.Repository, plan.Phase, plan.CatalogRoot,
 			plan.CatalogControlRevision, plan.SearchGeneration, plan.Repair,
 		)
+		// The PHEBS-62 upgrade re-runs reconcile and activation for an already
+		// settled root and search; never reuse a digest whose plan exists.
+		// A running plan with this digest is a racing begin: converge on it
+		// through the ordinary enqueue/create path instead of stranding it.
+		if existing, existingErr := s.getServiceStateV3Plan(ctx, plan.Digest); existingErr == nil {
+			if existing.State != serviceStateV3Running {
+				if plan.Repair >= MaxGenerationAttempts {
+					return ServiceStateV3Begin{}, ErrGenerationExhausted
+				}
+				plan.Repair++
+				continue
+			}
+		} else if !errors.Is(existingErr, ErrNotFound) {
+			return ServiceStateV3Begin{}, existingErr
+		}
 		schedule, err = s.EnqueueGenerationSchedule(ctx, GenerationScheduleSpec{
 			Repository: plan.Repository, Stage: serviceStateV3Stage(plan.Phase),
 			Generation: plan.Digest, ResourceClass: GenerationResourceCPU,
@@ -1398,6 +1420,7 @@ func (s *Surreal) processServiceStateV3ReconcileChunk(
 		changes := make([]serviceStateV3Change, 0, len(projections))
 		projectedPlan := plan
 		now := storeTimestamp(time.Now())
+		rehome := s.serviceStateV3Rehomer(ctx, plan)
 		for _, projection := range projections {
 			prior, exists := existing[projection.Service.Key]
 			next, changed, projectErr := projectServiceStateV3(
@@ -1405,6 +1428,11 @@ func (s *Surreal) processServiceStateV3ReconcileChunk(
 			)
 			if projectErr != nil {
 				return ServiceStateV3ChunkResult{}, projectErr
+			}
+			if changed && exists {
+				if err := rehome(prior, &next); err != nil {
+					return ServiceStateV3ChunkResult{}, err
+				}
 			}
 			if err := applyServiceStateV3CountDelta(&projectedPlan, prior, exists, next); err != nil {
 				return ServiceStateV3ChunkResult{}, err
@@ -1442,6 +1470,7 @@ func (s *Surreal) processServiceStateV3ReconcileChunk(
 		if err != nil {
 			return ServiceStateV3ChunkResult{}, err
 		}
+		rehome := s.serviceStateV3Rehomer(ctx, plan)
 		for _, prior := range rows {
 			removalCursor = prior.ServiceKey
 			if present[prior.ServiceKey] {
@@ -1450,6 +1479,9 @@ func (s *Surreal) processServiceStateV3ReconcileChunk(
 			next, removalErr := implicitRemovedServiceStateV3(prior, now)
 			if removalErr != nil {
 				return ServiceStateV3ChunkResult{}, removalErr
+			}
+			if err := rehome(prior, &next); err != nil {
+				return ServiceStateV3ChunkResult{}, err
 			}
 			changes = append(changes, serviceStateV3Change{
 				update: serviceStateUpdate{
@@ -1469,6 +1501,19 @@ func (s *Surreal) processServiceStateV3ReconcileChunk(
 	if logicalChunk != plan.TotalChunks-1 {
 		return ServiceStateV3ChunkResult{}, ErrInvalidServiceStateV3
 	}
+	// The activated repository epoch survives reconcile unchanged; only a
+	// completed activation advances it. A legacy summary has no epoch.
+	var prior *servicecatalog.RepositoryState
+	if plan.SummaryControlRevision != 0 {
+		var priorErr error
+		prior, priorErr = s.getRawServiceStateV3Summary(ctx, plan.Repository)
+		if priorErr != nil || prior.ControlRevision != plan.SummaryControlRevision ||
+			prior.SummaryDigest != plan.SummaryDigest {
+			return ServiceStateV3ChunkResult{}, fmt.Errorf(
+				"reconcile service state v3 final summary: %w", errors.Join(priorErr, ErrConflict),
+			)
+		}
+	}
 	now := storeTimestamp(time.Now())
 	nextSummary := servicecatalog.RepositoryState{
 		Schema:     servicecatalogv3.RepositoryStateSchema,
@@ -1479,6 +1524,17 @@ func (s *Surreal) processServiceStateV3ReconcileChunk(
 		StaleCount: plan.StaleCount, UnavailableCount: plan.UnavailableCount,
 		ConflictCount: plan.ConflictCount, TombstoneCount: plan.TombstoneCount,
 		ControlRevision: plan.SummaryControlRevision + 1, UpdatedAt: now,
+	}
+	if prior != nil {
+		// Returning to the epoch's own root (A->B->A before B activates) may
+		// have reincarnated a service; drop the epoch so activation reruns
+		// and re-proves that no accepted row is pending.
+		if root, source, search, ok := servicecatalogv3.RepositoryEpoch(*prior); ok &&
+			root != plan.CatalogRoot {
+			nextSummary.ActiveCatalogGeneration = root
+			nextSummary.ActiveSourceGeneration = source
+			nextSummary.ActiveSearchGeneration = search
+		}
 	}
 	if nextSummary.ControlRevision == 0 {
 		nextSummary.ControlRevision = 1
@@ -1513,15 +1569,49 @@ func (s *Surreal) processServiceStateV3ActivationChunk(
 	if logicalChunk == plan.TotalChunks-1 {
 		summary, err := s.getRawServiceStateV3Summary(ctx, plan.Repository)
 		if err != nil || summary.ControlRevision != plan.SummaryControlRevision ||
-			summary.SummaryDigest != plan.SummaryDigest {
+			summary.SummaryDigest != plan.SummaryDigest ||
+			summary.CatalogGeneration != plan.CatalogRoot ||
+			summary.CatalogControlRevision != plan.CatalogControlRevision ||
+			servicecatalogv3.IsLegacyRepositoryState(*summary) {
 			return ServiceStateV3ChunkResult{}, fmt.Errorf("activate service state v3 final summary: %w", ErrConflict)
 		}
+		source, err := servicecatalogv3.SourceGenerationDigest(opened.Root)
+		if err != nil {
+			return ServiceStateV3ChunkResult{}, err
+		}
+		now := storeTimestamp(time.Now())
 		nextPlan := plan
 		nextPlan.NextChunk++
 		nextPlan.State = serviceStateV3Activated
-		nextPlan.UpdatedAt = storeTimestamp(time.Now())
-		if err := s.commitServiceStateV3Chunk(
-			ctx, chunk, plan, nextPlan, nil, summary, nil, false,
+		nextPlan.UpdatedAt = now
+		// PHEBS-62: the repository-wide epoch moves once here instead of
+		// every accepted row carrying the search generation. The commit proves
+		// in the same transaction that no accepted live row is pending.
+		epoch := *summary
+		epoch.ActiveCatalogGeneration = plan.CatalogRoot
+		epoch.ActiveSourceGeneration = source
+		epoch.ActiveSearchGeneration = plan.SearchGeneration
+		var nextSummary *servicecatalog.RepositoryState
+		if epoch.ActiveCatalogGeneration != summary.ActiveCatalogGeneration ||
+			epoch.ActiveSourceGeneration != summary.ActiveSourceGeneration ||
+			epoch.ActiveSearchGeneration != summary.ActiveSearchGeneration {
+			if summary.ControlRevision >= math.MaxInt64 {
+				return ServiceStateV3ChunkResult{}, ErrInvalidServiceStateV3
+			}
+			epoch.ControlRevision++
+			epoch.UpdatedAt = now
+			if err := servicecatalogv3.SetRepositoryStateDigest(&epoch); err != nil {
+				return ServiceStateV3ChunkResult{}, err
+			}
+			if err := servicecatalogv3.ValidateRepositoryState(epoch, true); err != nil {
+				return ServiceStateV3ChunkResult{}, err
+			}
+			nextPlan.SummaryControlRevision = epoch.ControlRevision
+			nextPlan.SummaryDigest = epoch.SummaryDigest
+			nextSummary = &epoch
+		}
+		if err := s.commitServiceStateV3ActivatedChunk(
+			ctx, chunk, plan, nextPlan, summary, nextSummary,
 		); err != nil {
 			return ServiceStateV3ChunkResult{}, err
 		}
@@ -1557,6 +1647,12 @@ func (s *Surreal) processServiceStateV3ActivationChunk(
 		if !found {
 			return ServiceStateV3ChunkResult{}, ErrInvalidServiceStateV3
 		}
+		if servicecatalogv3.IsLegacyServiceState(state) {
+			// Reconcile rewrites every cataloged legacy row before activation.
+			return ServiceStateV3ChunkResult{}, fmt.Errorf(
+				"activate service state v3: legacy row: %w", ErrConflict,
+			)
+		}
 		if err := verifyServiceStateV3Projection(state, projection); err != nil {
 			return ServiceStateV3ChunkResult{}, err
 		}
@@ -1564,11 +1660,12 @@ func (s *Surreal) processServiceStateV3ActivationChunk(
 			projection.Service.Disposition != servicecatalog.DispositionAccepted {
 			continue
 		}
+		// PHEBS-62: a row whose service-local identity is already active is
+		// not rewritten; the repository epoch carries the search generation.
 		if state.Status == servicecatalog.StatusCurrent &&
 			state.ActiveDesiredGeneration == state.DesiredGeneration &&
 			state.ActiveSourceGeneration == state.DesiredSourceGeneration &&
-			state.ActiveCatalogGeneration == state.DesiredCatalogGeneration &&
-			state.ActiveSearchGeneration == plan.SearchGeneration {
+			state.ActiveCatalogGeneration == state.DesiredCatalogGeneration {
 			continue
 		}
 		if state.Status != servicecatalog.StatusCurrent &&
@@ -1581,7 +1678,7 @@ func (s *Surreal) processServiceStateV3ActivationChunk(
 		next.ActiveDesiredGeneration = state.DesiredGeneration
 		next.ActiveSourceGeneration = state.DesiredSourceGeneration
 		next.ActiveCatalogGeneration = state.DesiredCatalogGeneration
-		next.ActiveSearchGeneration = plan.SearchGeneration
+		next.ActiveSearchGeneration = ""
 		next.Status = servicecatalog.StatusCurrent
 		next.ControlRevision++
 		next.ChangedAt = now
@@ -1782,7 +1879,8 @@ func projectServiceStateV3(
 			next.ActiveDesiredGeneration = prior.ActiveDesiredGeneration
 			next.ActiveSourceGeneration = prior.ActiveSourceGeneration
 			next.ActiveCatalogGeneration = prior.ActiveCatalogGeneration
-			next.ActiveSearchGeneration = prior.ActiveSearchGeneration
+			// PHEBS-62 rows carry no repository search identity; the summary
+			// epoch does. A legacy row's per-row search is dropped here.
 		}
 	}
 	switch projection.Service.Disposition {
@@ -1814,11 +1912,59 @@ func projectServiceStateV3(
 	return next, true, nil
 }
 
+// serviceStateV3Rehomer returns the reconcile step that keeps every pinned
+// active root resolvable. A v2 row whose active identity is its desired
+// identity pins no root (PHEBS-62), so its provenance root may already be
+// collected. When reconcile makes such a row stale, unavailable, or removed,
+// its unchanged active identity is re-homed to the prior reconciled root,
+// which the summary pins and which carried that exact identity (the row was
+// reconciled against it). The row then pins that root until reactivated.
+func (s *Surreal) serviceStateV3Rehomer(
+	ctx context.Context,
+	plan ServiceStateV3Plan,
+) func(servicecatalog.ServiceState, *servicecatalog.ServiceState) error {
+	var root, source string
+	loaded := false
+	return func(prior servicecatalog.ServiceState, next *servicecatalog.ServiceState) error {
+		if servicecatalogv3.IsLegacyServiceState(prior) || prior.ActiveDesiredGeneration == "" ||
+			prior.ActiveDesiredGeneration != prior.DesiredGeneration ||
+			next.ActiveDesiredGeneration != prior.ActiveDesiredGeneration ||
+			next.ActiveDesiredGeneration == next.DesiredGeneration {
+			return nil
+		}
+		if !loaded {
+			summary, err := s.getRawServiceStateV3Summary(ctx, plan.Repository)
+			if err != nil || summary.ControlRevision != plan.SummaryControlRevision ||
+				summary.SummaryDigest != plan.SummaryDigest ||
+				servicecatalogv3.IsLegacyRepositoryState(*summary) {
+				return fmt.Errorf("re-home service state v3 active root: %w",
+					errors.Join(err, ErrConflict))
+			}
+			opened, err := s.ReadServiceCatalogV3Root(ctx, plan.Repository, summary.CatalogGeneration)
+			if err != nil {
+				return fmt.Errorf("re-home service state v3 active root: %w", err)
+			}
+			if source, err = servicecatalogv3.SourceGenerationDigest(opened); err != nil {
+				return err
+			}
+			root, loaded = summary.CatalogGeneration, true
+		}
+		next.ActiveCatalogGeneration = root
+		next.ActiveSourceGeneration = source
+		if err := servicecatalogv3.SetServiceStateDigest(next); err != nil {
+			return err
+		}
+		return servicecatalogv3.ValidateServiceState(*next, true)
+	}
+}
+
 func implicitRemovedServiceStateV3(
 	prior servicecatalog.ServiceState,
 	now time.Time,
 ) (servicecatalog.ServiceState, error) {
 	next := prior
+	next.Schema = servicecatalogv3.ServiceStateSchema
+	next.ActiveSearchGeneration = ""
 	next.Successors = []string{}
 	next.Disposition = servicecatalog.DispositionRejected
 	next.Reason = servicecatalog.ImplicitRemovalReason
@@ -1842,11 +1988,9 @@ func verifyServiceStateV3Projection(
 	state servicecatalog.ServiceState,
 	projection servicecatalog.ServiceProjection,
 ) error {
-	desired, err := servicecatalogv3.ServiceDesiredGeneration(projection, state.Incarnation)
-	if err != nil || state.Repository != projection.Repository ||
-		state.ServiceKey != projection.Service.Key || state.DesiredGeneration != desired ||
-		state.DesiredSourceGeneration != projection.SourceGeneration ||
-		state.Removed != projection.Removed {
+	if state.Repository != projection.Repository ||
+		state.ServiceKey != projection.Service.Key ||
+		servicecatalogv3.ValidateStateProjection(state, projection, false) != nil {
 		return ErrInvalidServiceStateV3
 	}
 	return nil
@@ -2258,7 +2402,7 @@ func (s *Surreal) commitServiceStateV3Changes(
 			return err
 		}
 		if err := s.commitServiceStateV3TargetChunk(
-			ctx, chunk, plan, write.plan, write.updates, summary, write.summary, false,
+			ctx, chunk, plan, write.plan, write.updates, summary, write.summary, false, false,
 			targets, write.preimages, write.summaryPreimage, write.payloadRecords,
 		); err != nil {
 			return err
@@ -2305,7 +2449,37 @@ func (s *Surreal) commitServiceStateV3Chunk(
 		payloadRecords++
 	}
 	return s.commitServiceStateV3TargetChunk(ctx, chunk, priorPlan, nextPlan, updates,
-		expectedSummary, nextSummary, requireRemovalDrain, targets, targets.preimages, createSummary, payloadRecords)
+		expectedSummary, nextSummary, requireRemovalDrain, false, targets, targets.preimages, createSummary, payloadRecords)
+}
+
+// commitServiceStateV3ActivatedChunk settles an activation plan and, when the
+// epoch moved, writes the epoch summary. The transaction itself proves that no
+// accepted live row is pending, so the epoch can stand in for the per-row
+// search fence the selector previously scanned.
+func (s *Surreal) commitServiceStateV3ActivatedChunk(
+	ctx context.Context,
+	chunk GenerationChunk,
+	priorPlan, nextPlan ServiceStateV3Plan,
+	expectedSummary, nextSummary *servicecatalog.RepositoryState,
+) error {
+	if priorPlan.Phase != serviceStateV3Activate || nextPlan.State != serviceStateV3Activated ||
+		expectedSummary == nil {
+		return ErrInvalidServiceStateV3
+	}
+	payloadRecords := 1
+	if nextSummary != nil {
+		payloadRecords++
+	}
+	targets, err := s.serviceStateV3WriteTargetCensus(ctx, priorPlan, nil, nextSummary != nil)
+	if err != nil {
+		return err
+	}
+	createSummary := targets.summaryPreimage && nextSummary != nil
+	if createSummary {
+		payloadRecords++
+	}
+	return s.commitServiceStateV3TargetChunk(ctx, chunk, priorPlan, nextPlan, nil,
+		expectedSummary, nextSummary, false, true, targets, nil, createSummary, payloadRecords)
 }
 
 // Bind scalar operands so the native planner can use the existing unique index;
@@ -2329,6 +2503,7 @@ func (s *Surreal) commitServiceStateV3TargetChunk(
 	updates []serviceStateUpdate,
 	expectedSummary, nextSummary *servicecatalog.RepositoryState,
 	requireRemovalDrain bool,
+	requireActivated bool,
 	targets serviceStateV3WriteTargets,
 	preimages []bool,
 	createSummary bool,
@@ -2428,6 +2603,9 @@ func (s *Surreal) commitServiceStateV3TargetChunk(
 			unavailable_count: $summary.unavailable_count,
 			conflict_count: $summary.conflict_count,
 			tombstone_count: $summary.tombstone_count,
+			active_catalog_generation: $summary.active_catalog_generation,
+			active_source_generation: $summary.active_source_generation,
+			active_search_generation: $summary.active_search_generation,
 			summary_digest: $summary.summary_digest,
 			control_revision: $summary.control_revision,
 			updated_at: $summary.updated_at,
@@ -2519,6 +2697,11 @@ LET $lease_ok = $chunk != NONE AND $chunk.identity = $chunk_identity
 	AND $chunk.stage = $stage AND $chunk.generation = $plan_digest
 	AND $chunk.status = 'running' AND $chunk.attempt = $attempt
 	AND $chunk.lease_token = $lease AND $chunk.claimed_by = $worker;
+LET $pending = IF $require_activated THEN array::len(
+	SELECT id FROM service_state_v3_current
+		WHERE repository = $repository AND removed = false
+			AND disposition = 'accepted' AND status != 'current' LIMIT 1
+) ELSE 0 END;
 LET $drained = IF !$require_removal_drain THEN true ELSE
 	IF $check_live_keys THEN (
 		SELECT VALUE service_key FROM service_state_v3_current
@@ -2534,7 +2717,7 @@ IF $repository_state = NONE OR $repository_state.deleting = true OR
 	$candidate.control_revision != $catalog_revision OR $current != $schedule_digest OR
 	$schedule = NONE OR $schedule.digest != $schedule_digest OR
 	$schedule.generation != $plan_digest OR $schedule.status != 'active' OR
-	!$selector_ok OR !$plan_ok OR !$lease_ok OR !$summary_ok OR !$drained {
+	!$selector_ok OR !$plan_ok OR !$lease_ok OR !$summary_ok OR !$drained OR $pending != 0 {
 	THROW 'phebs-permanent: service state v3 chunk fence changed';
 };
 LET $preserved_rows = IF $selector = NONE THEN 0 ELSE array::len(
@@ -2662,6 +2845,7 @@ COMMIT;`, map[string]any{
 		"expected_summary_revision":  priorPlan.SummaryControlRevision,
 		"expected_summary_digest":    priorPlan.SummaryDigest,
 		"require_removal_drain":      requireRemovalDrain,
+		"require_activated":          requireActivated,
 		"check_live_keys":            checkLiveKeys,
 		"expected_final_live_keys":   drainKeys,
 		"final_live_limit":           servicecatalogv3.MaxTotalServices + 1,
@@ -3005,6 +3189,28 @@ COMMIT;`, map[string]any{
 	return nil
 }
 
+// serviceStateV3EpochSchema adds the PHEBS-62 repository epoch to the current
+// and preimage summary tables. The fields are optional because legacy
+// summaries, their preimages, and restored backups carry none. The
+// definitions are idempotent and replayed at every startup.
+const serviceStateV3EpochSchema = `
+DEFINE FIELD OVERWRITE active_catalog_generation ON service_state_v3_repository TYPE option<string>;
+DEFINE FIELD OVERWRITE active_source_generation ON service_state_v3_repository TYPE option<string>;
+DEFINE FIELD OVERWRITE active_search_generation ON service_state_v3_repository TYPE option<string>;
+DEFINE INDEX OVERWRITE service_state_v3_repository_active_root ON service_state_v3_repository FIELDS active_catalog_generation;
+DEFINE FIELD OVERWRITE active_catalog_generation ON service_state_v3_repository_preimage TYPE option<string>;
+DEFINE FIELD OVERWRITE active_source_generation ON service_state_v3_repository_preimage TYPE option<string>;
+DEFINE FIELD OVERWRITE active_search_generation ON service_state_v3_repository_preimage TYPE option<string>;
+DEFINE INDEX OVERWRITE service_state_v3_repository_preimage_active_root ON service_state_v3_repository_preimage FIELDS active_catalog_generation;
+`
+
+func (s *Surreal) migrateServiceStateV3EpochSchema(ctx context.Context) error {
+	if err := s.applySchemaBatch(ctx, serviceStateV3EpochSchema, "migrate service state v3 epoch schema "); err != nil {
+		return fmt.Errorf("migrate service state v3 epoch schema: %w", err)
+	}
+	return nil
+}
+
 const serviceStateV3VisibleFromSelection = `SELECT VALUE id FROM service_state_v3_current WHERE visible_from = NONE ORDER BY id LIMIT $limit`
 
 const serviceStateV3VisibleFromWrite = "BEGIN;\n" + `
@@ -3331,12 +3537,8 @@ SELECT * FROM service_state_v3_current ORDER BY id LIMIT $limit`, map[string]any
 		expectedID, _ := expected.ID.(string)
 		if !validServiceCatalogV3RecordID(
 			record.RecID, "service_state_v3_current", expectedID,
-		) || record.VisibleFrom == 0 || state.DesiredCatalogGeneration != "" &&
-			(roots[state.DesiredCatalogGeneration] != serviceCatalogV3Historical ||
-				rootRepositories[state.DesiredCatalogGeneration] != state.Repository) ||
-			state.ActiveCatalogGeneration != "" &&
-				(roots[state.ActiveCatalogGeneration] != serviceCatalogV3Historical ||
-					rootRepositories[state.ActiveCatalogGeneration] != state.Repository) {
+		) || record.VisibleFrom == 0 ||
+			!serviceStateV3RowRootsRetained(*state, roots, rootRepositories) {
 			return 0, 0, 0, ErrInvalidServiceStateV3
 		}
 		current := counts[state.Repository]
@@ -3376,6 +3578,7 @@ SELECT * FROM service_state_v3_repository ORDER BY repository LIMIT $limit`, map
 		if summaryErr != nil ||
 			roots[summary.CatalogGeneration] != serviceCatalogV3Historical ||
 			rootRepositories[summary.CatalogGeneration] != summary.Repository ||
+			!serviceStateV3EpochRetained(*summary, roots, rootRepositories) ||
 			!validServiceCatalogV3RecordID(
 				record.RecID, "service_state_v3_repository", summary.Repository,
 			) {
@@ -3424,6 +3627,7 @@ SELECT * FROM service_state_v3_repository_preimage
 			record.SnapshotDigest != summary.SummaryDigest ||
 			roots[summary.CatalogGeneration] != serviceCatalogV3Historical ||
 			rootRepositories[summary.CatalogGeneration] != summary.Repository ||
+			!serviceStateV3EpochRetained(*summary, roots, rootRepositories) ||
 			!validServiceStateV3PreimageRecord(
 				record.RecID,
 				"service_state_v3_repository_preimage",
@@ -3469,12 +3673,7 @@ SELECT * FROM service_state_v3_preimage
 				record.RecID,
 				"service_state_v3_preimage",
 			) || rowKey <= priorPreimageKey ||
-			state.DesiredCatalogGeneration != "" &&
-				(roots[state.DesiredCatalogGeneration] != serviceCatalogV3Historical ||
-					rootRepositories[state.DesiredCatalogGeneration] != state.Repository) ||
-			state.ActiveCatalogGeneration != "" &&
-				(roots[state.ActiveCatalogGeneration] != serviceCatalogV3Historical ||
-					rootRepositories[state.ActiveCatalogGeneration] != state.Repository) {
+			!serviceStateV3RowRootsRetained(*state, roots, rootRepositories) {
 			return 0, 0, 0, ErrInvalidServiceStateV3
 		}
 		priorPreimageKey = rowKey
@@ -3631,11 +3830,18 @@ SELECT repository, stage, schedule_digest FROM generation_schedule_current
 		plan := record.plan()
 		expectedID := strings.TrimPrefix(plan.Digest, "sha256:")
 		schedule, ok := schedules[plan.ScheduleDigest]
+		// A running plan works on its retained root. A terminal plan is
+		// control history: once no row, summary, or reference pins its root,
+		// lifecycle may collect that root (PHEBS-62), but a still-known root
+		// must belong to the plan's repository.
+		planRootRepository, planRootKnown := rootRepositories[plan.CatalogRoot]
+		planRootInvalid := planRootKnown && planRootRepository != plan.Repository ||
+			plan.State == serviceStateV3Running &&
+				(!planRootKnown || roots[plan.CatalogRoot] != serviceCatalogV3Historical)
 		// A restored backup excludes derived schedules; only a present one must match.
 		if validateServiceStateV3Plan(plan) != nil ||
 			!validServiceCatalogV3RecordID(record.RecID, "service_state_v3_plan", expectedID) ||
-			roots[plan.CatalogRoot] != serviceCatalogV3Historical ||
-			rootRepositories[plan.CatalogRoot] != plan.Repository || !ok && !restored ||
+			planRootInvalid || !ok && !restored ||
 			ok && (schedule.Generation != plan.Digest || schedule.Repository != plan.Repository ||
 				schedule.Stage != serviceStateV3Stage(plan.Phase)) {
 			return 0, 0, 0, ErrInvalidServiceStateV3
@@ -3674,6 +3880,52 @@ SELECT repository, stage, schedule_digest FROM generation_schedule_current
 	}
 	return len(rows) + len(preimageRows),
 		len(summaryRows) + len(preimageSummaryRows), len(planRows), nil
+}
+
+// serviceStateV3PinsActiveRoot reports whether a row's active catalog root
+// must stay retained. PHEBS-62: a v2 row whose active identity is its desired
+// identity is served from the selected or current root, so its active and
+// desired roots are informational provenance and may be collected. A stale,
+// unavailable, conflict, or removed row still opens its active root
+// root-exact, and legacy rows keep their original pins.
+func serviceStateV3PinsActiveRoot(state servicecatalog.ServiceState) bool {
+	return state.ActiveCatalogGeneration != "" &&
+		(servicecatalogv3.IsLegacyServiceState(state) ||
+			state.ActiveDesiredGeneration != state.DesiredGeneration)
+}
+
+// serviceStateV3RowRootsRetained requires every pinned row root to be a
+// retained root of the row's repository. A provenance-only root may be
+// collected, but while it is still known it must belong to the repository.
+func serviceStateV3RowRootsRetained(
+	state servicecatalog.ServiceState,
+	roots map[string]string,
+	rootRepositories map[string]string,
+) bool {
+	check := func(root string, pinned bool) bool {
+		if root == "" {
+			return true
+		}
+		if repository, known := rootRepositories[root]; known && repository != state.Repository {
+			return false
+		}
+		return !pinned || roots[root] == serviceCatalogV3Historical &&
+			rootRepositories[root] == state.Repository
+	}
+	return check(state.DesiredCatalogGeneration, servicecatalogv3.IsLegacyServiceState(state)) &&
+		check(state.ActiveCatalogGeneration, serviceStateV3PinsActiveRoot(state))
+}
+
+// serviceStateV3EpochRetained requires a v2 summary's activated epoch root to
+// be a retained root of the same repository; lifecycle retirement pins it.
+func serviceStateV3EpochRetained(
+	summary servicecatalog.RepositoryState,
+	roots map[string]string,
+	rootRepositories map[string]string,
+) bool {
+	root, _, _, ok := servicecatalogv3.RepositoryEpoch(summary)
+	return !ok || roots[root] == serviceCatalogV3Historical &&
+		rootRepositories[root] == summary.Repository
 }
 
 func serviceStateV3SnapshotKey(

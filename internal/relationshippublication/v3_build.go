@@ -2,9 +2,6 @@ package relationshippublication
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -200,31 +197,7 @@ func projectCatalogServiceV3(
 	service servicecatalog.Service,
 	memberships []servicecatalog.Membership,
 ) (servicecatalog.ServiceProjection, error) {
-	service.Successors = slices.Clone(service.Successors)
-	binding := struct {
-		Schema           string                      `json:"schema"`
-		Repository       string                      `json:"repository"`
-		SourceGeneration string                      `json:"source_generation"`
-		Service          servicecatalog.Service      `json:"service"`
-		Memberships      []servicecatalog.Membership `json:"memberships"`
-	}{
-		Schema: "phebs-service-desired-v3-shadow", Repository: root.Binding.Repository,
-		SourceGeneration: sourceGeneration, Service: service, Memberships: memberships,
-	}
-	raw, err := json.Marshal(binding)
-	if err != nil {
-		return servicecatalog.ServiceProjection{}, err
-	}
-	raw = append(raw, '\n')
-	hash := sha256.New()
-	_, _ = hash.Write([]byte("phebs-service-desired-v3-shadow\x00"))
-	_, _ = hash.Write(raw)
-	return servicecatalog.ServiceProjection{
-		Repository: root.Binding.Repository, Service: service, Memberships: memberships,
-		SourceGeneration: sourceGeneration, CatalogGeneration: root.Digest,
-		GenerationDigest: "sha256:" + hex.EncodeToString(hash.Sum(nil)),
-		Removed:          service.Disposition == servicecatalog.DispositionRejected,
-	}, nil
+	return servicecatalogv3.ProjectService(root, sourceGeneration, service, memberships)
 }
 
 func membershipsForCatalogServiceV3(

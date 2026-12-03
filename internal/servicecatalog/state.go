@@ -42,6 +42,11 @@ type StatePolicy struct {
 	RepositoryDigestDomain string
 	MaxServices            int
 	MaxSuccessors          int
+	// RepositoryEpoch selects the PHEBS-62 rules: service rows carry only
+	// service-local identity (no per-row repository search generation), and
+	// the repository summary carries the activated repository-wide epoch.
+	// The epoch gates search availability only; it never sets a row status.
+	RepositoryEpoch bool
 }
 
 func V1StatePolicy() StatePolicy {
@@ -138,9 +143,16 @@ type RepositoryState struct {
 	UnavailableCount       int
 	ConflictCount          int
 	TombstoneCount         int
-	SummaryDigest          string
-	ControlRevision        uint64
-	UpdatedAt              time.Time
+	// ActiveCatalogGeneration, ActiveSourceGeneration, and
+	// ActiveSearchGeneration are the repository-wide activated epoch. They
+	// are set together by a completed activation and are empty until then or
+	// under a policy without RepositoryEpoch.
+	ActiveCatalogGeneration string
+	ActiveSourceGeneration  string
+	ActiveSearchGeneration  string
+	SummaryDigest           string
+	ControlRevision         uint64
+	UpdatedAt               time.Time
 }
 
 // ServiceActivation is a compare-and-swap request to make one accepted desired
@@ -469,6 +481,9 @@ func ValidateServiceStateWithPolicy(
 	if activeAny != activeAll {
 		return stateInvalidf("active identities must be all present or all absent")
 	}
+	if policy.RepositoryEpoch && state.ActiveSearchGeneration != "" {
+		return stateInvalidf("service state cannot carry a repository search identity")
+	}
 	if state.ActiveSearchGeneration != "" &&
 		(!activeAll || !validSHA256Digest(state.ActiveSearchGeneration)) {
 		return stateInvalidf("active search identity requires valid active identities")
@@ -582,6 +597,22 @@ func ValidateRepositoryStateWithPolicy(
 		state.TombstoneCount < state.CatalogServiceCount-state.LiveServiceCount {
 		return stateInvalidf("summary counts are inconsistent")
 	}
+	epochAny := state.ActiveCatalogGeneration != "" || state.ActiveSourceGeneration != "" ||
+		state.ActiveSearchGeneration != ""
+	if epochAny && !policy.RepositoryEpoch {
+		return stateInvalidf("summary schema cannot carry an activated epoch")
+	}
+	if epochAny && (!validSHA256Digest(state.ActiveCatalogGeneration) ||
+		!validSHA256Digest(state.ActiveSourceGeneration) ||
+		!validSHA256Digest(state.ActiveSearchGeneration)) {
+		return stateInvalidf("summary activated epoch must be all present or all absent")
+	}
+	// An epoch for the reconciled catalog is written only by a completed
+	// activation, after which no accepted live row can be stale.
+	if epochAny && state.ActiveCatalogGeneration == state.CatalogGeneration &&
+		state.StaleCount != 0 {
+		return stateInvalidf("summary activated epoch has stale services")
+	}
 	digest, err := repositoryStateDigest(state, policy)
 	if err != nil {
 		return err
@@ -660,6 +691,37 @@ func serviceStateDigest(state ServiceState, policy StatePolicy) (string, error) 
 }
 
 func repositoryStateDigest(state RepositoryState, policy StatePolicy) (string, error) {
+	if policy.RepositoryEpoch {
+		return digestJSON(policy.RepositoryDigestDomain, struct {
+			Schema                  string `json:"schema"`
+			Repository              string `json:"repository"`
+			CatalogGeneration       string `json:"catalog_generation"`
+			CatalogControlRevision  uint64 `json:"catalog_control_revision"`
+			CatalogServiceCount     int    `json:"catalog_service_count"`
+			LiveServiceCount        int    `json:"live_service_count"`
+			CurrentCount            int    `json:"current_count"`
+			StaleCount              int    `json:"stale_count"`
+			UnavailableCount        int    `json:"unavailable_count"`
+			ConflictCount           int    `json:"conflict_count"`
+			TombstoneCount          int    `json:"tombstone_count"`
+			ActiveCatalogGeneration string `json:"active_catalog_generation"`
+			ActiveSourceGeneration  string `json:"active_source_generation"`
+			ActiveSearchGeneration  string `json:"active_search_generation"`
+		}{
+			Schema: state.Schema, Repository: state.Repository,
+			CatalogGeneration:      state.CatalogGeneration,
+			CatalogControlRevision: state.CatalogControlRevision,
+			CatalogServiceCount:    state.CatalogServiceCount,
+			LiveServiceCount:       state.LiveServiceCount,
+			CurrentCount:           state.CurrentCount, StaleCount: state.StaleCount,
+			UnavailableCount:        state.UnavailableCount,
+			ConflictCount:           state.ConflictCount,
+			TombstoneCount:          state.TombstoneCount,
+			ActiveCatalogGeneration: state.ActiveCatalogGeneration,
+			ActiveSourceGeneration:  state.ActiveSourceGeneration,
+			ActiveSearchGeneration:  state.ActiveSearchGeneration,
+		})
+	}
 	binding := struct {
 		Schema                 string `json:"schema"`
 		Repository             string `json:"repository"`

@@ -893,6 +893,49 @@ func verifyServiceRuntimeV3ActiveSearchSnapshot(
 	summary servicecatalog.RepositoryState,
 	searchGeneration string,
 ) error {
+	// PHEBS-62: a v2 summary carries the activated repository epoch, written
+	// only by a completed activation whose commit proved no accepted live row
+	// was pending. Selection is then O(1) instead of a scan of every row. The
+	// epoch only gates search availability; row status stays service-local.
+	if !servicecatalogv3.IsLegacyRepositoryState(summary) {
+		root, _, search, ok := servicecatalogv3.RepositoryEpoch(summary)
+		if !ok || root != summary.CatalogGeneration || search != searchGeneration ||
+			summary.StaleCount != 0 {
+			return ErrConflict
+		}
+		// The epoch proves the snapshot at activation time only. One bounded
+		// count of the live rows sealed at the target revision still fences a
+		// row whose visibility was moved out of the snapshot, which the epoch
+		// cannot see. A historical target keeps its live rows in the preimage
+		// table, so this merges current and preimage exactly as the full scan
+		// does; rows staged for a later snapshot stay invisible here.
+		fenceResults, err := storeQuery[[]struct {
+			Count int `json:"count"`
+		}](ctx, owner, tx, `RETURN [{ count: array::len(
+	(SELECT id FROM service_state_v3_current
+		WHERE repository = $repository AND visible_from <= $snapshot_revision
+			AND removed = false
+		LIMIT $limit)
+) + array::len(
+	(SELECT id FROM service_state_v3_preimage
+		WHERE repository = $repository AND snapshot_revision = $snapshot_revision
+			AND snapshot_digest = $snapshot_digest AND removed = false
+		LIMIT $limit)
+) }];`, map[string]any{
+			"repository":        summary.Repository,
+			"snapshot_revision": summary.ControlRevision,
+			"snapshot_digest":   summary.SummaryDigest,
+			"limit":             servicecatalogv3.MaxTotalServices*2 + 1,
+		}, storeRead())
+		if err != nil {
+			return err
+		}
+		fenceRows := firstDomainRows(fenceResults)
+		if len(fenceRows) != 1 || fenceRows[0].Count != summary.LiveServiceCount {
+			return ErrConflict
+		}
+		return nil
+	}
 	const maxSnapshotRows = servicecatalogv3.MaxTotalServices * 2
 	currentResults, err := storeQuery[[]serviceStateRec](ctx, owner, tx, `
 SELECT * FROM service_state_v3_current

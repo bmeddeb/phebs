@@ -11,6 +11,7 @@ import (
 	"github.com/surrealdb/surrealdb.go/pkg/models"
 
 	"github.com/bmeddeb/phebs/internal/servicecatalog"
+	"github.com/bmeddeb/phebs/internal/servicecatalogv3"
 )
 
 // ServiceStateStore owns the current service-local lifecycle rows and their
@@ -184,23 +185,27 @@ type serviceStateRec struct {
 }
 
 type serviceRepositoryStateRec struct {
-	Schema                 string           `json:"schema"`
-	Repository             string           `json:"repository"`
-	CatalogGeneration      string           `json:"catalog_generation"`
-	CatalogControlRevision uint64           `json:"catalog_control_revision"`
-	CatalogServiceCount    int              `json:"catalog_service_count"`
-	LiveServiceCount       int              `json:"live_service_count"`
-	CurrentCount           int              `json:"current_count"`
-	StaleCount             int              `json:"stale_count"`
-	UnavailableCount       int              `json:"unavailable_count"`
-	ConflictCount          int              `json:"conflict_count"`
-	TombstoneCount         int              `json:"tombstone_count"`
-	SummaryDigest          string           `json:"summary_digest"`
-	ControlRevision        uint64           `json:"control_revision"`
-	UpdatedAt              time.Time        `json:"updated_at"`
-	SnapshotRevision       uint64           `json:"snapshot_revision"`
-	SnapshotDigest         string           `json:"snapshot_digest"`
-	RecID                  *models.RecordID `json:"id"`
+	Schema                 string `json:"schema"`
+	Repository             string `json:"repository"`
+	CatalogGeneration      string `json:"catalog_generation"`
+	CatalogControlRevision uint64 `json:"catalog_control_revision"`
+	CatalogServiceCount    int    `json:"catalog_service_count"`
+	LiveServiceCount       int    `json:"live_service_count"`
+	CurrentCount           int    `json:"current_count"`
+	StaleCount             int    `json:"stale_count"`
+	UnavailableCount       int    `json:"unavailable_count"`
+	ConflictCount          int    `json:"conflict_count"`
+	TombstoneCount         int    `json:"tombstone_count"`
+	// The PHEBS-62 v3 summary epoch. Absent on v1 and legacy v3 summaries.
+	ActiveCatalogGeneration string           `json:"active_catalog_generation"`
+	ActiveSourceGeneration  string           `json:"active_source_generation"`
+	ActiveSearchGeneration  string           `json:"active_search_generation"`
+	SummaryDigest           string           `json:"summary_digest"`
+	ControlRevision         uint64           `json:"control_revision"`
+	UpdatedAt               time.Time        `json:"updated_at"`
+	SnapshotRevision        uint64           `json:"snapshot_revision"`
+	SnapshotDigest          string           `json:"snapshot_digest"`
+	RecID                   *models.RecordID `json:"id"`
 }
 
 func serviceStateID(repository, serviceKey string) models.RecordID {
@@ -1339,8 +1344,12 @@ func repositoryStateFromRec(row serviceRepositoryStateRec) servicecatalog.Reposi
 		LiveServiceCount:       row.LiveServiceCount,
 		CurrentCount:           row.CurrentCount, StaleCount: row.StaleCount,
 		UnavailableCount: row.UnavailableCount, ConflictCount: row.ConflictCount,
-		TombstoneCount: row.TombstoneCount, SummaryDigest: row.SummaryDigest,
-		ControlRevision: row.ControlRevision, UpdatedAt: row.UpdatedAt.UTC(),
+		TombstoneCount:          row.TombstoneCount,
+		ActiveCatalogGeneration: row.ActiveCatalogGeneration,
+		ActiveSourceGeneration:  row.ActiveSourceGeneration,
+		ActiveSearchGeneration:  row.ActiveSearchGeneration,
+		SummaryDigest:           row.SummaryDigest,
+		ControlRevision:         row.ControlRevision, UpdatedAt: row.UpdatedAt.UTC(),
 	}
 }
 
@@ -1366,7 +1375,7 @@ func serviceStateContent(state servicecatalog.ServiceState) map[string]any {
 }
 
 func serviceRepositoryStateContent(state servicecatalog.RepositoryState) map[string]any {
-	return map[string]any{
+	content := map[string]any{
 		"schema": state.Schema, "repository": state.Repository,
 		"catalog_generation":       state.CatalogGeneration,
 		"catalog_control_revision": state.CatalogControlRevision,
@@ -1379,4 +1388,12 @@ func serviceRepositoryStateContent(state servicecatalog.RepositoryState) map[str
 		"summary_digest":    state.SummaryDigest,
 		"control_revision":  state.ControlRevision, "updated_at": state.UpdatedAt,
 	}
+	// Only the PHEBS-62 v3 summary schema defines the activated epoch fields;
+	// v1 and legacy v3 summaries keep their exact stored shape.
+	if state.Schema == servicecatalogv3.RepositoryStateSchema {
+		content["active_catalog_generation"] = state.ActiveCatalogGeneration
+		content["active_source_generation"] = state.ActiveSourceGeneration
+		content["active_search_generation"] = state.ActiveSearchGeneration
+	}
+	return content
 }

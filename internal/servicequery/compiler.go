@@ -357,10 +357,20 @@ func validateV3Scope(scope V3Scope) (resolvedScope, error) {
 		scope.ActiveProjection.Service.Disposition != servicecatalog.DispositionAccepted {
 		return resolvedScope{}, invalidf("active catalog has no accepted service projection")
 	}
-	if err := servicecatalogv3.ValidateStateProjection(
+	activeErr := servicecatalogv3.ValidateStateProjection(
 		scope.State, scope.ActiveProjection, true,
-	); err != nil {
-		return resolvedScope{}, invalidWrap("active service projection", err)
+	)
+	if activeErr != nil && !servicecatalogv3.IsLegacyServiceState(scope.State) &&
+		scope.ActiveProjection.CatalogGeneration == activeRoot.Digest {
+		// PHEBS-62: a current v2 row is served from the request root, or
+		// from the epoch root before activation; the epoch check below binds
+		// HEAD to that root.
+		activeErr = servicecatalogv3.ValidateCurrentStateProjection(
+			scope.State, scope.ActiveProjection,
+		)
+	}
+	if activeErr != nil {
+		return resolvedScope{}, invalidWrap("active service projection", activeErr)
 	}
 	if scope.ActiveProjection.CatalogGeneration != activeRoot.Digest {
 		return resolvedScope{}, invalidf("active projection and catalog disagree")
@@ -369,8 +379,42 @@ func validateV3Scope(scope V3Scope) (resolvedScope, error) {
 		scope.Search.SourceGenerationDigest == "" {
 		return resolvedScope{}, invalidf("search generation is not direct source authority")
 	}
+	// A legacy summary binds the search HEAD to each row's active root. A
+	// PHEBS-62 summary binds it once to the activated repository epoch, which
+	// must be this request's root: unchanged services keep their older
+	// provenance root yet answer at the epoch's HEAD.
+	headRoot := activeRoot
+	if !servicecatalogv3.IsLegacyRepositoryState(scope.Summary) {
+		epochRoot, epochSource, epochSearch, ok := servicecatalogv3.RepositoryEpoch(scope.Summary)
+		if !ok {
+			return resolvedScope{}, invalidf("repository has no activated search epoch")
+		}
+		// The epoch root is the request root (current rows) or, for a stale
+		// row between reconcile and activation, that row's pinned active root.
+		// Matching CurrentRoot first relies on the activation invariant: the
+		// epoch is written for the reconciled root only in the transaction
+		// that proves no accepted live row is pending, so no stale row can
+		// coexist with epoch == current root.
+		switch epochRoot {
+		case scope.CurrentRoot.Digest:
+			headRoot = scope.CurrentRoot
+		case activeRoot.Digest:
+			headRoot = activeRoot
+		default:
+			return resolvedScope{}, invalidf("repository activated epoch is not this catalog")
+		}
+		headSource, err := servicecatalogv3.SourceGenerationDigest(headRoot)
+		if err != nil {
+			return resolvedScope{}, invalidWrap("epoch catalog source", err)
+		}
+		if epochSource != headSource || epochSearch != scope.Search.Digest {
+			return resolvedScope{}, invalidf(
+				"repository activated epoch is not this catalog and search generation",
+			)
+		}
+	}
 	if len(scope.Search.Revisions) == 0 ||
-		scope.Search.Revisions[0].Commit != activeRoot.Binding.Source.Commit {
+		scope.Search.Revisions[0].Commit != headRoot.Binding.Source.Commit {
 		return resolvedScope{}, invalidf(
 			"active catalog source commit is not the search generation HEAD",
 		)

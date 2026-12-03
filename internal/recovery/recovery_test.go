@@ -956,9 +956,13 @@ connections:
 		t.Fatalf("restored successor summary = %+v, %v", restoredSuccessorSummary, err)
 	}
 	restoredSuccessorState, err := restored.GetServiceStateV3Point(ctx, names[0], "recovery")
+	// PHEBS-62: the activated search lives on the repository summary epoch.
 	if err != nil || restoredSuccessorState.DisplayName != "Recovery successor" ||
-		restoredSuccessorState.ActiveSearchGeneration != selectedRuntimeAfterRestore.SearchGenerationDigest {
-		t.Fatalf("restored successor state = %+v, %v", restoredSuccessorState, err)
+		restoredSuccessorState.Status != servicecatalog.StatusCurrent ||
+		restoredSuccessorState.ActiveSearchGeneration != "" ||
+		restoredSuccessorSummary.ActiveCatalogGeneration != successorCatalogV3.Root.Digest ||
+		restoredSuccessorSummary.ActiveSearchGeneration != selectedRuntimeAfterRestore.SearchGenerationDigest {
+		t.Fatalf("restored successor state = %+v / %+v, %v", restoredSuccessorState, restoredSuccessorSummary, err)
 	}
 	if _, err := restored.GetServiceStateV3SummaryPoint(
 		ctx,

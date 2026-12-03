@@ -263,6 +263,36 @@ func (reader *ServiceStateV3Reader) openService(
 	if state.ActiveCatalogGeneration == "" {
 		return read, nil
 	}
+	// PHEBS-62: a v2 row whose active identity is its desired identity is
+	// served from the desired projection of this (selected or current) root;
+	// its older pinned provenance root is not opened.
+	if !servicecatalogv3.IsLegacyServiceState(state) && read.Entry.Projection != nil &&
+		state.ActiveDesiredGeneration == state.DesiredGeneration {
+		active := cloneServiceStateV3Projection(read.Entry.Projection)
+		if err := servicecatalogv3.ValidateCurrentStateProjection(state, *active); err != nil {
+			return nil, fmt.Errorf(
+				"open service state v3: active projection: %w",
+				serviceStateV3AuthorityError(err),
+			)
+		}
+		read.ActiveRoot = root
+		read.ActiveProjection = active
+		// Between reconcile and activation the epoch still names the prior
+		// root. An unchanged current row carries the same service-local
+		// identity there, so serve it from the epoch root when that root's
+		// projection proves it; otherwise keep the current-root projection
+		// (which the epoch-bound search check then refuses).
+		if epochRoot, _, _, ok := servicecatalogv3.RepositoryEpoch(summary); ok &&
+			selector == nil && epochRoot != pointer.RootDigest {
+			if err := reader.serveFromEpochRoot(ctx, read, state, epochRoot); err != nil {
+				return nil, fmt.Errorf(
+					"open service state v3: epoch projection: %w",
+					serviceStateV3AuthorityError(err),
+				)
+			}
+		}
+		return read, nil
+	}
 	activeLease := current
 	activeRoot := root
 	if state.ActiveCatalogGeneration != pointer.RootDigest {
@@ -297,6 +327,50 @@ func (reader *ServiceStateV3Reader) openService(
 	read.ActiveRoot = activeRoot
 	read.ActiveProjection = cloneServiceStateV3Projection(&active)
 	return read, nil
+}
+
+// serveFromEpochRoot replaces a current row's active projection with the
+// epoch root's projection only when that projection carries exactly the
+// row's current service-local identity. An absent service or a different
+// identity leaves the read on the current root, where the epoch-bound search
+// check refuses it as unavailable. Cancellation and authority or corruption
+// errors on the epoch root are returned as such.
+func (reader *ServiceStateV3Reader) serveFromEpochRoot(
+	ctx context.Context,
+	read *ServiceStateV3Read,
+	state servicecatalog.ServiceState,
+	epochRoot string,
+) error {
+	lease, err := reader.cache.Open(ctx, reader.source, read.Pointer.Repository, epochRoot)
+	if err != nil {
+		return err
+	}
+	root, valid := lease.Root()
+	if !valid {
+		lease.Close()
+		return ErrConflict
+	}
+	projection, err := lease.Service(ctx, reader.source, state.ServiceKey)
+	if errors.Is(err, os.ErrNotExist) {
+		lease.Close()
+		return nil
+	}
+	if err != nil {
+		lease.Close()
+		return err
+	}
+	if projection.CatalogGeneration != epochRoot {
+		lease.Close()
+		return ErrInvalidServiceStateV3
+	}
+	if servicecatalogv3.ValidateCurrentStateProjection(state, projection) != nil {
+		lease.Close()
+		return nil
+	}
+	read.activeLease = lease
+	read.ActiveRoot = root
+	read.ActiveProjection = cloneServiceStateV3Projection(&projection)
+	return nil
 }
 
 func (reader *ServiceStateV3Reader) ListServices(

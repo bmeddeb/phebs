@@ -173,8 +173,9 @@ func TestOpenRuntimeScopeV3HoldsLeaseThroughRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope.Search = search
-	scope.State.ActiveSearchGeneration = search.Digest
-	if err := servicecatalogv3.SetServiceStateDigest(&scope.State); err != nil {
+	// PHEBS-62: the repository summary, not the row, names the active search.
+	scope.Summary.ActiveSearchGeneration = search.Digest
+	if err := servicecatalogv3.SetRepositoryStateDigest(&scope.Summary); err != nil {
 		t.Fatal(err)
 	}
 	source := &runtimeV3Source{scope: scope, members: members}

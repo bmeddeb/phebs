@@ -207,9 +207,12 @@ func TestStoreAccountingNativeFullInitializationAndReopen(t *testing.T) {
 	// reopen reads their markers without repeating either destructive migration.
 	// Base schema: 444 definitions (45 more than the previous 397, plus T45.8b's
 	// two optional repo link fields); the eighth queue adds one pending-index
-	// definition only to fresh migration. Thus fresh 681+47+1=729 rows; reopen
-	// 409+47=456, unchanged transaction counts.
-	startup := [...]struct{ transactions, rows uint64 }{{38, 729}, {7, 456}}
+	// definition only to fresh migration. PHEBS-62 adds the six repository
+	// epoch fields and their two active-root indexes as eight more definitions
+	// in both epochs, plus one fresh-epoch migration transaction and one
+	// reopen-epoch schema transaction. Thus fresh 681+47+1+8=737 rows in 39
+	// transactions; reopen 409+47+8=464 rows in 8.
+	startup := [...]struct{ transactions, rows uint64 }{{39, 737}, {8, 464}}
 	for phase := uint32(1); phase <= 2; phase++ {
 		if phase == 1 {
 			current, err = openLocalRootWithOwner(ctx, runtime, owner)

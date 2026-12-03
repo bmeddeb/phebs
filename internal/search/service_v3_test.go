@@ -600,7 +600,7 @@ func buildServiceV3SearchFixture(t *testing.T) serviceV3SearchFixture {
 		t, projection, &projection, servicecatalog.StatusCurrent, base.search.Digest,
 	)
 	summary := serviceV3Summary(
-		t, generation.Root, 1, servicecatalog.StatusCurrent,
+		t, generation.Root, 1, servicecatalog.StatusCurrent, generation.Root, base.search.Digest,
 	)
 	pointer := store.ServiceCatalogV3Pointer{
 		Repository: base.store.repo.Name, RootDigest: generation.Root.Digest,
@@ -728,7 +728,8 @@ func serviceV3State(
 		state.ActiveDesiredGeneration = activeGeneration
 		state.ActiveSourceGeneration = active.SourceGeneration
 		state.ActiveCatalogGeneration = active.CatalogGeneration
-		state.ActiveSearchGeneration = searchGeneration
+		// PHEBS-62: the repository summary epoch, not the row, names the search.
+		_ = searchGeneration
 	}
 	if err := servicecatalogv3.SetServiceStateDigest(&state); err != nil {
 		t.Fatal(err)
@@ -744,13 +745,21 @@ func serviceV3Summary(
 	root servicecatalogv3.Root,
 	controlRevision uint64,
 	status string,
+	epochRoot servicecatalogv3.Root,
+	search string,
 ) servicecatalog.RepositoryState {
 	t.Helper()
+	epochSource, err := servicecatalogv3.SourceGenerationDigest(epochRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
 	summary := servicecatalog.RepositoryState{
 		Schema:     servicecatalogv3.RepositoryStateSchema,
 		Repository: root.Binding.Repository, CatalogGeneration: root.Digest,
 		CatalogControlRevision: controlRevision, CatalogServiceCount: root.Services,
 		LiveServiceCount: root.Services, ControlRevision: 1, UpdatedAt: time.Now().UTC(),
+		ActiveCatalogGeneration: epochRoot.Digest, ActiveSourceGeneration: epochSource,
+		ActiveSearchGeneration: search,
 	}
 	switch status {
 	case servicecatalog.StatusCurrent:
@@ -787,6 +796,7 @@ func setServiceV3SearchStale(t *testing.T, fixture *serviceV3SearchFixture) {
 	)
 	fixture.source.summary = serviceV3Summary(
 		t, current.Root, fixture.source.pointer.ControlRevision, servicecatalog.StatusStale,
+		fixture.generation.Root, fixture.base.search.Digest,
 	)
 	fixture.source.mu.Unlock()
 }
@@ -810,6 +820,7 @@ func setServiceV3SearchConflict(t *testing.T, fixture *serviceV3SearchFixture) {
 	)
 	fixture.source.summary = serviceV3Summary(
 		t, current.Root, fixture.source.pointer.ControlRevision, servicecatalog.StatusConflict,
+		fixture.generation.Root, fixture.base.search.Digest,
 	)
 	fixture.source.mu.Unlock()
 }

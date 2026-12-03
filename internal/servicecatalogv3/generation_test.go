@@ -90,7 +90,6 @@ func TestValidateStateProjectionAllowsUnchangedDesiredCatalogSuccessor(t *testin
 		ActiveDesiredGeneration:  desired,
 		ActiveSourceGeneration:   projection.SourceGeneration,
 		ActiveCatalogGeneration:  projection.CatalogGeneration,
-		ActiveSearchGeneration:   "sha256:" + strings.Repeat("4", 64),
 		Status:                   servicecatalog.StatusCurrent,
 		ControlRevision:          1,
 		ChangedAt:                time.Unix(1, 0).UTC(),

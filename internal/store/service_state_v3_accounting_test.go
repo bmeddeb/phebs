@@ -199,7 +199,7 @@ func TestServiceStateV3AccountingPlanAndPrefixes(t *testing.T) {
 			ctx, s, _ := stateAccountingScript(t, steps)
 			for _, write := range writes[:count] {
 				err := s.commitServiceStateV3TargetChunk(ctx, GenerationChunk{}, plan, write.plan, write.updates, summary, write.summary,
-					false, serviceStateV3WriteTargets{}, write.preimages, write.summaryPreimage, write.payloadRecords)
+					false, false, serviceStateV3WriteTargets{}, write.preimages, write.summaryPreimage, write.payloadRecords)
 				if err != nil {
 					t.Fatal(err)
 				}

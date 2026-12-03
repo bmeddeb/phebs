@@ -1477,9 +1477,12 @@ func TestServiceStateV3SparseSuccessorKeepsUnchangedCatalogProvenance(t *testing
 		t.Fatal(err)
 	}
 	runServiceStateV3Plan(t, s, reconcile)
-	assertServiceStateV3PlanBounds(t, s, reconcile.Plan.Digest, serviceCount*2, serviceCount)
+	// PHEBS-62: the catalog root schema change leaves every service-local
+	// identity unchanged, so no row is rewritten and rows keep the legacy
+	// root as their provenance.
+	assertServiceStateV3PlanBounds(t, s, reconcile.Plan.Digest, serviceCount*2, 0)
 	migrating := serviceStateV3Row(t, s, repository, "service-000")
-	if migrating.DesiredCatalogGeneration != first.Root.Digest ||
+	if migrating.DesiredCatalogGeneration != legacy.Root.Digest ||
 		migrating.ActiveCatalogGeneration != legacy.Root.Digest {
 		t.Fatalf("legacy transition state = %+v", migrating)
 	}
@@ -1488,6 +1491,8 @@ func TestServiceStateV3SparseSuccessorKeepsUnchangedCatalogProvenance(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Before activation the epoch still names the legacy root, which carries
+	// the same service-local identity, so the read is served from it.
 	if migratingRead.Root.Digest != first.Root.Digest ||
 		migratingRead.ActiveRoot.Digest != legacy.Root.Digest {
 		t.Fatalf("legacy transition read = %+v", migratingRead)
@@ -1504,7 +1509,7 @@ func TestServiceStateV3SparseSuccessorKeepsUnchangedCatalogProvenance(t *testing
 		t.Fatal(err)
 	}
 	runServiceStateV3Plan(t, s, activation)
-	assertServiceStateV3PlanBounds(t, s, activation.Plan.Digest, serviceCount, serviceCount)
+	assertServiceStateV3PlanBounds(t, s, activation.Plan.Digest, serviceCount, 0)
 	unchangedA := serviceStateV3Row(t, s, repository, "service-000")
 
 	successorServices := slices.Clone(services)
@@ -1525,7 +1530,7 @@ func TestServiceStateV3SparseSuccessorKeepsUnchangedCatalogProvenance(t *testing
 	unchangedB := serviceStateV3Row(t, s, repository, "service-000")
 	changedB := serviceStateV3Row(t, s, repository, "service-099")
 	if unchangedB.StateDigest != unchangedA.StateDigest ||
-		unchangedB.DesiredCatalogGeneration != first.Root.Digest ||
+		unchangedB.DesiredCatalogGeneration != legacy.Root.Digest ||
 		changedB.DesiredCatalogGeneration != second.Root.Digest {
 		t.Fatalf("sparse successor states: unchanged=%+v changed=%+v", unchangedB, changedB)
 	}
@@ -1546,9 +1551,9 @@ func TestServiceStateV3SparseSuccessorKeepsUnchangedCatalogProvenance(t *testing
 		t.Fatal(err)
 	}
 	defer unchangedRead.Close()
-	if unchangedRead.Entry.State.ActiveCatalogGeneration != first.Root.Digest ||
+	if unchangedRead.Entry.State.ActiveCatalogGeneration != legacy.Root.Digest ||
 		unchangedRead.Root.Digest != second.Root.Digest ||
-		unchangedRead.ActiveRoot.Digest != first.Root.Digest {
+		unchangedRead.ActiveRoot.Digest != second.Root.Digest {
 		t.Fatalf("unchanged successor active provenance = %+v", unchangedRead)
 	}
 	if _, err := s.ValidateServiceCatalogV3Precious(ctx); err != nil {

@@ -80,27 +80,30 @@ type combinedScaleRequest struct {
 }
 
 type combinedScaleEpochResult struct {
-	Epoch                 int     `json:"epoch"`
-	LogicalRevision       string  `json:"logical_revision"`
-	Commit                string  `json:"commit"`
-	ImportSeconds         float64 `json:"import_seconds"`
-	ConvergeSeconds       float64 `json:"converge_seconds"`
-	PeakTreeRSSBytes      uint64  `json:"peak_tree_rss_bytes"`
-	PeakServerRSSBytes    uint64  `json:"peak_server_rss_bytes"`
-	MinMemAvailableBytes  uint64  `json:"min_mem_available_bytes"`
-	DataRootBytes         uint64  `json:"data_root_bytes"`
-	CatalogServiceCount   int     `json:"catalog_service_count"`
-	LiveServiceCount      int     `json:"live_service_count"`
-	CurrentCount          int     `json:"current_count"`
-	StateControlRevision  uint64  `json:"state_control_revision"`
-	ChangedServices       int     `json:"changed_services"`
-	RenamedDisplayName    string  `json:"renamed_display_name"`
-	ObservationRecords    int     `json:"observation_records"`
-	ObservationPartitions int     `json:"observation_partitions"`
-	ObservationAttempts   int     `json:"observation_materialized"`
-	ExtractionPartitions  int     `json:"extraction_partitions"`
-	ExtractionAttempts    int     `json:"extraction_materialized"`
-	ExtractionDomains     int     `json:"extraction_domains"`
+	Epoch                int     `json:"epoch"`
+	LogicalRevision      string  `json:"logical_revision"`
+	Commit               string  `json:"commit"`
+	ImportSeconds        float64 `json:"import_seconds"`
+	ConvergeSeconds      float64 `json:"converge_seconds"`
+	PeakTreeRSSBytes     uint64  `json:"peak_tree_rss_bytes"`
+	PeakServerRSSBytes   uint64  `json:"peak_server_rss_bytes"`
+	MinMemAvailableBytes uint64  `json:"min_mem_available_bytes"`
+	DataRootBytes        uint64  `json:"data_root_bytes"`
+	CatalogServiceCount  int     `json:"catalog_service_count"`
+	LiveServiceCount     int     `json:"live_service_count"`
+	CurrentCount         int     `json:"current_count"`
+	StateControlRevision uint64  `json:"state_control_revision"`
+	ChangedServices      int     `json:"changed_services"`
+	// ChangedAtMoved counts service rows whose changed_at differs from the
+	// prior epoch's converged inventory (PHEBS-62); -1 for the cold epoch.
+	ChangedAtMoved        int    `json:"changed_at_moved"`
+	RenamedDisplayName    string `json:"renamed_display_name"`
+	ObservationRecords    int    `json:"observation_records"`
+	ObservationPartitions int    `json:"observation_partitions"`
+	ObservationAttempts   int    `json:"observation_materialized"`
+	ExtractionPartitions  int    `json:"extraction_partitions"`
+	ExtractionAttempts    int    `json:"extraction_materialized"`
+	ExtractionDomains     int    `json:"extraction_domains"`
 	// ExtractionRefused counts settled partitions whose only failure is a
 	// field-reference pack refusing a corpus without a SCIP producer.
 	ExtractionRefused int `json:"extraction_refused_field_reference"`
@@ -140,9 +143,11 @@ type combinedScaleRun struct {
 	catalogs   map[string]string
 	renamedKey string
 	renamedA   string
-	env        []string
-	client     *http.Client
-	result     combinedScaleResult
+	// changedAt is the prior converged epoch's changed_at per service key.
+	changedAt map[string]time.Time
+	env       []string
+	client    *http.Client
+	result    combinedScaleResult
 }
 
 func TestLinuxCombinedScaleRequiredNative(t *testing.T) {
@@ -434,10 +439,24 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 	if result.CatalogServiceCount != combinedScaleServices {
 		return fmt.Errorf("catalog service count %d", result.CatalogServiceCount)
 	}
-	result.ChangedServices, result.RenamedDisplayName, err = run.serviceChanges(ctx, convergeStarted)
+	var changedAt map[string]time.Time
+	result.ChangedServices, result.RenamedDisplayName, changedAt, err = run.serviceChanges(ctx, convergeStarted)
 	if err != nil {
 		return err
 	}
+	// PHEBS-62: compare every row's changed_at with the prior converged epoch
+	// instead of a wall-clock cut, so a rewrite between server start and the
+	// convergence clock cannot escape the count.
+	result.ChangedAtMoved = -1
+	if run.changedAt != nil {
+		result.ChangedAtMoved = 0
+		for key, changed := range changedAt {
+			if prior, ok := run.changedAt[key]; !ok || !prior.Equal(changed) {
+				result.ChangedAtMoved++
+			}
+		}
+	}
+	run.changedAt = changedAt
 	wantName := run.renamedA
 	if logical == "b" {
 		wantName += "-b"
@@ -459,10 +478,13 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 		return err
 	}
 	run.result.Epochs = append(run.result.Epochs, result)
-	combinedScaleLogf("epoch %d converged in %.0fs peak tree RSS %d MiB min MemAvailable %d MiB data %d MiB changed services %d",
-		index+1, result.ConvergeSeconds, result.PeakTreeRSSBytes>>20, result.MinMemAvailableBytes>>20, result.DataRootBytes>>20, result.ChangedServices)
+	combinedScaleLogf("epoch %d converged in %.0fs peak tree RSS %d MiB min MemAvailable %d MiB data %d MiB changed services %d changed_at moved %d",
+		index+1, result.ConvergeSeconds, result.PeakTreeRSSBytes>>20, result.MinMemAvailableBytes>>20, result.DataRootBytes>>20, result.ChangedServices, result.ChangedAtMoved)
 	if index > 0 && result.ChangedServices > 1 {
 		return fmt.Errorf("delta epoch changed %d service rows, want at most 1", result.ChangedServices)
+	}
+	if index > 0 && (result.ChangedAtMoved < 0 || result.ChangedAtMoved > 1) {
+		return fmt.Errorf("delta epoch moved changed_at on %d service rows, want at most 1", result.ChangedAtMoved)
 	}
 	return nil
 }
@@ -786,10 +808,12 @@ func combinedScaleObservationState(value combinedScaleObservation, status int) s
 	return text
 }
 
-// serviceChanges pages every service once (at most 100 bounded reads) and
-// counts the rows whose state changed after since.
-func (run *combinedScaleRun) serviceChanges(ctx context.Context, since time.Time) (int, string, error) {
+// serviceChanges pages every service once (at most 100 bounded reads),
+// counts the rows whose state changed after since, and returns every row's
+// changed_at for the next epoch's comparison.
+func (run *combinedScaleRun) serviceChanges(ctx context.Context, since time.Time) (int, string, map[string]time.Time, error) {
 	changed, seen, renamed := 0, 0, ""
+	changedAt := make(map[string]time.Time, combinedScaleServices)
 	cursor := ""
 	for page := 0; page <= combinedScaleServices/combinedScaleServicePage; page++ {
 		path := fmt.Sprintf("/api/services?page_size=%d&repository=%s", combinedScaleServicePage, url.QueryEscape(run.repository))
@@ -798,10 +822,11 @@ func (run *combinedScaleRun) serviceChanges(ctx context.Context, since time.Time
 		}
 		var inventory combinedScaleInventory
 		if _, err := run.getJSON(ctx, path, &inventory); err != nil {
-			return 0, "", err
+			return 0, "", nil, err
 		}
 		for _, service := range inventory.Services {
 			seen++
+			changedAt[service.Key] = service.ChangedAt
 			if service.ChangedAt.After(since) {
 				changed++
 			}
@@ -814,10 +839,10 @@ func (run *combinedScaleRun) serviceChanges(ctx context.Context, since time.Time
 			break
 		}
 	}
-	if seen != combinedScaleServices || cursor != "" {
-		return 0, "", fmt.Errorf("service inventory paged %d rows (cursor left %t)", seen, cursor != "")
+	if seen != combinedScaleServices || cursor != "" || len(changedAt) != seen {
+		return 0, "", nil, fmt.Errorf("service inventory paged %d rows (cursor left %t)", seen, cursor != "")
 	}
-	return changed, renamed, nil
+	return changed, renamed, changedAt, nil
 }
 
 // combinedScaleSampler records the sampled peak RSS of the server process

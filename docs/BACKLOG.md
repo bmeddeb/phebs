@@ -20657,6 +20657,17 @@ generation, byte-identical to a full census. Full builds remain the first
 build, compaction (192 shards, 64 deltas, 10% tombstones), force and every
 fallback. Extraction partition reuse is not part of this ticket. See the
 PHEBS-63 ADR in `PLAN.md`.
+*PHEBS-62 (2026-12-02, second PHEBS-60 follow-up):* a commit no longer
+rewrites every v3 service state row. A service's desired identity now binds
+only its record, memberships and incarnation. The repository-wide source and
+search generations move once per commit as an activated epoch on the
+repository summary, which gates search but never sets a row's status.
+Reconcile and activation write only services whose identity changed, and
+unchanged services answer at the new HEAD. Legacy rows stay readable, and the
+first reconcile after upgrade rewrites them once. Acceptance at scale is the
+PHEBS-60 rerun, which now requires at most one `changed_at` move per delta
+epoch. Provenance roots of current rows are no longer retention pins, so
+retained roots stay bounded. See the PHEBS-62 ADR in `PLAN.md`.
 
 ### T48.1a current inventory
 

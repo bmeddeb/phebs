@@ -629,14 +629,14 @@ func serviceStateV3HeadroomServices(count int) []servicecatalog.Service {
 }
 
 func serviceStateV3HeadroomActivation(
-	t *testing.T, state servicecatalog.ServiceState, search string,
+	t *testing.T, state servicecatalog.ServiceState, _ string,
 ) serviceStateV3Change {
 	t.Helper()
 	next := state
 	next.ActiveDesiredGeneration = state.DesiredGeneration
 	next.ActiveSourceGeneration = state.DesiredSourceGeneration
 	next.ActiveCatalogGeneration = state.DesiredCatalogGeneration
-	next.ActiveSearchGeneration = search
+	// PHEBS-62: rows carry no search; the summary epoch does.
 	next.Status = servicecatalog.StatusCurrent
 	next.ControlRevision++
 	next.ChangedAt = storeTimestamp(time.Now())

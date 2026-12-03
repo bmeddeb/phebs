@@ -556,12 +556,17 @@ func testV3Scope(t *testing.T, commit string, revision uint64) V3Scope {
 	if err := servicecatalogv3.SetServiceStateDigest(&state); err != nil {
 		t.Fatal(err)
 	}
+	search := testSearchManifest(t, commit)
+	// PHEBS-62: the v2 summary names the activated repository epoch.
 	summary := servicecatalog.RepositoryState{
 		Schema: servicecatalogv3.RepositoryStateSchema, Repository: testRepository,
 		CatalogGeneration:      generation.Root.Digest,
 		CatalogControlRevision: revision, CatalogServiceCount: 1,
 		LiveServiceCount: 1, CurrentCount: 1, ControlRevision: 4,
-		UpdatedAt: time.Date(2026, 8, 31, 12, 1, 0, 0, time.UTC),
+		ActiveCatalogGeneration: generation.Root.Digest,
+		ActiveSourceGeneration:  projection.SourceGeneration,
+		ActiveSearchGeneration:  search.Digest,
+		UpdatedAt:               time.Date(2026, 8, 31, 12, 1, 0, 0, time.UTC),
 	}
 	if err := servicecatalogv3.SetRepositoryStateDigest(&summary); err != nil {
 		t.Fatal(err)
@@ -570,6 +575,6 @@ func testV3Scope(t *testing.T, commit string, revision uint64) V3Scope {
 		CurrentRoot: generation.Root, CurrentControlRevision: revision,
 		ActiveRoot: generation.Root, Summary: summary, State: state,
 		DesiredProjection: projection, ActiveProjection: projection,
-		Search: testSearchManifest(t, commit),
+		Search: search,
 	}
 }

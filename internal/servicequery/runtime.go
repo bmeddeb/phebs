@@ -9,6 +9,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/focusedindex"
 	"github.com/bmeddeb/phebs/internal/repositoryindex"
 	"github.com/bmeddeb/phebs/internal/servicecatalog"
+	"github.com/bmeddeb/phebs/internal/servicecatalogv3"
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
@@ -193,7 +194,7 @@ func openRuntimeScopeV3(
 	if err != nil {
 		return RuntimeScope{}, unavailablef("repository search generation: %v", err)
 	}
-	if read.Entry.State.ActiveSearchGeneration != search.Digest {
+	if !v3SearchActive(read, search.Digest) {
 		return RuntimeScope{}, unavailablef("service search generation is not active")
 	}
 	prepared, err := PrepareV3(V3Scope{
@@ -217,6 +218,18 @@ func openRuntimeScopeV3(
 		return RuntimeScope{}, err
 	}
 	return opened, nil
+}
+
+// v3SearchActive reports whether the read's repository search generation is
+// the active one. A PHEBS-62 summary names it once as the activated epoch for
+// the read's root; a legacy summary still carries it on every service row.
+func v3SearchActive(read *store.ServiceStateV3Read, search string) bool {
+	if servicecatalogv3.IsLegacyRepositoryState(read.Summary) {
+		return read.Entry.State.ActiveSearchGeneration == search
+	}
+	root, _, active, ok := servicecatalogv3.RepositoryEpoch(read.Summary)
+	return ok && active == search &&
+		(root == read.Root.Digest || read.ActiveProjection != nil && root == read.ActiveRoot.Digest)
 }
 
 func openSelectedRuntimeScopeV2(
@@ -294,7 +307,7 @@ func openSelectedRuntimeScopeV3(
 		read.Entry.State.ActiveCatalogGeneration == "" {
 		return RuntimeScope{}, unavailablef("service has no searchable catalog projection")
 	}
-	if read.Entry.State.ActiveSearchGeneration != controls.Search.Digest {
+	if !v3SearchActive(read, controls.Search.Digest) {
 		return RuntimeScope{}, unavailablef("service search generation is not active")
 	}
 	prepared, err := PrepareV3(V3Scope{

@@ -349,6 +349,9 @@ func (s *Surreal) applySchema(ctx context.Context) error {
 	if err := s.migrateServiceStateV3SnapshotSchema(ctx); err != nil {
 		return err
 	}
+	if err := s.migrateServiceStateV3EpochSchema(ctx); err != nil {
+		return err
+	}
 	if err := s.migrateServiceSourceGenerationCompatibility(ctx); err != nil {
 		return err
 	}

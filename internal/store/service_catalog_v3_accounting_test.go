@@ -50,7 +50,7 @@ func TestServiceCatalogV3AccountingSourceCoverage(t *testing.T) {
 		"service_catalog_v3.go":                        19,
 		"service_catalog_v3_lifecycle.go":              42,
 		"service_state_v3_preimage_handoff.go":         4,
-		"service_runtime_selector.go":                  27,
+		"service_runtime_selector.go":                  28,
 		"service_catalog_v3_relationship_reference.go": 10,
 	} {
 		set := token.NewFileSet()

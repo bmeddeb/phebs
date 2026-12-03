@@ -1560,10 +1560,13 @@ LET $state_refs = array::len(SELECT id FROM service_catalog_v3_state_reference
 LET $relationship_refs = array::len(SELECT id
 	FROM service_catalog_v3_relationship_reference
 	WHERE catalog_root_digest = $digest LIMIT 1);
+LET $summary_refs = array::len(SELECT id FROM service_state_v3_repository
+	WHERE catalog_generation = $digest LIMIT 1);
 LET $desired_refs = array::len(SELECT id FROM service_state_v3_current
-	WHERE desired_catalog_generation = $digest LIMIT 1);
+	WHERE desired_catalog_generation = $digest AND schema = $legacy_state_schema LIMIT 1);
 LET $active_refs = array::len(SELECT id FROM service_state_v3_current
-	WHERE active_catalog_generation = $digest LIMIT 1);
+	WHERE active_catalog_generation = $digest AND (schema = $legacy_state_schema
+		OR active_desired_generation != desired_generation) LIMIT 1);
 LET $preimage_desired_refs = array::len(SELECT id FROM service_state_v3_preimage
 	WHERE desired_catalog_generation = $digest LIMIT 1);
 LET $preimage_active_refs = array::len(SELECT id FROM service_state_v3_preimage
@@ -1571,6 +1574,11 @@ LET $preimage_active_refs = array::len(SELECT id FROM service_state_v3_preimage
 LET $preimage_summary_refs = array::len(
 	SELECT id FROM service_state_v3_repository_preimage
 		WHERE catalog_generation = $digest LIMIT 1);
+LET $epoch_refs = array::len(SELECT id FROM service_state_v3_repository
+	WHERE active_catalog_generation = $digest LIMIT 1);
+LET $preimage_epoch_refs = array::len(
+	SELECT id FROM service_state_v3_repository_preimage
+		WHERE active_catalog_generation = $digest LIMIT 1);
 LET $prior_retained = IF $candidate = NONE THEN $retained ELSE $retained - 1 END;
 LET $newest_prior = SELECT VALUE root_digest FROM service_catalog_v3_lifecycle
 	WHERE repository = $repository AND state = 'historical'
@@ -1581,10 +1589,11 @@ LET $eligible = $row != NONE AND $row.root_digest = $digest
 	AND $row.member_cursor = 0 AND $row.member_count = $member_count
 	AND $row.logical_bytes = $logical_bytes AND $row.root_bytes = $root_bytes
 	AND $row.member_bytes = $member_bytes AND $candidate != $digest
-	AND $state_refs = 0 AND $relationship_refs = 0
+	AND $state_refs = 0 AND $relationship_refs = 0 AND $summary_refs = 0
 	AND $desired_refs = 0 AND $active_refs = 0
 	AND $preimage_desired_refs = 0 AND $preimage_active_refs = 0
 	AND $preimage_summary_refs = 0
+	AND $epoch_refs = 0 AND $preimage_epoch_refs = 0
 	AND $digest NOT IN $newest_prior;
 LET $transitioned = IF $eligible THEN
 	(UPDATE $rid SET state = 'collecting', tombstoned_at = time::now()
@@ -1596,7 +1605,8 @@ COMMIT;`, map[string]any{
 		"digest": candidate.RootDigest, "repository": candidate.Repository,
 		"retained": retained, "member_count": candidate.MemberCount,
 		"logical_bytes": candidate.LogicalBytes, "root_bytes": candidate.RootBytes,
-		"member_bytes": candidate.MemberBytes,
+		"member_bytes":        candidate.MemberBytes,
+		"legacy_state_schema": servicecatalogv3.LegacyServiceStateSchema,
 	}, storeWrite(1))
 	if err != nil {
 		return false, fmt.Errorf("retire service catalog v3 generation: %w", err)

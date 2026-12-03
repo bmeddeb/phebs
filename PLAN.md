@@ -21013,3 +21013,188 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     (first build, compaction, fallback, force) cost exactly what they cost
     before. PHEBS-60's acceptance run on `dave` measures the result; no
     number is claimed here.
+- **2026-12-02 — PHEBS-62: service rows bind only service-local identity (Ben: "once done take PHEBS-62 next").**
+  - **Cause.** PHEBS-60 measured a one-file commit to the 10,000-service
+    corpus rewriting all 10,000 v3 service state rows, twice.
+    `servicecatalogv3.projectServiceMember` folded the repository-wide
+    `SourceGenerationDigest(root)` (commit + census) into every service's
+    projection digest, so every commit changed every `DesiredGeneration`
+    and reconcile rewrote every row. Activation then rewrote every
+    accepted row again, because each row carried
+    `ActiveSearchGeneration` and the search generation changes every
+    commit. The T41.5 ADR intended one-service deltas to rewrite only the
+    changed service.
+  - **Decision.**
+    - *Identity.* The desired projection digest binds only {repository,
+      service record, memberships}; the desired generation adds the
+      incarnation. Both schemas are bumped to `-v2`.
+      `projection.SourceGeneration` stays a root-level attribute.
+    - *Rows.* `ServiceStateSchema` becomes
+      `phebs-service-state-v3-shadow-v2`. A v2 row carries no
+      `ActiveSearchGeneration`. Its desired/active source and catalog
+      generations are **provenance**: the root (and that root's source
+      generation) where the identity last changed. Provenance was chosen
+      over empty fields: it keeps the shared validator's all-or-none and
+      `current` rules unchanged, keeps root pins for retention, and keeps
+      active validation root-exact when a stale row opens its pinned root.
+      Status stays service-local: `current` still means the active
+      identity is the desired identity. A desired projection from a later
+      root validates when its service-local identity matches; a projection
+      from the provenance root must also match its source exactly.
+    - *Summary.* `RepositoryStateSchema` becomes
+      `phebs-service-state-repository-v3-shadow-v2` and carries the
+      activated epoch (`ActiveCatalogGeneration`,
+      `ActiveSourceGeneration`, `ActiveSearchGeneration`) inside its
+      digest. `StatePolicy.RepositoryEpoch` turns on the v2 rules. The
+      epoch is all-or-none, and an epoch naming the reconciled root
+      requires zero stale services. The epoch gates search availability
+      only. It never sets or overrides a row status, so the 2026-08-04
+      rejection of "a shared current bit for every service" stands: one
+      lagging service still cannot relabel another current.
+    - *Reconcile* writes a row only when its service-local desired
+      identity changes and carries the epoch forward. If it lands back on
+      the epoch's own root (A→B→A before B activates), it drops the epoch
+      so activation re-proves the state.
+    - *Activation* writes only accepted rows whose active identity is not
+      their desired identity. Its final chunk writes the epoch (plan root,
+      that root's source generation, search) in the same transaction that
+      proves no accepted live row is pending, by a bounded `LIMIT 1` read.
+      `BeginServiceStateV3Activation` is a no-op only when a settled
+      activation plan binds this root, search and exact summary; a matching
+      epoch alone is not enough. Restore clears every plan, so after a
+      restore the zero-row activation runs once and recreates the repair-0
+      plan that `ReadServiceStateV3ActivationAuthority` needs, without a
+      new commit.
+    - *Selector.* For a v2 summary, the v3 selector checks the epoch
+      (root, search, zero stale) instead of scanning every row and
+      preimage. A legacy summary keeps the row scan.
+    - *Readers.* A v2 row whose active identity equals its desired
+      identity is served from the desired projection of the selected or
+      current root (`ValidateCurrentStateProjection`); its older pinned
+      root is not opened. On the non-selected path, between reconcile and
+      activation, it is served from the epoch root instead, when that
+      root's projection proves the same identity. So unchanged services
+      keep answering at the epoch's HEAD rather than going dark until
+      activation. A stale row still opens its pinned root,
+      root-exact. The v3 compiler binds the search HEAD to the epoch root
+      instead of each row's root. The epoch root must be the request root,
+      or a stale row's pinned active root, as legacy stale serving
+      allowed. The epoch search must be the request search. So unchanged services
+      answer at the new HEAD. The v3 runtime checks the summary epoch
+      instead of each row's `ActiveSearchGeneration`.
+    - *Retention: provenance is not a pin.* A v2 row whose active
+      identity is its desired identity is served from the selected or
+      current root, so its provenance roots no longer pin retention.
+      Retirement now pins a root only if one of these names it:
+      - the candidate, the newest priors, or a state or relationship
+        reference (as before);
+      - the current summary's reconciled root (new);
+      - a summary or summary-preimage epoch (new);
+      - the active root of a v2 row or preimage whose active identity
+        differs from its desired identity (stale, unavailable, conflict or
+        removed rows, which still open that root root-exact);
+      - either root of a legacy row (as before).
+
+      When reconcile turns a current v2 row stale, unavailable or removed,
+      its unchanged active identity is re-homed to the prior reconciled
+      root. The summary pins that root, and it carried exactly that
+      identity. A non-current row therefore always names a retained root,
+      and a missing one still fails closed. Precious validation requires
+      historical roots only for pinned references. A provenance root that
+      is still known must belong to the row's repository. A terminal state
+      plan may name a collected root; a running plan may not.
+    - *Accepted-pending count: not added.* The reviewed plan proposed a
+      summary count of accepted rows that are not current. It would need a
+      new plan-control counter. Running plans from before the upgrade
+      carry no baseline for it, and resuming them would drive the count
+      negative. The in-transaction `LIMIT 1` proof at epoch time gives the
+      same fail-closed guarantee without that upgrade hazard.
+  - **Rejected alternatives.**
+    - *Per-service source identity (tree OIDs of each membership path).*
+      It would make a row change when its own files change. But every
+      commit would pay a tree walk per membership, and a shared file such
+      as the root `go.mod` claimed by many services would reinstate O(N)
+      writes. Search is repository-wide and the selector flips it
+      atomically, so content changes need no row write to be correct.
+    - *Empty source fields on v2 rows.* They would need new validator
+      exceptions for `current` and lose the exact source binding that
+      root-exact active validation uses for stale rows.
+  - **Upgrade cost.** Legacy rows and summaries stay readable under their
+    retained digests: `LegacyStatePolicy`, `LegacyServiceDesiredGeneration`
+    and the legacy projection checks. That covers restored backups,
+    selected preimages and the window before the first reconcile. A legacy
+    summary is never treated as reconciled, so the first reconcile after
+    upgrade rewrites every row once, even at an unchanged root. The
+    following activation then writes every accepted row once more. A plan
+    digest whose plan already exists and is terminal is skipped by raising
+    `Repair`. A running plan with that digest is a racing begin, and the
+    begin converges on it instead. An upgrade
+    at an unchanged root therefore produces repair>0 plans, which the
+    T42 `ReadServiceStateV3ActivationAuthority` reader (repair 0 only)
+    does not accept until the next commit. A v2 row rewritten during the
+    upgrade may keep its legacy active identity until activation; active
+    validation against its exact pinned root accepts that one legacy
+    digest. The idempotent epoch field definitions are replayed at
+    startup.
+  - **Risks.**
+    - *Retained-root growth: bounded.* Per repository, retained roots are
+      at most the lifecycle constant (candidate plus newest priors), plus
+      the summary and epoch roots, plus the distinct active roots of
+      non-current rows. That last term is transient: it empties when
+      activation completes. Tombstones keep their active roots, as before.
+      A test with fourteen sequential one-service commits holds historical
+      roots at or below `ServiceCatalogV3Retained`+1. Provenance fields
+      stay as informational metadata and may name collected roots.
+      Retirement now filters rows that name a root, so evaluating a root
+      that many current rows still name costs O(those rows) once per
+      lifecycle pass.
+    - *Terminal plans still accumulate (pre-existing).* State plans are
+      never deleted, two per commit, and precious validation caps them at
+      `MaxServiceCatalogV3LifecycleRoots*6`. Before this change, their
+      roots being retired would also have failed validation. That root
+      check is now tolerant, but the count cap remains a separate
+      long-run limit.
+    - *Selector integrity.* The selector no longer re-reads every row at
+      selection time; it trusts the summary CAS chain and the epoch-time
+      pending proof. Startup precious validation still reconciles every
+      selected snapshot's counts.
+    - *T37.4 relationship fence.* The service-set digest (key,
+      incarnation, desired generation) is now stable across source-only
+      commits. Relationship freshness still comes from the bound catalog
+      root, `CatalogSourceGeneration`, the observation
+      generation/manifest/source digests and the upstream authority.
+      Runtime reuse also checks the v2 source observation root and the
+      upstream digest. Nothing relied on `ServiceGeneration` churning.
+  - **Acceptance.** Focused tests prove:
+    - a source-only commit writes zero service rows while the summary
+      epoch advances;
+    - a source change plus one display-name rename moves `changed_at` on
+      exactly one row;
+    - unchanged services read from the new root and HEAD, and compile at
+      the epoch HEAD;
+    - legacy rows still validate and compile at their own HEAD.
+    - fourteen sequential one-service commits keep retained roots
+      bounded while current rows name collected provenance roots;
+    - a later change re-homes such a row and serves it root-exact;
+    - a selected-snapshot restore rollback with collected provenance
+      roots validates and serves every service.
+
+    The PHEBS-60 combined-scale test now also compares every row's
+    `changed_at` with the prior epoch's and requires at most one move per
+    delta epoch. It renames `Services[len/2]`'s display name by appending
+    `-b` (same key), so exactly one row should move. The 10,000-service
+    rerun on `dave` remains Ben's.
+  - **Steady-state cost.**
+    - *Per commit:* reconcile still reads every member and row once
+      (O(N) reads) but writes O(changed) rows plus one summary.
+      Activation reads every member and row once, writes O(changed) rows,
+      and adds one epoch-summary write plus one bounded pending read. The
+      selector replaces an O(N) row and preimage scan with an O(1)
+      summary check.
+    - *Per query:* a current row needs one root lease instead of two when
+      its provenance root differs. The compiler hashes the root's source
+      generation once more.
+    - *Startup:* one idempotent eight-definition schema batch.
+    - *Retention:* three more `LIMIT 1` probes per retirement
+      candidate. The row-pin probes now filter the rows that name the root.
+    - *Unchanged:* no new locks, goroutines, children or caches.

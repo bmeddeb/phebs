@@ -229,6 +229,25 @@ func TestServiceStateV3PreimageTargetNative(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if phase == "activate" {
+				// PHEBS-62: a search-only activation no longer rewrites any
+				// row, so it preserves no row preimage. Only the epoch summary
+				// moves, preserving the selected summary once.
+				runServiceStateV3PlanContext(ctx, t, s, begin)
+				assertServiceStateV3PlanBounds(t, s, begin.Plan.Digest, 512, 0)
+				rows, err := surrealdb.Query[[]models.RecordID](ctx, s.db, `
+SELECT VALUE id FROM service_state_v3_preimage WHERE repository = $repository;
+SELECT VALUE id FROM service_state_v3_repository_preimage WHERE repository = $repository;`, map[string]any{"repository": repository})
+				if err != nil || rows == nil || len(*rows) != 2 || len((*rows)[0].Result) != 0 || len((*rows)[1].Result) != 1 {
+					t.Fatalf("search-only activation preimages=%+v error=%v", rows, err)
+				}
+				prior, err := s.GetServiceStateV3PointSnapshot(ctx, repository, old.ServiceKey,
+					selected.StateControlRevision, selected.StateSummaryDigest)
+				if err != nil || prior.StateDigest != old.StateDigest {
+					t.Fatalf("selected snapshot after search-only activation = %+v, %v", prior, err)
+				}
+				return
+			}
 			expandServiceStateV3PlanContext(ctx, t, s, begin)
 			offset := int64(0)
 			if phase == "remove" {
@@ -303,7 +322,7 @@ SELECT VALUE id FROM service_state_v3_repository_preimage WHERE repository = $re
 				}
 				if index == 0 {
 					if err := s.commitServiceStateV3TargetChunk(ctx, chunk, *plan, first.plan, first.updates,
-						summary, first.summary, false, targets, first.preimages, first.summaryPreimage, first.payloadRecords); err == nil {
+						summary, first.summary, false, false, targets, first.preimages, first.summaryPreimage, first.payloadRecords); err == nil {
 						t.Fatal("stale visibility census was admitted")
 					}
 					assertUnchanged()
@@ -314,17 +333,17 @@ SELECT VALUE id FROM service_state_v3_repository_preimage WHERE repository = $re
 			wrong := slices.Clone(first.preimages)
 			wrong[0] = false
 			if err := s.commitServiceStateV3TargetChunk(ctx, chunk, *plan, first.plan, first.updates,
-				summary, first.summary, false, targets, wrong, first.summaryPreimage, first.payloadRecords-1); err == nil {
+				summary, first.summary, false, false, targets, wrong, first.summaryPreimage, first.payloadRecords-1); err == nil {
 				t.Fatal("missing row-preimage target was admitted")
 			}
 			assertUnchanged()
 			if err := s.commitServiceStateV3TargetChunk(ctx, chunk, *plan, first.plan, first.updates,
-				summary, first.summary, false, targets, first.preimages, false, first.payloadRecords-1); err == nil {
+				summary, first.summary, false, false, targets, first.preimages, false, first.payloadRecords-1); err == nil {
 				t.Fatal("missing summary-preimage target was admitted")
 			}
 			assertUnchanged()
 			if err := s.commitServiceStateV3TargetChunk(ctx, chunk, *plan, first.plan, first.updates,
-				summary, first.summary, false, targets, first.preimages, first.summaryPreimage, first.payloadRecords); err != nil {
+				summary, first.summary, false, false, targets, first.preimages, first.summaryPreimage, first.payloadRecords); err != nil {
 				t.Fatal(err)
 			}
 			assertCounts(len(first.updates), 1)
