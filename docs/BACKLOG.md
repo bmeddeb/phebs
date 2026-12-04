@@ -20669,6 +20669,30 @@ PHEBS-60 rerun, which now requires at most one `changed_at` move per delta
 epoch. Provenance roots of current rows are no longer retention pins, so
 retained roots stay bounded. See the PHEBS-62 ADR in `PLAN.md`.
 
+*PHEBS-62 and PHEBS-63 closed (2026-12-03):*
+[`v0.3.27`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.27) (from
+`c054dcfb`) is installed on `dave`. The PHEBS-60 rerun (run 7) on the
+released binary moves exactly one service row per delta epoch (all 10,000
+before), and indexing drops from 384.8 s cold to 150.2 s and 143.3 s on the
+deltas. The archive was re-published the same day to replace a stale
+`INSTALL.md`; no signed binding changed. See the PHEBS-62 and PHEBS-63
+"Verified" bullets in `PLAN.md`.
+
+*PHEBS-64 (2026-12-03, third PHEBS-60 follow-up, Kite Backlog):* run 7
+leaves two residuals. (A) Delta commits still rematerialize all 64
+extraction partitions (`reused_partitions` = 0). (B) The a-return epoch
+converges in 3015.2 s, about 2,870 s of it outside the measured index and
+import work. Acceptance: the PHEBS-60 result attributes each epoch's
+converge wait (sync, index, publication, recovery/lifecycle and reconcile)
+without new polling or steady-state work; and either a delta reuses
+unchanged partitions under the existing completeness, exact-generation and
+published-equality fences, or a dated PLAN ADR accepts the full
+rematerialization cost and names the retention that bounds it. Frozen
+accounting inventories stay intact, and no cap, admission bound or
+retention widens to improve a number. The ticket also carries the
+operator-side release-script fix: `INSTALL.md` adaptation must fail the
+release when a substitution does not land.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

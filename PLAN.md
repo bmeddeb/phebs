@@ -21013,6 +21013,36 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     (first build, compaction, fallback, force) cost exactly what they cost
     before. PHEBS-60's acceptance run on `dave` measures the result; no
     number is claimed here.
+  - **Verified (2026-12-03).** The gates passed on the sixteen-template
+    patch bump `c054dcfb` on `dave` (`ci-go` 4399 s, `ci-race` 1069 s,
+    `ci-static` green).
+    [`v0.3.27`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.27)
+    (runtime sha256 `6c96cbe1…`) ships PHEBS-62 and PHEBS-63 together; the
+    PHEBS-60 combined-scale rerun (run 7) used the released binary, and its
+    result is retained as `build-logs/combined-scale-result.json` in the
+    release.
+    - Indexing takes 384.8 s cold, then 150.2 s and 143.3 s for the two
+      delta epochs (run 2 paid about 460 s on every commit). The git
+      listing takes 9.0 s cold and 0.023 s and 0.021 s on a delta. Epoch b
+      converges in 395.0 s against 631.9 s cold.
+    - The data root grows from 20.19 GB by 829 MB, then 327 MB, per
+      commit. The second full ~19 GiB generation no longer accrues.
+    - A hands-on check of the published archive on `dave` (fresh scratch
+      instance) logged `delta=true`, one file indexed and one inherited
+      shard for a one-file commit; the search generation count stayed at
+      one, and the earlier probe stayed searchable.
+    - Residuals, recorded and not waived, are PHEBS-64 in Kite Backlog:
+      `reused_partitions` stays 0 (all 64 extraction partitions
+      rematerialize on every commit, across 10 domains), and the a-return
+      epoch converges in 3015.2 s with only 143.3 s of indexing and
+      0.021 s of import measured inside it.
+    - The first v0.3.27 archive shipped a stale `INSTALL.md` (v0.3.26
+      commit, binary hash and narrative): a mistyped `sed` pattern in the
+      operator-side release script on `dave` matched nothing, and the
+      step ran as non-fatal. Only `INSTALL.md` was regenerated; the
+      archive was re-published at sha256 `4aad6ecd…` (`19c65eeb…`
+      retired) and all seven `release-manifest.json` digests re-verify.
+      Making that step fail closed is part of PHEBS-64.
 - **2026-12-02 — PHEBS-62: service rows bind only service-local identity (Ben: "once done take PHEBS-62 next").**
   - **Cause.** PHEBS-60 measured a one-file commit to the 10,000-service
     corpus rewriting all 10,000 v3 service state rows, twice.
@@ -21198,3 +21228,12 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     - *Retention:* three more `LIMIT 1` probes per retirement
       candidate. The row-pin probes now filter the rows that name the root.
     - *Unchanged:* no new locks, goroutines, children or caches.
+  - **Verified (2026-12-03).** The 10,000-service rerun on `dave` ran on
+    the released [`v0.3.27`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.27)
+    (PHEBS-60 run 7; gates and release in the PHEBS-63 "Verified" bullet).
+    Each delta epoch reports `changed_services` = 1 (the renamed
+    `svc.load-05000-b` and back) with `changed_at_moved` = 1, inside the
+    0–1 fence; before the fix all 10,000 rows moved. The state control
+    revision moves 41 → 46 → 50 across the three epochs instead of
+    tracking the service count. The cold epoch still changes 10,000 rows,
+    the expected first reconcile after upgrade.
