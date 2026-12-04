@@ -100,9 +100,12 @@ decision for these experimental surfaces.
 ## Evidence boundary
 
 Search, browsing, authentication, SCIP, and history are shipped product
-surfaces. Contract Atlas, Caller Map, Impact, and Kafka evidence remain
-experimental/default-dark or fixture-bound as described in
-the [workflow guide](./guides/WORKFLOWS.md). Static evidence does not establish
+surfaces. Contract Atlas, Caller Map, Impact, and Kafka evidence are signed
+evidence packs: since `v0.3.0` the Linux amd64 release package turns its
+sixteen records on by default (`release_selection.package_default: off` keeps
+an install dark), while a source build without signed records stays dark or
+fixture-bound as described in the [workflow guide](./guides/WORKFLOWS.md).
+Each pack is bounded by its signed claim card and expiry. Static evidence does not establish
 runtime use, complete coverage, compatibility, migration completion,
 decommission safety, or extraction accuracy.
 

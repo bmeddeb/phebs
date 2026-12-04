@@ -45,21 +45,33 @@ executed in production.
 | Search and repositories | Find, browse, sync, and index source across GitHub, GitLab, Gitea, generic Git, and local repositories | Shipped |
 | Code intelligence | SCIP definitions/references/hover plus Git blame, history, commits, and bounded diffs | Shipped |
 | Auth, API, and MCP | Browser sessions, revocable keys, optional OIDC, permissions, audit, OpenAPI, and stateless MCP | Shipped |
-| Contract Atlas | Browse protobuf/gRPC and Thrift services, operations, message shapes, and implementations | Experimental, default-dark |
-| Caller Map | Find declaration-bound static callers, name matches, unresolved sites, and old-versus-replacement differences | Experimental, default-dark |
-| Contract impact | Inspect operation consumers, protobuf/Thrift field references, compatibility previews, proof bundles, and coverage | Experimental, default-dark |
-| Kafka topics | Find literal producers and consumers with a first-class unresolved-site census | Experimental, default-dark |
+| Contract Atlas | Browse protobuf/gRPC and Thrift services, operations, message shapes, and implementations | Signed evidence pack, on in the release package |
+| Caller Map | Find declaration-bound static gRPC and Thrift callers, name matches, unresolved sites, and old-versus-replacement differences | Signed evidence pack, on in the release package |
+| Contract impact | Inspect operation consumers, protobuf/Thrift field references, compatibility previews, proof bundles, and coverage | Signed evidence pack, on in the release package |
+| Kafka topics | Find literal and same-module-constant producers and consumers with a first-class unresolved-site census | Signed evidence pack, on in the release package |
 
-Today a repository is either indexed whole or configured with one exact
-analysis unit. The focused path and repository-wide caller overlay are shipped
-foundations, but a first-class catalog containing many independently current
-services per repository is not implemented yet. The selected next product
-program makes services logical views over shared repository generations; see
-the [roadmap](./docs/ROADMAP.md#next-microservice-architecture-program).
+Since [v0.3.0](https://github.com/bmeddeb/phebs/releases/tag/v0.3.0) the
+Linux amd64 release package carries sixteen signed evidence-pack records, and
+its runtime turns them on with no extra configuration. Each record binds the
+exact released executable, its validated claim version and an expiry (the
+current set expires between 2027-01-10 and 2027-01-16; renewal is a new
+signed release). `release_selection.package_default: off` keeps an install
+dark, and revoking one `release_id` withdraws one pack. A binary built from
+source has no signed records, so the evidence surfaces stay dark there.
 
-The experimental evidence packs currently understand committed protobuf/gRPC,
-Thrift, generated Go, SCIP field-reference, and Kafka source shapes. They are
-disabled in ordinary configuration and make no completeness or accuracy claim.
+The packs understand committed protobuf/gRPC and Thrift IDL, IDL embedded in
+generated Go (protoc-gen-go, thriftrw), generated gRPC, Apache Thrift and
+thriftrw/YARPC clients, SCIP field references, and Kafka topics. Each claim is
+limited to the source shapes its signed card names, and none claims
+completeness or accuracy.
+
+A repository is indexed whole or configured with one exact analysis unit. An
+optional `service_catalogs` entry can instead declare many services per
+repository as logical views over shared repository generations (`runtime:
+v3`, opt-in). A combined test on 2,031,604 files and 10,000 services converges
+on the release, and a one-file commit rewrites only the changed service; this
+is a measured test, not a supported scale or SLO. See the
+[roadmap](./docs/ROADMAP.md#next-two-million-owner-and-10000-service-convergence).
 
 ## Reading static evidence
 
@@ -81,10 +93,20 @@ answers identify focused-local evidence separately from repository-overlay
 callers. Immutable proof bundles retain their original certificate bytes;
 live answers use the current versioned certificate shape.
 
-## Five-minute local start
+## Install a release (Linux amd64)
+
+Download `phebs-vX.Y.Z-linux-amd64.tar.gz` and `SHA256SUMS` from the
+[latest release](https://github.com/bmeddeb/phebs/releases/latest), check the
+archive with `sha256sum -c SHA256SUMS`, and follow `INSTALL.md` inside it for
+layout, prerequisites, release ids, upgrade and rollback. The packaged
+`runtime/phebs` admits the signed packs with no `release_selection` block.
+
+## Five-minute local start from source
 
 Prerequisites: Git, Go 1.26+, Node 24+, and SurrealDB 3.0+. Exact tool versions
-are pinned in the repository.
+are pinned in the repository. A source build serves search, browsing, SCIP,
+history, auth, API, and MCP; the evidence packs stay dark without a signed
+release package.
 
 ```bash
 git clone https://github.com/bmeddeb/phebs.git
@@ -156,9 +178,12 @@ Architecture decisions live in the dated [PLAN.md](./PLAN.md) ledger.
 
 ## Evidence and safety posture
 
-The retained external Go/gRPC validation gate is `NOT_ESTABLISHED`. No Contract
-Atlas, Caller Map, Impact, Topics, proof-bundle, or coverage result
-establishes:
+Each signed pack ships with a retained validation artifact for its claim
+version, and each release passes `ci-static`, `ci-go` and `ci-race` on its
+exact commit plus a native run on Linux amd64. That is release evidence, not
+an accuracy result: the retained external Go/gRPC validation gate is
+`NOT_ESTABLISHED`. No Contract Atlas, Caller Map, Impact, Topics, proof-bundle,
+or coverage result establishes:
 
 - runtime use or complete caller coverage;
 - compatibility or migration completion;

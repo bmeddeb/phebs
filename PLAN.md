@@ -22,8 +22,10 @@ retrieved verbatim). Everything else carries the session's substance.
   are precious.
 - **Shipped core:** repository sync, search and browsing, SCIP, Git history,
   authentication, permissions, audit, OpenAPI, MCP, and backup/restore.
-- **Experimental annex:** Contract Atlas, Caller Map, Impact, Thrift fields,
-  and Kafka evidence remain default-dark or fixture-bound. T46.1 retires
+- **Evidence-pack annex:** Contract Atlas, Caller Map, Impact, field
+  references, Kafka and WIRE ship as sixteen signed pack records that the
+  Linux amd64 release package turns on by default since `v0.3.0` (T48.6);
+  source builds without signed records stay dark or fixture-bound. T46.1 retires
   Investigations and Change Workbench; PHEBS supplies evidence while Cortana
   owns change intent, investigation workflow, human dispositions, and decisions.
   The retained external validation result is
