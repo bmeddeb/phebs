@@ -68,7 +68,8 @@ func registerCallerMapTools(s *sdk.Server, opts Options) {
 		Cursor     string `json:"cursor,omitempty" jsonschema:"opaque continuation cursor returned by the preceding page"`
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "search_contract_operations",
+		Name:        "search_contract_operations",
+		Annotations: annotations(true),
 		Description: "Discover selectable contract declarations through the permission-scoped Contract Atlas. " +
 			"Returns the shared bounded catalog page, including full protocol, repository, declaration-lineage, " +
 			"and canonical-operation identities plus coverage and an opaque continuation cursor. Select rows with kind=operation.",
@@ -102,7 +103,8 @@ func registerCallerMapTools(s *sdk.Server, opts Options) {
 		Operation  string `json:"operation" jsonschema:"exact canonical operation /scope.Service/method returned by search_contract_operations"`
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "get_contract_operation",
+		Name:        "get_contract_operation",
+		Annotations: annotations(true),
 		Description: "Read one exact Contract Atlas operation selected by its complete protocol, repository, " +
 			"declaration-lineage, and canonical-operation identity. Returns request/response shapes, immutable " +
 			"declaration citations, adjacent relationship evidence, coverage, and the selected endpoint identity.",
@@ -157,7 +159,8 @@ func registerCallerMapTools(s *sdk.Server, opts Options) {
 		Cursor     string `json:"cursor,omitempty" jsonschema:"opaque continuation cursor returned by the preceding page"`
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "list_operation_callers",
+		Name:        "list_operation_callers",
+		Annotations: annotations(true),
 		Description: "Page the exact declaration-proven Caller Map for one selected endpoint. Returns every " +
 			"shared-service row verbatim with source citation, unit-attribution ambiguity, extractor abstention, " +
 			"complete-generation state, exact-or-unavailable total state, applied filters, caveat, and " +
@@ -198,7 +201,8 @@ func registerCallerMapTools(s *sdk.Server, opts Options) {
 		Citation string `json:"citation" jsonschema:"opaque exact-range citation returned by list_operation_callers"`
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "read_operation_caller_citation",
+		Name:        "read_operation_caller_citation",
+		Annotations: annotations(true),
 		Description: "Read only the immutable byte range named by one repository-overlay Caller Map citation. " +
 			"The shared service rechecks repository authorization, full caller generation identity, publication " +
 			"revision, record position, commit/path object identity, and blob digest. It grants no tree, directory, " +

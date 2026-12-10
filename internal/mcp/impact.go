@@ -47,7 +47,7 @@ func registerOperationImpactTool(server *sdk.Server, opts Options) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        "build_operation_impact_report",
 		Description: "Inspect one exact protobuf endpoint's paged static Caller Map evidence, source authority and unchanged resolution/unit uncertainty. Does not establish runtime impact, completeness, absence, migration completion or retirement safety. Field/change/implementation/WIRE/matching/saved shapes remain unavailable. Read citations through read_operation_caller_citation.",
-		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(bool)},
+		Annotations: annotations(true),
 		OutputSchema: topLevelOutputSchema([]string{"schema_version", "shape", "caller_page", "conclusion", "unavailable_sections"}, map[string]any{
 			"schema_version": map[string]any{"type": "string", "const": api.OperationImpactSchemaVersion},
 			"shape":          map[string]any{"type": "string", "const": "operation_callers"},

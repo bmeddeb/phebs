@@ -21297,3 +21297,40 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     publication, lock, cache or child change. In the kit, each container
     start runs one shell and one `rm -f` before `exec`, and each Pod start
     runs one init container fewer.
+  - **Every MCP tool advertises explicit annotations (2026-12-10).** The
+    MED-386 read-only discovery repair (2026-10-27) fixed `search_code` and
+    `read_file`, but the remaining 29 registrations left `Annotations` nil,
+    so read-only admission gates still refused 27 pure reads and could not
+    distinguish the eight bundle-persisting tools from destructive writes.
+    - **Decision.** All 31 tools declare explicit annotations through one
+      `annotations(readOnly bool)` helper. Twenty-three pure reads set
+      `readOnlyHint: true` so read-only clients admit them from `tools/list`
+      without per-call approval. Eight tools persist one immutable proof
+      bundle per call (`find_operation_consumers`,
+      `find_proto_field_references`, `find_field_references`,
+      `find_kafka_topic_usage`, `get_extraction_coverage`,
+      `check_contract_compatibility`, `check_wire_compatibility`,
+      `list_kafka_topics`) and keep the protocol's `readOnlyHint: false`
+      default, replacing the list_kafka_topics source comment with the same
+      convention as their wire declaration. Every tool pins
+      `destructiveHint: false` (all writes are additive, never destructive)
+      and `openWorldHint: false` (the tool domain is closed and
+      permission-scoped), overriding the protocol defaults of true. The
+      bundle-writing tools do not claim `idempotentHint`: re-running at a
+      grown index mints a new content address, so repeats are not no-ops.
+    - **Rejected alternative.** Relying on protocol defaults was not viable:
+      `readOnlyHint` defaults to false, so any omitted annotation reads as a
+      mutating tool and keeps read-only clients in the approval path; the
+      hints are declarative only and still pass through the same
+      authentication, visibility, indexed-revision, and output-bound checks.
+    - **Guard test.** `annotations_test.go` registers every tool through the
+      fixture server, classifies all 31 by name, and fails on an unclassified
+      tool, a missing classification, an unpinated hint, or a wire object
+      whose `destructiveHint`/`openWorldHint` keys are absent.
+    - **Not decided here.** Human-readable annotation titles stay unset (the
+      descriptions already carry the authority framing), and per-tool
+      `idempotentHint` claims stay open until a caller need appears.
+    - **Steady-state cost.** None at runtime: annotations are static structs
+      built once per registration and serialized inside the existing
+      `tools/list` response. No new reads, writes, locks, children, timers,
+      or schema.

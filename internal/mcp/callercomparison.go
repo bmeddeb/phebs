@@ -47,7 +47,8 @@ func registerCallerComparisonTool(s *sdk.Server, opts Options) {
 		Cursor                string `json:"cursor,omitempty" jsonschema:"opaque continuation cursor returned by the preceding page"`
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "compare_operation_callers",
+		Name:        "compare_operation_callers",
+		Annotations: annotations(true),
 		Description: "Compare two exact Contract Atlas endpoint identities through two jointly fenced, authorized " +
 			"repository-overlay caller generations. Pages occurrence- or unit-level old_only_evidence, " +
 			"both_evidence, new_only_evidence, and unresolved classifications with bounded immutable-range " +

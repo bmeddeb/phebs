@@ -44,10 +44,9 @@ func registerTopicInventoryTools(server *sdk.Server, opts Options) {
 	type listInput struct {
 		PageSize int `json:"page_size,omitempty" jsonschema:"rows returned, default 50, cap 100"`
 	}
-	// No ReadOnlyHint: composing an inventory persists one immutable proof
-	// bundle, exactly as the other proof-bundle-creating tools do.
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        "list_kafka_topics",
+		Annotations: annotations(false),
 		Description: "Compose the source-spelled Kafka topic inventory across the admitted producer and consumer planes and return its first page. This answers which topics exist in scope, which find_kafka_topic_usage cannot because that tool needs a spelling you already know. Each plane is reported separately with its own publication, coverage and quality state: unavailable means no admitted recipe publishes that plane, unpublished means nothing has published it yet, and only a served plane's zero is a measured zero. Rows cite exact assertion identities and the pinned evidence commit, never a mutable HEAD link, and carry no per-site spans — read one spelling with find_kafka_topic_usage for those. The result is a page of one immutable content-addressed inventory, so a clipped scan or a clipped row list is named in truncated and the counts are then lower bounds. A topic is a source spelling with no cluster, environment or runtime identity, and an absent topic is not proven absent.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, input listInput) (*sdk.CallToolResult, api.TopicInventoryReport, error) {
 		envelope, err := opts.TopicInventory.ListKafkaTopics(ctx)
@@ -68,7 +67,7 @@ func registerTopicInventoryTools(server *sdk.Server, opts Options) {
 	}
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        "read_topic_inventory",
-		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(bool)},
+		Annotations: annotations(true),
 		Description: "Read one page of an already-composed immutable Kafka topic inventory. Re-authorizes every repository the bundle cites and re-verifies its canonical bytes on each call, so losing access to a cited repository returns not-found rather than its rows, and a cursor minted for another inventory is refused. Paging re-reads the persisted bundle and never rescans the corpus. The plane states, unresolved census, coverage certificate and caveat repeat exactly, so a later page cannot quietly drop an unavailable or unpublished plane's qualification. A topic remains a source spelling with no cluster, environment or runtime identity, rows cite exact assertion identities rather than per-site spans, and an absent topic is not proven absent.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, input pageInput) (*sdk.CallToolResult, api.TopicInventoryReport, error) {
 		report, err := opts.TopicInventory.BuildTopicInventory(ctx, input.BundleID, input.PageSize, input.Cursor)
