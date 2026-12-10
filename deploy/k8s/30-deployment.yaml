@@ -44,7 +44,7 @@ spec:
         # ConfigMap changes only take effect after a Pod restart
         # (kubectl -n phebs rollout restart deploy/phebs).
         - name: copy-config
-          image: your-registry.example.com/phebs:0.3.5
+          image: phebs
           imagePullPolicy: IfNotPresent
           command: ["sh", "-c", "install -m 0600 /src-phebs/phebs.yaml /etc/phebs/phebs.yaml"]
           securityContext:
@@ -58,37 +58,33 @@ spec:
               readOnly: true
             - name: config-copy
               mountPath: /etc/phebs
-        # phebs maintains /data/.surreal-runtime.json (recording the SurrealDB
-        # child PID) to keep two instances from sharing one data directory.
-        # The file can survive Pod deletion, and with per-Pod PID namespaces
-        # the stale PID may happen to match a live process in the new Pod, so
-        # phebs misreads "another live server owns the data directory" and
-        # crash-loops. Remove the leftover before the main container starts.
-        # Safety rests on all three of these holding — miss none:
-        #   replicas fixed at 1, update strategy Recreate, PVC is RWO —
-        #   the old Pod is guaranteed to have fully terminated.
-        # If you ever move to multiple replicas or RollingUpdate, remove this
-        # cleanup first.
-        # (The SurrealDB engine's own file lock remains the last line of
-        # defense against concurrent opens; this only removes the rendezvous
-        # file.)
-        - name: clear-stale-runtime
-          image: your-registry.example.com/phebs:0.3.5
-          imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "rm -f /data/.surreal-runtime.json"]
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
-          volumeMounts:
-            - name: data
-              mountPath: /data
       containers:
         - name: phebs
-          image: your-registry.example.com/phebs:0.3.5
+          # "phebs" is a placeholder: k8s/kustomization.yaml (images:) rewrites
+          # it to your registry and tag. Apply the kit with kubectl apply -k.
+          image: phebs
           # If your registry needs authentication, add imagePullSecrets.
           imagePullPolicy: IfNotPresent
+          # Remove a stale /data/.surreal-runtime.json on every container
+          # start, then exec phebs so it stays PID 1 and gets SIGTERM directly.
+          # phebs records the SurrealDB child PID in that file to keep two
+          # servers off one data directory, and treats the owner as alive if
+          # that PID exists. After an unclean exit (OOMKill, or SIGKILL past
+          # the grace period) the file survives, and in the restarted
+          # container's fresh PID namespace the old PID can belong to a live
+          # process: phebs refuses with "another live server owns the data
+          # directory" and crash-loops. This lives here, not in an init
+          # container, because init containers do not re-run when only the
+          # container restarts.
+          # Safe only while all three hold: replicas fixed at 1, update
+          # strategy Recreate, and a ReadWriteOnce volume, so no other phebs
+          # can be using /data. Change any of them and remove the rm first.
+          # SurrealKV's own file lock stays the last line of defense against
+          # concurrent opens. Temporary until PHEBS-65 (PLAN.md, 2026-12-10).
+          command:
+            - sh
+            - -c
+            - rm -f /data/.surreal-runtime.json && exec /opt/phebs/runtime/phebs serve -config /etc/phebs/phebs.yaml
           ports:
             - name: http
               containerPort: 3070
@@ -97,18 +93,21 @@ spec:
             # the ConfigMap. Create them with:
             #   kubectl -n phebs create secret generic phebs-git-auth \
             #     --from-literal=username=<user> --from-literal=password=<password-or-token>
-            # The whole block can be dropped when every indexed repository is
-            # publicly reachable.
+            # Both references are optional, so the Pod starts without the
+            # Secret. If the ConfigMap uses ${GIT_HTTP_*} while the Secret is
+            # missing, phebs refuses to start and names the unset variable.
             - name: GIT_HTTP_USERNAME
               valueFrom:
                 secretKeyRef:
                   name: phebs-git-auth
                   key: username
+                  optional: true
             - name: GIT_HTTP_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: phebs-git-auth
                   key: password
+                  optional: true
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

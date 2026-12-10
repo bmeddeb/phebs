@@ -3,7 +3,10 @@
 # linux/amd64 only — the official releases currently publish only that
 # architecture:
 #
-#   docker build --platform linux/amd64 -t phebs:0.3.5 .
+#   docker build --platform linux/amd64 \
+#     --build-arg PHEBS_VERSION=<version, e.g. 0.3.27> \
+#     --build-arg PHEBS_SHA256=<its linux-amd64 line in SHA256SUMS> \
+#     -t phebs:<version> .
 
 # ---------------------------------------------------------------------------
 # Stage 1: download and verify both release archives.
@@ -14,14 +17,20 @@
 # ---------------------------------------------------------------------------
 FROM debian:bookworm-slim AS fetch
 
-# When bumping the version, change the version and the checksum together.
-# The phebs checksum comes from SHA256SUMS on the release page;
-# the SurrealDB checksum comes from .surrealdb-linux-amd64.sha256 at the
-# repository root.
-ARG PHEBS_VERSION=0.3.5
-ARG PHEBS_SHA256=165a2f43e8418ec4e7b18524598dedef185424dfdb3c8edc2255dceb87712a6e
+# PHEBS_VERSION and PHEBS_SHA256 have no defaults: pass both for the release
+# you build. The checksum is the phebs-v<version>-linux-amd64.tar.gz line of
+# SHA256SUMS on that release page. The build stops if either is missing, so an
+# image never falls back to an old release whose signed packs have expired.
+# The SurrealDB defaults track .surrealdb-version and
+# .surrealdb-linux-amd64.sha256 at the repository root; change them together
+# when the repository bumps its pin.
+ARG PHEBS_VERSION
+ARG PHEBS_SHA256
 ARG SURREALDB_VERSION=3.2.0
 ARG SURREALDB_SHA256=9c0a9ae29444f3b144a1261fc923116b0e10a3cbadc478cabc9009b3beb9bb3a
+
+RUN test -n "${PHEBS_VERSION}" && test -n "${PHEBS_SHA256}" \
+ || { echo 'pass --build-arg PHEBS_VERSION=<version> --build-arg PHEBS_SHA256=<sha256>' >&2; exit 1; }
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends aria2 ca-certificates \

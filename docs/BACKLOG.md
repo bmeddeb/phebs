@@ -20693,6 +20693,32 @@ retention widens to improve a number. The ticket also carries the
 operator-side release-script fix: `INSTALL.md` adaptation must fail the
 release when a substitution does not land.
 
+*PHEBS-65 (2026-12-10, found reviewing PR #195, Kite Backlog):* a stale
+`.surreal-runtime.json` blocks startup when its PID is reused. phebs treats
+the data-directory owner as alive when `kill(pid, 0)` succeeds on the
+recorded SurrealDB child PID, so after an unclean exit a container restart
+in a fresh PID namespace can refuse with "another live server owns the data
+directory" and crash-loop. Proposed fix: a never-unlinked owner lock held
+for the server's lifetime (the `acquireChildPassLock` gofrs/flock pattern).
+Acceptance: a descriptor carrying the test process's own PID with no lock
+holder no longer blocks startup; a second server against a live data
+directory still refuses and simultaneous first starts admit one; backup and
+the generation chunk reader still find a live server and reject a dead one;
+a dated PLAN ADR settles whether an untrusted descriptor still blocks and
+carries the cost pass; after release the `deploy/` kit drops its `rm`
+workaround. Linux track (`internal/`).
+
+*PHEBS-66 (2026-12-10, PR #195 follow-up, Kite Backlog):* the merged
+`deploy/` kit fails a fresh install (required Secret references) and ships
+an insecure default (NodePort with `cookie_secure: false`) until its
+follow-up fixes land; see the 2026-12-10 PHEBS-66 entry in `PLAN.md`.
+Acceptance: the fixes land on a ticket branch with that entry and
+`make docs-check` passes; `shellcheck deploy/verify.sh` is clean; on a
+cluster, a fresh `kubectl apply -k deploy/k8s` without the Secret reaches
+Ready, `verify.sh` with `EXPECT_VERSION`, `WAIT_REPO=github.com/sourcegraph/zoekt`
+and `Q` passes over the port-forward, a SIGKILL of PID 1 restarts without a
+crash loop, and the README backup lands off the volume.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
@@ -25000,6 +25026,11 @@ SCIM provisioning, multi-org RBAC / seats, and a built-in chat app —
 phebs stays **MCP-first** (agents bring their own chat) and **single-tenant**.
 Kubernetes/Helm waits for the P6 fleet profile. Anonymous-access and
 entitlement gating are deleted outright (config bool, no license backend).
+
+*2026-12-10:* the community `deploy/` kit (PR #195) is an optional
+single-replica Kubernetes recipe for the standalone profile. It is not an
+official image or P6 fleet packaging, which this non-goal still covers. See
+the 2026-12-10 entry in `PLAN.md`.
 
 ---
 

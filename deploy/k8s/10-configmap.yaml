@@ -18,15 +18,17 @@ data:
       data_dir: "/data"
 
     auth:
-      # Must be false for direct plaintext-HTTP access through a NodePort,
-      # otherwise session cookies carrying the Secure flag cannot log in from
-      # a non-HTTPS page. The cost: session cookies and API keys travel in
-      # cleartext — do not expose that port beyond a trusted network.
-      # If you switch to port-forward or a TLS-terminating ingress, set this
-      # back to true.
-      cookie_secure: false
-      # Leave empty when reaching the Service directly (no reverse proxy in
-      # front); login rate limits are then counted per client IP.
+      # cookie_secure stays at its default (true), so session cookies carry
+      # the Secure flag. Browsers and curl accept them over kubectl
+      # port-forward to http://127.0.0.1 and behind a TLS-terminating ingress.
+      # Only for the opt-in plaintext NodePort (see "Access" in the README),
+      # add
+      #   cookie_secure: false
+      # and accept that session cookies and API keys then cross the network
+      # in cleartext.
+      # CIDRs of reverse-proxy hops; leave empty without one. Behind an
+      # ingress, list the ingress controller's pod CIDR so X-Forwarded-For is
+      # honored and login rate limits count real client IPs.
       trusted_proxies: []
       # With no bootstrap_user/OIDC configured, the first phebs start prints a
       # one-time first-run setup token in the logs; paste it into the first-run
