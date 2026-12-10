@@ -21240,3 +21240,60 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     revision moves 41 → 46 → 50 across the three epochs instead of
     tracking the service count. The cold epoch still changes 10,000 rows,
     the expected first reconcile after upgrade.
+- **2026-12-10 — PHEBS-66: community Kubernetes deployment kit (PR #195) accepted with follow-up fixes (Ben merged PR #195: "apply the followup fixes").**
+  pengzuyu's PR #195 added `deploy/`: a two-stage Dockerfile over the
+  official release archives, five manifests and `verify.sh`. The
+  contributor recorded it in the 2026-11-24 row of the §5 decision log. Ben
+  merged it on 2026-12-10. This entry is Ben's decision and governs where
+  the two differ; the row stays as history.
+  - **Decision.** `deploy/` is an optional, community-maintained recipe for
+    running the single-replica standalone profile on Kubernetes. It is not
+    an official image, a published manifest, a support commitment or a
+    scale claim. The `docs/BACKLOG.md` non-goal and the `docs/ROADMAP.md` P6
+    packaging item still cover official images and fleet packaging; dated
+    notes beside both say so. P6 stays unscheduled.
+  - **Follow-up fixes (same change).**
+    - The git-credential `secretKeyRef`s are `optional`, so applying the kit
+      without the `phebs-git-auth` Secret no longer stops the Pod in
+      `CreateContainerConfigError`.
+    - The stale `.surreal-runtime.json` removal moved from an init container
+      into the main container's command (`rm -f … && exec phebs serve …`).
+      Init containers do not re-run when only the container restarts, so an
+      OOMKill left the file and the container crash-looped. The safety
+      conditions are unchanged: one replica, `Recreate`, a ReadWriteOnce
+      volume.
+    - The Service is `ClusterIP` and `auth.cookie_secure` stays at its
+      default `true`; access is `kubectl port-forward` or a TLS ingress.
+      Plaintext NodePort is a documented opt-in that needs
+      `cookie_secure: false`. curl 7.81 was checked to store and send a
+      Secure cookie over `http://127.0.0.1`, so `verify.sh` still logs in.
+    - The image is named once, in `deploy/k8s/kustomization.yaml`, and the
+      kit is applied with `kubectl apply -k`. The Dockerfile has no default
+      `PHEBS_VERSION`/`PHEBS_SHA256` and refuses to build without them, so no
+      image falls back to v0.3.5, whose signed packs expire 2027-01-10 to
+      2027-01-16. Examples use v0.3.27; its checksum was read from that
+      release's `SHA256SUMS`. `verify.sh` checks the version only when
+      `EXPECT_VERSION` is set.
+    - README: backup writes a new directory and is copied off the volume;
+      `WAIT_REPO` takes the full repository name
+      (`github.com/sourcegraph/zoekt`, from the sync name derivation); an
+      upgrade follows the release's `INSTALL.md` notes after a backup
+      instead of promising no migration; Buf WIRE is dark because the image
+      has no `bwrap`.
+  - **Open follow-up: PHEBS-65 (Kite Backlog).** phebs judges the data-directory
+    owner alive by `kill(pid, 0)` on the PID in `.surreal-runtime.json`
+    (`internal/store/signal_unix.go`, used by `checkLocalRuntimeAvailable`
+    and `PublishLocalRuntime` in `internal/store/child.go` and by the local
+    generation chunk reader in `internal/store/generation_schedule.go`). In a
+    fresh PID namespace a stale PID can match a live process, so a
+    containerized restart after an unclean exit refuses to start. Proposed
+    fix: a never-unlinked owner lock held for the server's lifetime, the
+    same kernel-released `gofrs/flock` pattern as `acquireChildPassLock`.
+    Once that ships, the kit's `rm` goes away.
+  - **Not established.** The follow-up manifests were checked statically
+    (YAML parse, script syntax) and not re-run on a cluster. The
+    contributor's 3-node run covered the kit as submitted.
+  - **Steady-state cost.** No phebs code, schema, request, sync,
+    publication, lock, cache or child change. In the kit, each container
+    start runs one shell and one `rm -f` before `exec`, and each Pod start
+    runs one init container fewer.

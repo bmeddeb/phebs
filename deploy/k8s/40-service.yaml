@@ -1,8 +1,9 @@
-# Direct NodePort access: http://<any-node-ip>:30700.
-# The NodePort range is 30000-32767; 30700 mirrors phebs' default port 3070 —
-# check for collisions with other NodePorts before changing it.
-# With plaintext HTTP access through the NodePort, auth.cookie_secure in the
-# ConfigMap must be false.
+# Cluster-internal by default. Reach the UI with
+#   kubectl -n phebs port-forward svc/phebs 3070:80   # http://127.0.0.1:3070
+# or put a TLS-terminating ingress in front of port 80.
+# Plaintext NodePort access is an opt-in for trusted networks only: set
+# type: NodePort, add nodePort: 30700 under the port (range 30000-32767), and
+# set auth.cookie_secure: false in the ConfigMap (see "Access" in the README).
 apiVersion: v1
 kind: Service
 metadata:
@@ -11,11 +12,10 @@ metadata:
   labels:
     app: phebs
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: phebs
   ports:
     - name: http
       port: 80
       targetPort: http
-      nodePort: 30700

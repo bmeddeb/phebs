@@ -11,8 +11,10 @@
 #   ADMIN_EMAIL    admin email, default admin@example.com
 #   ADMIN_PASSWORD admin password; when unset only /api/health is checked
 #                  (all post-login checks are skipped)
-#   WAIT_REPO      wait for this repository name to finish indexing
-#                  (not waited for by default)
+#   EXPECT_VERSION fail unless /api/version reports exactly this, e.g. v0.3.27
+#                  (when unset the version is printed, not checked)
+#   WAIT_REPO      wait for this full repository name to finish indexing,
+#                  e.g. github.com/sourcegraph/zoekt (not waited for by default)
 #   WAIT_SECONDS   how long to wait at most, default 300
 #   Q              additionally run one search and print match counts
 set -euo pipefail
@@ -21,7 +23,7 @@ NS="${NS:-phebs}"
 PORT="${PORT:-13070}"
 BASE="http://127.0.0.1:${PORT}"
 ADMIN_EMAIL="${ADMIN_EMAIL:-admin@example.com}"
-EXPECT_VERSION="${EXPECT_VERSION:-v0.3.5}"
+EXPECT_VERSION="${EXPECT_VERSION:-}"
 WAIT_REPO="${WAIT_REPO:-}"
 WAIT_SECONDS="${WAIT_SECONDS:-300}"
 Q="${Q:-}"
@@ -58,13 +60,16 @@ jq -n --arg email "$ADMIN_EMAIL" --arg password "$password" '{email: $email, pas
   | curl -fsS -m 60 -c "$jar" -o /dev/null -H 'Content-Type: application/json' --data-binary @- \
       "${BASE}/api/auth/login" || fail "login failed"
 step "login: ok (${ADMIN_EMAIL})"
-# With cookie_secure false (plaintext HTTP access) the cookie jar works as-is.
+# curl stores and sends the Secure session cookie over http://127.0.0.1 (the
+# port-forward), so the cookie jar works with the default cookie_secure: true.
 api() { curl -fsS -m 60 -b "$jar" "$@"; }
 
 version_json=$(api "${BASE}/api/version")
-echo "$version_json" | jq -e --arg v "$EXPECT_VERSION" '.version == $v' >/dev/null \
-  || fail "version is not ${EXPECT_VERSION}: ${version_json}"
-step "version: $(echo "$version_json" | jq -r '.version'); evidence-pack capabilities: $(echo "$version_json" | jq '.capabilities | length') items: $(echo "$version_json" | jq -r '.capabilities | join(", ")')"
+if [ -n "$EXPECT_VERSION" ]; then
+  echo "$version_json" | jq -e --arg v "$EXPECT_VERSION" '.version == $v' >/dev/null \
+    || fail "version is not ${EXPECT_VERSION}: ${version_json}"
+fi
+step "version: $(echo "$version_json" | jq -r '.version'); evidence-pack capabilities: $(echo "$version_json" | jq '(.capabilities // []) | length') items: $(echo "$version_json" | jq -r '(.capabilities // []) | join(", ")')"
 
 repo_state() {
   api "${BASE}/api/repo-status" | jq -r --arg r "$1" '

@@ -6308,6 +6308,10 @@ distributed ownership. It remains unscheduled:
 
 Standalone remains the supported development and small-deployment profile.
 
+*2026-12-10:* `deploy/` (PR #195) is a community single-replica Kubernetes
+recipe for this standalone profile. It is not the P6 packaging item above, and
+no official image is published.
+
 ## Deliberate non-goals
 
 - cloning an Ask/chat product; phebs stays MCP-first;
