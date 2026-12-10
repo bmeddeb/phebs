@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/gofrs/flock"
 )
 
 func TestValidateSurrealVersionTokenAcceptsStable3xAndBuildMetadata(t *testing.T) {
@@ -213,6 +217,218 @@ func TestLocalRuntimeDescriptorRefusesCorruptPredecessor(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "{}\n" {
 		t.Fatalf("corrupt predecessor was overwritten: %q, %v", data, err)
+	}
+}
+
+// testLocalRuntime returns a valid descriptor whose token repeats fill.
+func testLocalRuntime(pid int, fill string) LocalRuntime {
+	return LocalRuntime{
+		Schema: localRuntimeSchema, Token: strings.Repeat(fill, 32), PID: pid,
+		Endpoint: "ws://127.0.0.1:32123", Pass: strings.Repeat("d", 64), ConfigSHA256: "sha256:" + strings.Repeat("c", 64),
+		Surreal: SurrealIdentity{
+			Path: "/private/test/surreal", Version: "3.2.0", SHA256: "sha256:" + strings.Repeat("b", 64),
+		},
+	}
+}
+
+// writeTestLocalRuntime leaves runtime behind as a predecessor's descriptor.
+func writeTestLocalRuntime(t *testing.T, dataDir string, runtime LocalRuntime) {
+	t.Helper()
+	encoded, err := json.Marshal(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, localRuntimeName), append(encoded, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLocalRuntimeOwnerLockDecidesLiveness pins PHEBS-65: the kernel-held
+// owner lock, not a recorded PID, decides whether a live server owns the data
+// directory. os.Getpid() stands in for a PID that a fresh PID namespace reused
+// for an unrelated live process after an unclean exit.
+func TestLocalRuntimeOwnerLockDecidesLiveness(t *testing.T) {
+	descriptor := func(dataDir string) string { return filepath.Join(dataDir, localRuntimeName) }
+
+	t.Run("free lock reclaims a descriptor whose PID is live", func(t *testing.T) {
+		dataDir := t.TempDir()
+		writeTestLocalRuntime(t, dataDir, testLocalRuntime(os.Getpid(), "a"))
+		owner, err := claimLocalRuntimeOwner(dataDir)
+		if !ownerLockProvesChildGone {
+			owner.release()
+			if !errors.Is(err, errLocalRuntimeOwned) {
+				t.Fatalf("claim = %v, want the recorded child PID to decide", err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer owner.release()
+		if _, err := os.Lstat(descriptor(dataDir)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("stale descriptor survived the claim: %v", err)
+		}
+		next := testLocalRuntime(os.Getpid(), "e")
+		remove, err := publishLocalRuntime(owner, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ReadLocalRuntime(dataDir); err != nil || got != next {
+			t.Fatalf("published runtime = %+v, %v", got, err)
+		}
+		remove()
+		if _, err := os.Lstat(descriptor(dataDir)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("descriptor survived cleanup: %v", err)
+		}
+	})
+
+	t.Run("held lock refuses a second owner and keeps its descriptor", func(t *testing.T) {
+		dataDir := t.TempDir()
+		first, err := claimLocalRuntimeOwner(dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer first.release()
+		runtime := testLocalRuntime(os.Getpid(), "a")
+		remove, err := publishLocalRuntime(first, runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer remove()
+		second, err := claimLocalRuntimeOwner(dataDir)
+		if !errors.Is(err, errLocalRuntimeOwned) {
+			second.release()
+			t.Fatalf("second claim = %v", err)
+		}
+		if got, err := ReadLocalRuntime(dataDir); err != nil || got != runtime {
+			t.Fatalf("live descriptor after refused claim = %+v, %v", got, err)
+		}
+	})
+
+	t.Run("release admits the next owner and keeps the lock file", func(t *testing.T) {
+		dataDir := t.TempDir()
+		owner, err := claimLocalRuntimeOwner(dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner.release()
+		owner.release()
+		info, err := os.Lstat(filepath.Join(dataDir, localRuntimeLockName))
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+			t.Fatalf("owner lock file after release = %v, %v", info, err)
+		}
+		next, err := claimLocalRuntimeOwner(dataDir)
+		if err != nil {
+			t.Fatalf("claim after release = %v", err)
+		}
+		next.release()
+	})
+
+	t.Run("simultaneous claims admit exactly one", func(t *testing.T) {
+		dataDir := t.TempDir()
+		const contenders = 16
+		start := make(chan struct{})
+		owners := make(chan *localRuntimeOwner, contenders)
+		failures := make(chan error, contenders)
+		var wg sync.WaitGroup
+		for range contenders {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				owner, err := claimLocalRuntimeOwner(dataDir)
+				switch {
+				case err == nil:
+					owners <- owner
+				case !errors.Is(err, errLocalRuntimeOwned):
+					failures <- err
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(owners)
+		close(failures)
+		won := 0
+		for owner := range owners {
+			won++
+			owner.release()
+		}
+		for err := range failures {
+			t.Errorf("unexpected claim error: %v", err)
+		}
+		if won != 1 {
+			t.Fatalf("%d of %d simultaneous claims succeeded", won, contenders)
+		}
+	})
+
+	t.Run("untrusted descriptor blocks and releases the lock", func(t *testing.T) {
+		dataDir := t.TempDir()
+		if err := os.WriteFile(descriptor(dataDir), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		owner, err := claimLocalRuntimeOwner(dataDir)
+		if err == nil || !strings.Contains(err.Error(), "cannot be trusted") {
+			owner.release()
+			t.Fatalf("claim over an untrusted descriptor = %v", err)
+		}
+		if data, err := os.ReadFile(descriptor(dataDir)); err != nil || string(data) != "{}\n" {
+			t.Fatalf("untrusted descriptor was changed: %q, %v", data, err)
+		}
+		probe := flock.New(filepath.Join(dataDir, localRuntimeLockName))
+		locked, err := probe.TryLock()
+		if err != nil || !locked {
+			t.Fatalf("refused claim kept the owner lock: locked=%v, %v", locked, err)
+		}
+		_ = probe.Close()
+	})
+}
+
+// TestOpenLocalReclaimsDescriptorWhosePIDWasReused is the PHEBS-65 server path:
+// a restarted container finds its predecessor's descriptor naming a PID that
+// is live again, starts anyway, refuses a second server while running, and
+// lets the next server start once it has stopped.
+func TestOpenLocalReclaimsDescriptorWhosePIDWasReused(t *testing.T) {
+	if _, err := exec.LookPath("surreal"); err != nil {
+		t.Skip("surreal binary not installed")
+	}
+	if !ownerLockProvesChildGone {
+		t.Skip("without a parent-death binding the recorded child PID still decides")
+	}
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	stale := testLocalRuntime(os.Getpid(), "a")
+	writeTestLocalRuntime(t, dataDir, stale)
+	s, err := OpenLocalMemory(ctx, dataDir)
+	if err != nil {
+		t.Fatalf("OpenLocalMemory over a stale descriptor: %v", err)
+	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			_ = s.Close(context.Background())
+		}
+	})
+	live, err := ReadLocalRuntime(dataDir)
+	if err != nil || live.Token == stale.Token || live.PID == stale.PID {
+		t.Fatalf("published runtime = %+v, %v", live, err)
+	}
+	second, err := OpenLocalMemory(ctx, dataDir)
+	ownTestStore(t, second)
+	if !errors.Is(err, errLocalRuntimeOwned) {
+		t.Fatalf("second server against a live data directory = %v", err)
+	}
+	closed = true
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dataDir, localRuntimeName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("descriptor survived Close: %v", err)
+	}
+	next, err := OpenLocalMemory(ctx, dataDir)
+	ownTestStore(t, next)
+	if err != nil {
+		t.Fatalf("server after the previous one stopped: %v", err)
 	}
 }
 

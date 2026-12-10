@@ -27,6 +27,10 @@ type localEngine struct {
 	// release frees the thread that started the child; call it only after Wait
 	// has joined the child, because on Linux that thread's exit kills the child.
 	release func()
+	// releaseOwner frees the data directory's owner lock (PHEBS-65). It runs
+	// only after the child has been joined, so no successor can start a child
+	// against the same data directory while this one may still be running.
+	releaseOwner func()
 }
 
 func (engine *localEngine) stop() {
@@ -60,6 +64,9 @@ func (engine *localEngine) stopLocked() {
 	case <-time.After(localEngineStopTimeout):
 		_ = engine.process.Kill()
 		<-done
+	}
+	if engine.releaseOwner != nil {
+		engine.releaseOwner()
 	}
 }
 

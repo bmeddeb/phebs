@@ -69,19 +69,22 @@ func V21OpenLocalSDKTest(ctx context.Context, dir string) (_ *Surreal, _ func(co
 		_ = client.Close(context.Background())
 		return nil, nil, err
 	}
-	if err := checkLocalRuntimeAvailable(dir); err != nil {
+	runtimeOwner, err := claimLocalRuntimeOwner(dir)
+	if err != nil {
 		return nil, nil, err
 	}
 	runtime, engine, err := startOwnedEngine(ctx, "surrealkv:"+filepath.Join(dir, "db"))
 	if err != nil {
+		runtimeOwner.release()
 		return nil, nil, err
 	}
+	engine.releaseOwner = runtimeOwner.release
 	state, err = openLocalRootWithOwner(ctx, runtime, owner)
 	if err != nil {
 		engine.stop()
 		return nil, nil, err
 	}
-	remove, err := PublishLocalRuntime(dir, runtime)
+	remove, err := publishLocalRuntime(runtimeOwner, runtime)
 	if err != nil {
 		_ = state.db.Close(context.Background())
 		engine.stop()

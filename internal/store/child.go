@@ -944,9 +944,116 @@ func StartLocalImportWithMeasurement(ctx context.Context, dataDir string, owner 
 	return runtime, engine.stop, guard, nil
 }
 
-// PublishLocalRuntime makes a healthy, schema-ready child discoverable to a
-// concurrent backup command and returns an ownership-safe cleanup function.
+// localRuntimeLockName is the stable per-data-directory owner lock. A server
+// holds it exclusively from before its database child starts until that child
+// has exited, so the kernel, not a recorded PID, decides whether a live owner
+// exists (PHEBS-65). Like childPassLockName, the file is created once and
+// never unlinked: unlinking and recreating it would let two servers hold locks
+// on different inodes at the same time.
+const localRuntimeLockName = ".surreal-runtime.lock"
+
+var errLocalRuntimeOwned = errors.New("another live server owns the data directory")
+
+// localRuntimeOwner is this process's held owner lock for one data directory.
+type localRuntimeOwner struct {
+	dataDir string
+	lock    *flock.Flock
+	once    sync.Once
+}
+
+// claimLocalRuntimeOwner takes dataDir's owner lock without waiting and
+// classifies the descriptor a previous owner may have left. A lock held
+// elsewhere is a live owner. With the lock taken, a valid predecessor
+// descriptor is stale and is removed whatever PID it records, because a fresh
+// PID namespace can reuse that PID for an unrelated live process. Where the
+// database child can outlive its owner (see ownerLockProvesChildGone), the
+// recorded child PID still decides. A descriptor that cannot be trusted keeps
+// blocking startup until an operator inspects it. SurrealKV's own file locking
+// remains the final fence against concurrent opens of db/.
+func claimLocalRuntimeOwner(dataDir string) (_ *localRuntimeOwner, retErr error) {
+	lock := flock.New(filepath.Join(dataDir, localRuntimeLockName), flock.SetPermissions(0o600))
+	locked, err := lock.TryLock()
+	if err != nil {
+		_ = lock.Close()
+		return nil, fmt.Errorf("acquire local runtime owner lock: %w", err)
+	}
+	if !locked {
+		_ = lock.Close()
+		return nil, errLocalRuntimeOwned
+	}
+	owner := &localRuntimeOwner{dataDir: dataDir, lock: lock}
+	defer func() {
+		if retErr != nil {
+			owner.release()
+		}
+	}()
+	path := filepath.Join(dataDir, localRuntimeName)
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return owner, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect local runtime: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("existing local runtime descriptor is not a regular file")
+	}
+	previous, err := ReadLocalRuntime(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("existing local runtime descriptor cannot be trusted: %w", err)
+	}
+	if !ownerLockProvesChildGone && processAlive(previous.PID) {
+		return nil, errLocalRuntimeOwned
+	}
+	if err := os.Remove(path); err != nil {
+		return nil, fmt.Errorf("remove stale local runtime: %w", err)
+	}
+	return owner, nil
+}
+
+// release frees the owner lock. It is idempotent; the lock file stays.
+func (owner *localRuntimeOwner) release() {
+	if owner == nil {
+		return
+	}
+	owner.once.Do(func() {
+		_ = owner.lock.Unlock()
+		_ = owner.lock.Close()
+	})
+}
+
+// PublishLocalRuntime claims dataDir's owner lock and publishes runtime in one
+// step; the returned cleanup removes the descriptor and releases the lock.
+// Server startup instead claims before starting its child and releases only
+// after the child has exited (openLocal); this form serves callers that
+// assemble a runtime by hand.
 func PublishLocalRuntime(dataDir string, runtime LocalRuntime) (func(), error) {
+	if err := validateRuntime(runtime); err != nil {
+		return nil, err
+	}
+	owner, err := claimLocalRuntimeOwner(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("publish local runtime: %w", err)
+	}
+	remove, err := publishLocalRuntime(owner, runtime)
+	if err != nil {
+		owner.release()
+		return nil, err
+	}
+	return func() {
+		remove()
+		owner.release()
+	}, nil
+}
+
+// publishLocalRuntime makes a healthy, schema-ready child discoverable to a
+// concurrent backup command. owner proves this process holds the data
+// directory's owner lock. The returned cleanup removes only this runtime's
+// descriptor; the caller releases the owner lock after the child has exited.
+func publishLocalRuntime(owner *localRuntimeOwner, runtime LocalRuntime) (func(), error) {
+	if owner == nil {
+		return nil, errors.New("publish local runtime: data directory owner lock is not held")
+	}
 	if err := validateRuntime(runtime); err != nil {
 		return nil, err
 	}
@@ -955,27 +1062,12 @@ func PublishLocalRuntime(dataDir string, runtime LocalRuntime) (func(), error) {
 		return nil, fmt.Errorf("encode local runtime: %w", err)
 	}
 	encoded = append(encoded, '\n')
+	dataDir := owner.dataDir
 	path := filepath.Join(dataDir, localRuntimeName)
-	if existing, err := os.Lstat(path); err == nil {
-		if !existing.Mode().IsRegular() {
-			return nil, errors.New("publish local runtime: existing descriptor is not a regular file")
-		}
-		current, readErr := ReadLocalRuntime(dataDir)
-		if readErr != nil {
-			return nil, fmt.Errorf("publish local runtime: existing descriptor cannot be trusted: %w", readErr)
-		}
-		if processAlive(current.PID) {
-			return nil, errors.New("publish local runtime: another live server owns the data directory")
-		}
-		if err := os.Remove(path); err != nil {
-			return nil, fmt.Errorf("remove stale local runtime: %w", err)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("inspect local runtime: %w", err)
-	}
-	// O_EXCL is the data-directory ownership claim. A partial descriptor after
-	// a crash intentionally blocks the next server until an operator inspects
-	// it; backup also fails closed while publication is incomplete.
+	// O_EXCL still refuses a descriptor that appeared without the owner lock,
+	// such as one written by a release before PHEBS-65. A partial descriptor
+	// after a crash intentionally blocks the next server until an operator
+	// inspects it; backup also fails closed while publication is incomplete.
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("claim local runtime: %w", err)
@@ -1001,32 +1093,6 @@ func PublishLocalRuntime(dataDir string, runtime LocalRuntime) (func(), error) {
 			_ = os.Remove(path)
 		}
 	}, nil
-}
-
-// checkLocalRuntimeAvailable refuses a known live or untrustworthy owner
-// before a second database child is started. PublishLocalRuntime repeats the
-// check after startup to close ordinary check/use races; SurrealKV's own file
-// locking remains the final fence for simultaneous first starts.
-func checkLocalRuntimeAvailable(dataDir string) error {
-	path := filepath.Join(dataDir, localRuntimeName)
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("inspect local runtime: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return errors.New("existing local runtime descriptor is not a regular file")
-	}
-	runtime, err := ReadLocalRuntime(dataDir)
-	if err != nil {
-		return fmt.Errorf("existing local runtime descriptor cannot be trusted: %w", err)
-	}
-	if processAlive(runtime.PID) {
-		return errors.New("another live server owns the data directory")
-	}
-	return nil
 }
 
 // ReadLocalRuntime reads and validates the private live-backup rendezvous.

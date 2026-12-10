@@ -95,20 +95,24 @@ func OpenLocalWithConfigAndBoundedJobClaims(ctx context.Context, dataDir, config
 }
 
 func openLocal(ctx context.Context, dataDir, configSHA256 string, memory bool) (*Surreal, error) {
-	if err := checkLocalRuntimeAvailable(dataDir); err != nil {
+	// The owner lock is held from before the child starts until it has exited
+	// (PHEBS-65); every failure below releases it through engine.stop.
+	owner, err := claimLocalRuntimeOwner(dataDir)
+	if err != nil {
 		return nil, err
 	}
 	var runtime LocalRuntime
 	var engine *localEngine
-	var err error
 	if memory {
 		runtime, engine, err = startOwnedEngine(ctx, "memory")
 	} else {
 		runtime, engine, err = startOwnedEngine(ctx, "surrealkv:"+filepath.Join(dataDir, "db"))
 	}
 	if err != nil {
+		owner.release()
 		return nil, err
 	}
+	engine.releaseOwner = owner.release
 	stop := engine.stop
 	runtime.ConfigSHA256 = configSHA256
 	s, err := openLocalRoot(ctx, runtime)
@@ -116,7 +120,7 @@ func openLocal(ctx context.Context, dataDir, configSHA256 string, memory bool) (
 		stop()
 		return nil, err
 	}
-	removeRuntime, err := PublishLocalRuntime(dataDir, runtime)
+	removeRuntime, err := publishLocalRuntime(owner, runtime)
 	if err != nil {
 		_ = s.db.Close(context.Background())
 		stop()
