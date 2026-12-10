@@ -21334,3 +21334,59 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
       built once per registration and serialized inside the existing
       `tools/list` response. No new reads, writes, locks, children, timers,
       or schema.
+- **2026-12-10 — PHEBS-65: a held owner lock, not a recorded PID, decides whether a live server owns the data directory (Ben: "pick them up").**
+  Found reviewing PR #195. Startup refused with "another live server owns
+  the data directory" whenever `kill(pid, 0)` succeeded on the SurrealDB
+  child PID left in `.surreal-runtime.json`. After an unclean exit in a
+  container, the restart gets a fresh PID namespace, so that PID can belong to
+  an unrelated live process and every restart refuses (the `deploy/` kit works
+  around it with `rm -f` before `exec`). Picked up on the Mac session by
+  Ben's flag in chat; the change is in `internal/store`, which the Linux track
+  owns.
+  - **Decision.** `openLocal` takes an exclusive `flock` on
+    `$DATA/.surreal-runtime.lock` without waiting, before the child starts,
+    and the engine releases it only after the child has been joined. The file
+    is created once and never unlinked (the `acquireChildPassLock` pattern).
+    A held lock is a live owner. With the lock taken:
+    - no descriptor: start;
+    - a descriptor that cannot be trusted (partial, corrupt, not a regular
+      file): still refuse until an operator inspects it, as before;
+    - a valid descriptor on Linux: stale, removed whatever PID it records.
+      Pdeathsig kills the child with the lock holder, so a free lock proves
+      the child is gone (`ownerLockProvesChildGone`);
+    - a valid descriptor elsewhere (Darwin, no parent-death binding): the
+      recorded child PID still decides, because a stray child can outlive a
+      hard-killed phebs.
+    `checkLocalRuntimeAvailable` is replaced by `claimLocalRuntimeOwner`;
+    `publishLocalRuntime` requires the held owner. Exported
+    `PublishLocalRuntime` keeps its signature for hand-assembled runtimes:
+    it claims, publishes, and its cleanup removes the descriptor and
+    releases the lock. O_EXCL still refuses a descriptor that appears
+    without the lock, for example from a release before this one.
+  - **Not changed.** Readers (`phebs backup` and the local generation chunk
+    reader) still read the descriptor and probe the PID; a stale descriptor
+    only makes them fail closed on connect. They take no lock, so they
+    cannot delay a starting server. SurrealKV's own file locking stays the
+    final fence on `db/`. Running two different phebs releases against one
+    data directory at once stays unsupported.
+  - **Acceptance.** Focused tests prove:
+    - a free lock reclaims a descriptor whose PID is live (the test's own
+      PID stands in for a reused one), and Darwin keeps the PID rule;
+    - a held lock refuses a second owner and keeps the live descriptor;
+    - release admits the next owner and leaves the 0600 lock file in place;
+    - sixteen simultaneous claims admit exactly one;
+    - an untrusted descriptor still blocks, stays unchanged, and the refused
+      claim releases the lock;
+    - end to end, `OpenLocalMemory` starts over a reused-PID descriptor,
+      refuses a second server while running, removes the descriptor on
+      Close, and admits the next server.
+    `docs/guides/OPERATIONS.md` documents the lock file, the Linux/Darwin
+    rule and the troubleshooting row. After a release carries this, the
+    `deploy/` kit drops its `rm` workaround (PHEBS-66).
+  - **Steady-state cost.**
+    - *Startup:* one `open(O_CREAT)` and one non-blocking `flock` on a
+      0-byte file; on a stale descriptor, one read and one unlink as before.
+    - *Running:* one file descriptor held for the server's lifetime.
+    - *Shutdown:* one unlock and close after the child is joined.
+    - *Per request, sync tick, retry or publication:* none.
+    - *Unchanged:* no new goroutines, polling, retries, caches or children.

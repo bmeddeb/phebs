@@ -1733,6 +1733,7 @@ $DATA/                     # server.data_dir, default ~/.phebs
 ├── db/                    # SurrealDB — users, API keys, sessions, repo/jobs
 ├── .surreal-child-pass    # mode-0600 root password bound to this db/; back up with db/
 ├── .surreal-runtime.json  # private, process-owned live-backup rendezvous
+├── .surreal-runtime.lock  # owner lock a running server holds; empty, never deleted
 ├── repos/<host>/<path>.git  # bare mirrors
 ├── candidates/            # derived candidate manifests and NDJSON members
 ├── observation-plans/     # restartable derived Go partition planning state
@@ -6259,6 +6260,16 @@ the child is killed too, so the next `phebs serve` reclaims the data directory
 instead of refusing with "another live server owns the data directory". On
 Darwin, stop a stray child yourself after a hard kill.
 
+A running server holds an exclusive lock on `$DATA/.surreal-runtime.lock` from
+before its SurrealDB child starts until that child has exited, and the kernel
+releases the lock when the process dies. That lock decides whether another
+server is live (PHEBS-65). On Linux a leftover `.surreal-runtime.json` is
+therefore stale whenever the lock is free, even if the PID it records now
+belongs to an unrelated process, which is common after a container restart in
+a fresh PID namespace. On Darwin, where the child can outlive phebs, the
+recorded child PID still decides. Never delete the lock file. Keep `$DATA` on
+a local filesystem, where `flock` locks are enforced.
+
 ## Troubleshooting
 
 
@@ -6269,6 +6280,7 @@ Darwin, stop a stray child yourself after a hard kill.
 | log: `phebs-focused-index not found`                               | configured analysis units but focused child is absent                                                  | `make build`, or set `PHEBS_FOCUSED_INDEX=/path/to/phebs-focused-index`                               |
 | log: contract compatibility disabled                              | Buf is missing/mismatched, or the OS sandbox cannot be enforced                                        | use `make build` or set `PHEBS_BUF` to the pinned v1.72.0 binary; install `bubblewrap` on Linux        |
 | `listen tcp 127.0.0.1:3070: bind: address already in use`         | another phebs (or process) on the port                                                                 | stop it, or `-addr 127.0.0.1:3071`                                                                    |
+| `another live server owns the data directory`                     | another phebs holds `$DATA/.surreal-runtime.lock`; on Darwin, also a stray SurrealDB child named by `.surreal-runtime.json` | stop that server or stray child; do not delete the lock file                                          |
 | UI shows first-run setup                                          | no users and no OIDC provider                                                                          | copy the ephemeral setup token from the current process log; restarting generates a new token         |
 | login succeeds but the UI immediately asks again                  | a `Secure` cookie was used over plain non-loopback HTTP                                                | serve HTTPS, or set `auth.cookie_secure: false` only for deliberate local development                 |
 | API or MCP answers `401`                                          | no valid session/key, or a key was revoked/removed                                                     | create a named key in Settings and send `Authorization: Bearer <token>`                               |

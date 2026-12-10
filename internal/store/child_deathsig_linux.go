@@ -11,6 +11,13 @@ import (
 	"github.com/bmeddeb/phebs/internal/dispatchadmission"
 )
 
+// ownerLockProvesChildGone is true because startBoundToParent binds the store
+// child to this process: when the process holding a data directory's owner
+// lock dies, the kernel kills its child too. A free owner lock therefore proves
+// the previous child is gone, and a predecessor descriptor is stale whatever
+// PID it records, including one a fresh PID namespace has reused (PHEBS-65).
+const ownerLockProvesChildGone = true
+
 // startBoundToParent starts the store child so the kernel SIGKILLs it if this
 // process dies without stopping it (kill -9, an OOM kill of phebs alone). An
 // orphaned child would otherwise keep the data directory's runtime descriptor
