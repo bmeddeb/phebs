@@ -34,11 +34,8 @@ func registerServiceDirectoryTools(s *sdk.Server, opts Options) {
 		Cursor         string `json:"cursor,omitempty" jsonschema:"opaque continuation cursor returned by the preceding page"`
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "list_services",
-		Annotations: &sdk.ToolAnnotations{
-			ReadOnlyHint:  true,
-			OpenWorldHint: new(bool),
-		},
+		Name:        "list_services",
+		Annotations: annotations(true),
 		Description: "List one visible repository's exact catalog-backed service lifecycle rows. " +
 			"Returns the same bounded page and cursor as HTTP; removed rows are opt-in. " +
 			"The result is evidence, not task, Decision, completeness, or safety authority.",
@@ -62,11 +59,8 @@ func registerServiceDirectoryTools(s *sdk.Server, opts Options) {
 		ServiceKey string `json:"service_key" jsonschema:"exact repository-local service key returned by list_services"`
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "get_service",
-		Annotations: &sdk.ToolAnnotations{
-			ReadOnlyHint:  true,
-			OpenWorldHint: new(bool),
-		},
+		Name:        "get_service",
+		Annotations: annotations(true),
 		Description: "Read one exact visible service with its lifecycle identities, " +
 			"successors, and bounded catalog membership paths. The result is evidence, " +
 			"not task, Decision, completeness, or safety authority.",

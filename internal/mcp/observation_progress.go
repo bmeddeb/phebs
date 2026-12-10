@@ -20,7 +20,8 @@ func registerObservationProgressTool(s *sdk.Server, opts Options) {
 		Repository string `json:"repository" jsonschema:"exact visible repository identity returned by list_repos"`
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "get_observation_progress",
+		Name:        "get_observation_progress",
+		Annotations: annotations(true),
 		Description: "Read one visible repository's bounded source-observation state, " +
 			"durable partition progress, and source-free input/read/reuse/unsupported receipt.",
 	}, func(

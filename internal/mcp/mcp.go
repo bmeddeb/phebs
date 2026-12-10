@@ -108,6 +108,16 @@ type Options struct {
 // wastes an agent's context window; ranged reads cover the rest.
 const maxFileBytes = 200_000
 
+// annotations gives every tool explicit hints: the protocol defaults
+// destructive to true and open-world to true, so pure reads pin both false
+// while the bundle-persisting tools declare additive, closed-world writes.
+func annotations(readOnly bool) *sdk.ToolAnnotations {
+	if readOnly {
+		return &sdk.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(bool), OpenWorldHint: new(bool)}
+	}
+	return &sdk.ToolAnnotations{DestructiveHint: new(bool), OpenWorldHint: new(bool)}
+}
+
 // NewServer builds the phebs MCP server over search, immutable source reads,
 // SCIP navigation, and bounded Git history plumbing.
 func NewServer(opts Options) *sdk.Server {
@@ -132,7 +142,7 @@ func NewServer(opts Options) *sdk.Server {
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "search_code",
 		Description: "Search All code or one exact service scope. Returns matched files, line-numbered chunks, and a digest-bound scope receipt; service scope includes accepted shared paths and excludes unowned paths.",
-		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(bool)},
+		Annotations: annotations(true),
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in searchIn) (*sdk.CallToolResult, search.Result, error) {
 		if scopedSearch == nil {
 			return nil, search.Result{}, errors.New("search unavailable: no index open")
@@ -157,7 +167,7 @@ func NewServer(opts Options) *sdk.Server {
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "read_file",
 		Description: "Read a file (or a line range of it) from an indexed repository at its indexed revision.",
-		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(bool)},
+		Annotations: annotations(true),
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in readIn) (*sdk.CallToolResult, readOut, error) {
 		ref, err := indexedRevision(ctx, opts, in.Repo, in.Ref)
 		if err != nil {
@@ -175,6 +185,7 @@ func NewServer(opts Options) *sdk.Server {
 
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "list_repos",
+		Annotations: annotations(true),
 		Description: "List every indexed repository with its metadata and active analysis-unit scope (name, exact primary/supporting paths, search posture, and typed-index posture when configured).",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, reposOut, error) {
 		repos, err := opts.Store.ListRepos(ctx)
@@ -224,6 +235,7 @@ func registerFieldReferenceTools(s *sdk.Server, opts Options) {
 	if !opts.KafkaTopicUsageOnly && !opts.ThriftFieldReferencesOnly || opts.ProtobufFieldReferencesOnly {
 		sdk.AddTool(s, &sdk.Tool{
 			Name:         "find_proto_field_references",
+			Annotations:  annotations(false),
 			Description:  "Find source references to one protobuf field identity (lineage, message, field number). Returns envelope v1.0 with permission-scoped facts and separate semantic, attribution, and processing states; field names are versioned attributes, not identity.",
 			OutputSchema: proofEnvelopeSchema("mcp-payload-contract-edges-v1.0.json"),
 		}, func(ctx context.Context, _ *sdk.CallToolRequest, in fieldIn) (*sdk.CallToolResult, investigation.Envelope, error) {
@@ -242,6 +254,7 @@ func registerFieldReferenceTools(s *sdk.Server, opts Options) {
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:         "find_field_references",
+		Annotations:  annotations(false),
 		Description:  "Find protocol-qualified source references to one neutral field identity (lineage, message, field number) across every registered field-reference pack whose number bounds admit it. Returns envelope v1.0 with exact citations and separate semantic, attribution, and processing states; it makes no completeness or accuracy claim.",
 		OutputSchema: proofEnvelopeSchema("mcp-payload-contract-edges-v1.0.json"),
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in neutralFieldIn) (*sdk.CallToolResult, investigation.Envelope, error) {
@@ -286,6 +299,7 @@ func registerProofTools(s *sdk.Server, opts Options) {
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:         "find_operation_consumers",
+		Annotations:  annotations(false),
 		Description:  "Find matching static call evidence for one bare canonical RPC operation across the registered consumer domains (gRPC and Thrift). This operation-name query does not establish declaration identity or a known-caller roster. Returns envelope v1.0 with permission-scoped facts, extractor abstentions, exact proof references, separate coverage dimensions, and server-rendered qualifications; it cannot establish absence or safety.",
 		OutputSchema: proofEnvelopeSchema("mcp-payload-contract-edges-v1.0.json"),
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in operationIn) (*sdk.CallToolResult, investigation.Envelope, error) {
@@ -305,6 +319,7 @@ func registerProofTools(s *sdk.Server, opts Options) {
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:         "get_extraction_coverage",
+		Annotations:  annotations(false),
 		Description:  "Return envelope v1.0 containing the immutable extraction coverage certificate for the caller's complete visible repository universe. Pack-defined eligible-unit counts remain withheld when they were not computed.",
 		OutputSchema: proofEnvelopeSchema("mcp-payload-coverage-v1.0.json"),
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in coverageIn) (*sdk.CallToolResult, investigation.Envelope, error) {
@@ -324,6 +339,7 @@ func registerContractCompatibilityTool(s *sdk.Server, opts Options) {
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:         "check_contract_compatibility",
+		Annotations:  annotations(false),
 		Description:  "Run the pinned Buf WIRE policy over bounded before/after protobuf source sets, then return envelope v1.0 with the derived conclusion, affected field-reference evidence, exact proof references, coverage, and provenance.",
 		OutputSchema: proofEnvelopeSchema("mcp-payload-contract-edges-v1.0.json"),
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in compat.Request) (*sdk.CallToolResult, investigation.Envelope, error) {
@@ -341,6 +357,7 @@ func registerWireCompatibilityTool(s *sdk.Server, opts Options) {
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "check_wire_compatibility",
+		Annotations: annotations(false),
 		Description: "Run the pinned Buf WIRE policy over bounded before/after protobuf source sets and return only its verdict, violations, affected field identities, input digests and run provenance. It reads no repository evidence; the verdict covers the supplied bytes, not runtime or deployment compatibility.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in compat.Request) (*sdk.CallToolResult, compat.CompatibilityResult, error) {
 		result, err := opts.WireCompatibility.Check(ctx, in)
@@ -357,6 +374,7 @@ func registerKafkaTopicUsageTool(s *sdk.Server, opts Options) {
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:         "find_kafka_topic_usage",
+		Annotations:  annotations(false),
 		Description:  "Find evidence-derived producers and consumers of one Kafka topic spelling. Returns envelope v1.0 with permission-scoped facts and exact proof references. The topic is a source spelling with no cluster or environment identity; production Kafka topics are overwhelmingly configuration-driven, so unresolved sites dominate by design — they are counted per shape class in the persisted bundle's census, and this list is never a completeness claim.",
 		OutputSchema: proofEnvelopeSchema("mcp-payload-contract-edges-v1.0.json"),
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in topicIn) (*sdk.CallToolResult, investigation.Envelope, error) {
@@ -401,6 +419,7 @@ func registerCodeNavigationTools(s *sdk.Server, opts Options) {
 
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "find_definitions",
+		Annotations: annotations(true),
 		Description: "Find the precise SCIP definition for the symbol at a zero-based UTF-16 source position. Returns available=false when the indexed revision has no committed SCIP index.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in positionIn) (*sdk.CallToolResult, codenav.DefinitionResult, error) {
 		q, err := query(ctx, in)
@@ -413,6 +432,7 @@ func registerCodeNavigationTools(s *sdk.Server, opts Options) {
 
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "find_references",
+		Annotations: annotations(true),
 		Description: "Find precise SCIP references for the symbol at a zero-based UTF-16 source position. Returned ranges use zero-based UTF-16 positions.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in positionIn) (*sdk.CallToolResult, codenav.ReferencesResult, error) {
 		q, err := query(ctx, in)
@@ -425,6 +445,7 @@ func registerCodeNavigationTools(s *sdk.Server, opts Options) {
 
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "hover",
+		Annotations: annotations(true),
 		Description: "Return SCIP signature, documentation, and symbol metadata at a zero-based UTF-16 source position.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in positionIn) (*sdk.CallToolResult, codenav.HoverResult, error) {
 		q, err := query(ctx, in)
@@ -444,6 +465,7 @@ func registerHistoryTools(s *sdk.Server, opts Options, history *phebssync.Histor
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "blame",
+		Annotations: annotations(true),
 		Description: "Attribute each source line to a commit at an immutable revision, following moves and renames. Large results report truncated=true.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in blameIn) (*sdk.CallToolResult, phebssync.BlameResult, error) {
 		ref, err := indexedRevision(ctx, opts, in.Repo, in.Ref)
@@ -463,6 +485,7 @@ func registerHistoryTools(s *sdk.Server, opts Options, history *phebssync.Histor
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "list_commits",
+		Annotations: annotations(true),
 		Description: "List commits reachable from an immutable revision, optionally scoped to a file and followed across renames.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in commitsIn) (*sdk.CallToolResult, phebssync.CommitListResult, error) {
 		ref, err := indexedRevision(ctx, opts, in.Repo, in.Ref)
@@ -481,6 +504,7 @@ func registerHistoryTools(s *sdk.Server, opts Options, history *phebssync.Histor
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "get_commit",
+		Annotations: annotations(true),
 		Description: "Get commit metadata, parents, and first-parent file changes for one immutable revision.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in commitIn) (*sdk.CallToolResult, phebssync.CommitResult, error) {
 		ref, err := indexedRevision(ctx, opts, in.Repo, in.Ref)
@@ -500,6 +524,7 @@ func registerHistoryTools(s *sdk.Server, opts Options, history *phebssync.Histor
 	}
 	sdk.AddTool(s, &sdk.Tool{
 		Name:        "diff",
+		Annotations: annotations(true),
 		Description: "Return a bounded unified diff and structured file statistics. Binary files are summarized and large patches report truncated=true.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in diffIn) (*sdk.CallToolResult, phebssync.DiffResult, error) {
 		head, err := indexedRevision(ctx, opts, in.Repo, in.Head)
