@@ -21390,3 +21390,31 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     - *Shutdown:* one unlock and close after the child is joined.
     - *Per request, sync tick, retry or publication:* none.
     - *Unchanged:* no new goroutines, polling, retries, caches or children.
+- **2026-12-10 — PHEBS-67: MCP tool annotations (PR #199) recorded as their own decision; `check_wire_compatibility` is read-only (Ben: "proceed with the follow up").**
+  pengzuyu's PR #199 (main a91c2c0) gave every MCP tool explicit
+  annotations. Its record landed indented under the PHEBS-66 entry ("Every
+  MCP tool advertises explicit annotations"). That text stays as history;
+  this entry governs where the two differ.
+  - **Decision.** All 31 tools declare annotations through
+    `annotations(readOnly bool)`, with `destructiveHint: false` and
+    `openWorldHint: false`. Twenty-four are read-only. Seven persist one
+    immutable proof bundle per call and keep `readOnlyHint: false`:
+    `find_operation_consumers`, `find_proto_field_references`,
+    `find_field_references`, `find_kafka_topic_usage`,
+    `get_extraction_coverage`, `check_contract_compatibility` and
+    `list_kafka_topics`.
+  - **Correction.** PR #199 classified `check_wire_compatibility` as
+    bundle-writing. It persists nothing: `internal/api/wire_compatibility.go`
+    reads no store or proof bundle, and `compat.Checker` stages the two
+    source sets in a temporary root it removes. It now advertises
+    `readOnlyHint: true`, and the guard test pins 24 read-only and 7
+    bundle-writing tools.
+  - **Counts, corrected.** Before PR #199, 22 of the 31 registrations had no
+    annotations; nine already carried hints (`search_code` and `read_file`
+    with `destructiveHint: false`, and seven read tools with
+    `readOnlyHint: true` and `openWorldHint: false`). The read-only
+    discovery client MED-386 repaired for admits a tool only with
+    `readOnlyHint: true` and an explicit `destructiveHint: false`, so it
+    admitted `search_code` and `read_file` and refused the other 22 pure
+    reads, not 27.
+  - **Steady-state cost.** None: one static annotation value changes.
