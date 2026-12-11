@@ -356,8 +356,11 @@ func registerWireCompatibilityTool(s *sdk.Server, opts Options) {
 		return
 	}
 	sdk.AddTool(s, &sdk.Tool{
-		Name:        "check_wire_compatibility",
-		Annotations: annotations(false),
+		Name: "check_wire_compatibility",
+		// Read-only: it checks only the supplied bytes and persists no proof
+		// bundle (internal/api/wire_compatibility.go); Buf's staging root is
+		// temporary and removed after each run.
+		Annotations: annotations(true),
 		Description: "Run the pinned Buf WIRE policy over bounded before/after protobuf source sets and return only its verdict, violations, affected field identities, input digests and run provenance. It reads no repository evidence; the verdict covers the supplied bytes, not runtime or deployment compatibility.",
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, in compat.Request) (*sdk.CallToolResult, compat.CompatibilityResult, error) {
 		result, err := opts.WireCompatibility.Check(ctx, in)

@@ -20719,6 +20719,13 @@ Ready, `verify.sh` with `EXPECT_VERSION`, `WAIT_REPO=github.com/sourcegraph/zoek
 and `Q` passes over the port-forward, a SIGKILL of PID 1 restarts without a
 crash loop, and the README backup lands off the volume.
 
+*PHEBS-67 (2026-12-10, PR #199 follow-up, Kite):* `check_wire_compatibility`
+persists nothing but was annotated as bundle-writing, and PR #199's PLAN
+record sits indented under the PHEBS-66 entry with wrong counts. Acceptance:
+it advertises `readOnlyHint: true`; the guard test classifies 24 read-only
+and 7 bundle-writing tools; WORKFLOWS.md matches; a new dated PLAN entry
+records the decision with corrected counts; the gates pass on the PR head.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

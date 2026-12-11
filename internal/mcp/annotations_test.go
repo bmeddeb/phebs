@@ -51,6 +51,8 @@ func TestEveryToolDeclaresExplicitAnnotations(t *testing.T) {
 		"compare_operation_callers":          true,
 		"get_observation_progress":           true,
 		"read_topic_inventory":               true,
+		// Runs Buf over the supplied bytes only; it persists nothing.
+		"check_wire_compatibility": true,
 	}
 	// Composing or projecting any of these persists one immutable proof
 	// bundle, so they must not claim readOnlyHint.
@@ -61,11 +63,10 @@ func TestEveryToolDeclaresExplicitAnnotations(t *testing.T) {
 		"find_kafka_topic_usage":       true,
 		"get_extraction_coverage":      true,
 		"check_contract_compatibility": true,
-		"check_wire_compatibility":     true,
 		"list_kafka_topics":            true,
 	}
 	if len(tools) != len(readOnly)+len(bundleWriting) {
-		t.Fatalf("registered %d tools, want %d (23 read-only + 8 bundle-writing)",
+		t.Fatalf("registered %d tools, want %d (24 read-only + 7 bundle-writing)",
 			len(tools), len(readOnly)+len(bundleWriting))
 	}
 	for name, tool := range tools {

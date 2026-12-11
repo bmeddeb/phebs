@@ -1558,12 +1558,14 @@ PHEBS MCP exposes read-only evidence tools. It has no Change Workbench
 preview, read, creation, or disposition tools. Named API keys are read-only.
 Every pure-read tool explicitly advertises `readOnlyHint: true`,
 `destructiveHint: false`, and `openWorldHint: false` in `tools/list`,
-allowing clients with read-only discovery admission to select them. The
-eight evidence tools that persist one immutable proof bundle per call
-(`find_operation_consumers`, `find_proto_field_references`,
-`find_field_references`, `find_kafka_topic_usage`, `get_extraction_coverage`,
-`check_contract_compatibility`, `check_wire_compatibility`,
-`list_kafka_topics`) declare non-destructive, closed-world writes instead.
+allowing clients with read-only discovery admission to select them;
+`check_wire_compatibility` is one of them, because it checks only the bytes
+it is given and persists nothing. The seven evidence tools that persist one
+immutable proof bundle per call (`find_operation_consumers`,
+`find_proto_field_references`, `find_field_references`,
+`find_kafka_topic_usage`, `get_extraction_coverage`,
+`check_contract_compatibility`, `list_kafka_topics`) declare
+non-destructive, closed-world writes instead.
 These hints do not bypass authentication,
 repository visibility, indexed-revision checks or output limits.
 The ten core tools are always present; the
