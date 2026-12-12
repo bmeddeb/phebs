@@ -21,8 +21,9 @@ import (
 // member supplies exact path/object/size triples, and each requested blob is a
 // single bounded immutable-object read while the repository lock is held.
 type GitSparseSource struct {
-	DataDir    string
-	OpenDomain func(context.Context, candidate.DomainResultPlan) (*candidate.SparseDomain, error)
+	DataDir         string
+	OpenDomain      func(context.Context, candidate.DomainResultPlan) (*candidate.SparseDomain, error)
+	PartitionReplay bool
 }
 
 func (source GitSparseSource) AcquirePartition(
@@ -84,6 +85,13 @@ func (source GitSparseSource) AcquirePartition(
 		len(records) != partition.AdmittedRecords {
 		return nil, invalid("git sparse source range")
 	}
+	var replayInput string
+	if source.PartitionReplay {
+		replayInput, err = partitionReplayInput(ctx, plan, records, typed, typedScope, domainTyped)
+		if err != nil {
+			return nil, err
+		}
+	}
 	repositoryDirectory, err := phebssync.SafeRepoDir(source.DataDir, plan.Repository)
 	if err != nil {
 		return nil, err
@@ -117,7 +125,8 @@ func (source GitSparseSource) AcquirePartition(
 		memberBytes, members = partition.Member.ContentBytes, 1
 	}
 	return &sparseLease{
-		corpus: corpus, candidateRecords: len(records), typed: typed,
+		replayInput: replayInput,
+		corpus:      corpus, candidateRecords: len(records), typed: typed,
 		typedSourceRecords: typedScopeRecords(typedScope),
 		memberBytes:        memberBytes, members: members,
 		release: func() {

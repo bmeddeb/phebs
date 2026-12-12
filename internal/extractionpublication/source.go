@@ -127,6 +127,7 @@ type sparseLease struct {
 	memberBytes        int64
 	members            int64
 	release            func()
+	replayInput        string
 }
 
 func (lease *sparseLease) Corpus() sdk.Corpus      { return lease.corpus }

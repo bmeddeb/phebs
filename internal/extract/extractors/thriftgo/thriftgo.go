@@ -49,6 +49,8 @@ func New() sdk.Extractor { return thriftGo{} }
 
 type thriftGo struct{}
 
+func (thriftGo) PartitionReplayable() bool { return true }
+
 func (thriftGo) Domain() string  { return domain }
 func (thriftGo) Version() string { return version }
 

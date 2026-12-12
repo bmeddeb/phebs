@@ -751,16 +751,21 @@ func startServeExtractionPipeline(d *serveDeps) error {
 			authorityCtx, filepath.Join(cfg.Server.DataDir, "observations"), filepath.Join(cfg.Server.DataDir, "index"), state,
 		)
 	}
+	sourceOutcomeRoot := os.Getenv("PHEBS_T472_SOURCE_OUTCOME_ROOT")
+	partitionReplayEnabled := semanticLaunch == nil && sourceOutcomeRoot == ""
 	partitionRuntime = &extractionpublication.Runtime{
 		Root: d.partitionPublicationRoot, Store: st,
 		Executor: &extract.EvidencePartitionExecutor{
 			Evidence: st, Extractors: d.exs, StoreAccounting: semanticLaunch != nil,
 			TypedScopeReservations:  typedScopeReservations,
 			ImplementationRevisions: implementationRevisions,
-			SourceOutcomeRoot:       os.Getenv("PHEBS_T472_SOURCE_OUTCOME_ROOT"),
+			SourceOutcomeRoot:       sourceOutcomeRoot,
 		},
 		Publisher:   extractionpublication.StorePublisher{Store: st},
 		Diagnostics: cfg.Diagnostics.Extraction,
+	}
+	if partitionReplayEnabled {
+		partitionRuntime.Replay = &extractionpublication.PartitionReplay{Store: st}
 	}
 	partitionDomains := make([]string, len(d.exs))
 	for index, extractor := range d.exs {
@@ -850,6 +855,7 @@ func startServeExtractionPipeline(d *serveDeps) error {
 	openPartitionDomain = partitionReconciler.OpenDomain
 	partitionRuntime.Source = extractionpublication.GitSparseSource{
 		DataDir: cfg.Server.DataDir, OpenDomain: partitionReconciler.OpenDomain,
+		PartitionReplay: partitionReplayEnabled,
 	}
 	partitionRuntime.Fence = extractionpublication.AuthorityFence{
 		Store: st, Acquire: d.acquireObservationTransition,

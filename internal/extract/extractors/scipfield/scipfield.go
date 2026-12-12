@@ -63,6 +63,8 @@ const CommittedOpenAPIVersion = "1.4.0-released.1"
 
 type extractor struct{ released bool }
 
+func (extractor) PartitionReplayable() bool { return true }
+
 func (extractor) Domain() string { return domain }
 func (reader extractor) Version() string {
 	if reader.released {

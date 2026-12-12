@@ -20787,6 +20787,19 @@ retention ownership. Measure resolver and relationship rebuild costs beside
 extraction so end-to-end improvement has stage attribution. Preserve existing
 generation, completeness, citation, accounting and admission fences.
 
+The selected implementation records bounded neutral facts and successful source
+reads, authenticates them through an optional v2 result binding and the prior
+store seal, and re-stages them through the current trusted evidence sink. The
+native three-partition fixture executes three parsers cold and one per one-file
+delta or return, with two actual reuses per changed generation. Publication
+waits for all three partitions and citations bind the current commit. Tests
+cover policy/revision and typed-source invalidation, corruption, missing seals,
+restart, optional-write failure, auxiliary-cache removal and reconstruction
+after the archive-excluded control tree is removed. Cache files inherit the
+existing unbounded committed-generation retention with no new pins. The PLAN
+entry records the auxiliary byte bounds, lock and store costs. PHEBS-73 supplies
+broader stage attribution beside the existing resolver/relationship timings.
+
 *PHEBS-73 (2026-12-12, child of PHEBS-70, Linux track):* report actual
 partition reuse from executor timing events and bounded per-epoch readiness
 milestones and busy/wait intervals. ACs distinguish usable search, evidence

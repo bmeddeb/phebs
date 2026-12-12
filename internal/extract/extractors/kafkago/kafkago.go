@@ -86,6 +86,8 @@ func (stats diagnosticStats) counters() []sdk.DiagnosticCounter {
 	}
 }
 
+func (kafkaGo) PartitionReplayable() bool { return true }
+
 func (k kafkaGo) Domain() string  { return k.domain }
 func (k kafkaGo) Version() string { return version }
 

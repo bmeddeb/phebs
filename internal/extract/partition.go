@@ -54,6 +54,17 @@ func (executor *EvidencePartitionExecutor) ExecutePartition(
 	ordinal int,
 	lease extractionpublication.PartitionLease,
 	runID string,
+) (candidate.PartitionResultSpec, error) {
+	return executor.executePartition(ctx, plan, ordinal, lease, runID, nil)
+}
+
+func (executor *EvidencePartitionExecutor) executePartition(
+	ctx context.Context,
+	plan candidate.DomainResultPlan,
+	ordinal int,
+	lease extractionpublication.PartitionLease,
+	runID string,
+	replay *partitionReplayExecution,
 ) (result candidate.PartitionResultSpec, resultErr error) {
 	allowTerminalResult := false
 	defer func() {
@@ -182,7 +193,15 @@ func (executor *EvidencePartitionExecutor) ExecutePartition(
 		defer outcomes.close()
 		ctx = sdk.WithSourceOutcomes(ctx, outcomes.append)
 	}
-	coverage, extractErr := callExtractor(ctx, extractor.extractor, verified, sink.Emit)
+	var coverage sdk.Coverage
+	var extractErr error
+	replayable, ok := extractor.extractor.(sdk.PartitionReplayable)
+	if replay != nil && ok && replayable.PartitionReplayable() && executor.SourceOutcomeRoot == "" {
+		coverage, extractErr = executePartitionReplay(ctx, extractor.extractor, verified, sink.Emit,
+			replay, extractionpublication.PartitionReplayByteLimit(plan, ordinal))
+	} else {
+		coverage, extractErr = callExtractor(ctx, extractor.extractor, verified, sink.Emit)
+	}
 	if extractErr != nil {
 		if sinkErr := sink.failure(); sinkErr != nil {
 			return candidate.PartitionResultSpec{}, partitionBoundaryFailure(

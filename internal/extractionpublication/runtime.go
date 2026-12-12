@@ -42,6 +42,7 @@ type Runtime struct {
 	OnPartitionCheckpoint store.GenerationStaleLeaseTransitionObserver
 	Diagnostics           bool
 	TimingReports         func([]byte) error
+	Replay                *PartitionReplay
 
 	assembly [64]sync.Mutex
 }
@@ -922,9 +923,33 @@ func (runtime *Runtime) Handle(ctx context.Context, chunk store.GenerationChunk)
 		if timingEnabled {
 			phaseStarted = time.Now()
 		}
-		spec, executeErr := runtime.Executor.ExecutePartition(
-			executionCtx, domain.Plan, localOrdinal, lease, domain.RunID,
-		)
+		var spec candidate.PartitionResultSpec
+		var executeErr error
+		replayExecutor, replayCapable := runtime.Executor.(ReplayExecutor)
+		input, inputCapable := lease.(ReplayInputLease)
+		if runtime.Replay != nil && runtime.Replay.Store != nil && replayCapable && inputCapable && validDigest(input.ReplayInputDigest()) {
+			inputDigest := input.ReplayInputDigest()
+			prior, priorPath := runtime.Replay.lookup(executionCtx, runtime, domain.Plan, inputDigest)
+			var raw []byte
+			var reused bool
+			spec, raw, reused, executeErr = replayExecutor.ExecutePartitionReplay(executionCtx, domain.Plan,
+				localOrdinal, lease, domain.RunID, inputDigest, prior)
+			if executeErr == nil && len(raw) > 0 {
+				if int64(len(raw)) > PartitionReplayByteLimit(domain.Plan, localOrdinal) {
+					return invalid("partition replay exceeded its byte allowance")
+				}
+				if !reused {
+					priorPath = ""
+				}
+				if err := installPartitionReplay(filepath.Join(directory, domainKey(descriptor.Domain), replayName(localOrdinal)), raw, priorPath); err == nil {
+					spec.ReplayInputDigest = inputDigest
+					spec.ReplayContentDigest = digest("phebs-partition-replay-v1", raw)
+				}
+			}
+			timing.Reused = reused
+		} else {
+			spec, executeErr = runtime.Executor.ExecutePartition(executionCtx, domain.Plan, localOrdinal, lease, domain.RunID)
+		}
 		if timingEnabled {
 			timing.ExecutorMS = time.Since(phaseStarted).Milliseconds()
 		}
@@ -1117,6 +1142,7 @@ func readPartitionResultContext(ctx context.Context, path string, plan candidate
 	rebuilt, err := candidate.BuildPartitionResult(plan, ordinal, candidate.PartitionResultSpec{
 		Disposition: result.Disposition, Reason: result.Reason,
 		Totals: result.Totals, ContentDigest: result.ContentDigest,
+		ReplayInputDigest: result.ReplayInputDigest, ReplayContentDigest: result.ReplayContentDigest,
 	})
 	if err != nil {
 		return candidate.PartitionResult{}, false, err

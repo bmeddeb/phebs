@@ -15,6 +15,7 @@ package extract_test
 // of the two partitions can collide.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -40,6 +41,40 @@ import (
 	"github.com/bmeddeb/phebs/internal/extractionpublication"
 	"github.com/bmeddeb/phebs/internal/store"
 )
+
+func TestPartitionReplayTypedReadAndSyntaxOwnership(t *testing.T) {
+	backing, err := store.OpenLocalMemory(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backing.Close(context.Background()) })
+	root := t.TempDir()
+	fixture := buildTypedOwnershipFixture(t, filepath.Join(root, "repository"), filepath.Join(root, "candidate"), filepath.Join(root, "sparse"), true)
+	var prior []byte
+	for pass := range 2 {
+		recorder := &stagedRecorder{Surreal: backing}
+		recorder.ordinal.Store(int64(fixture.typedOrdinal))
+		run := newTypedOwnershipRun(t, recorder, fixture)
+		executor := newTypedOwnershipExecutor(recorder)
+		lease, err := fixture.source().AcquirePartition(t.Context(), fixture.plan, fixture.typedOrdinal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, raw, reused, err := executor.ExecutePartitionReplay(t.Context(), fixture.plan, fixture.typedOrdinal, lease,
+			run.ID, fixture.plan.ExtractionPolicyDigest, prior)
+		lease.Release()
+		if err != nil || reused != (pass == 1) || len(raw) == 0 || spec.Totals.Facts != 2 {
+			t.Fatalf("typed replay pass %d: %+v reused=%t bytes=%d err=%v", pass, spec, reused, len(raw), err)
+		}
+		if pass == 1 && !bytes.Equal(raw, prior) {
+			t.Fatal("typed replay rewrote neutral events")
+		}
+		assertTypedOwnershipResolutions(t, recorder.stagedAsserts(fixture.typedOrdinal), map[string]string{
+			typedOwnershipOperation: "scip", typedOwnershipOperation2: "syntax",
+		})
+		prior = raw
+	}
+}
 
 const (
 	typedOwnershipRepository = "example.invalid/typed-ownership"

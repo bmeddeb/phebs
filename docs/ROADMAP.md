@@ -184,6 +184,13 @@ supplying stage/readiness and actual-reuse attribution. Bounded integration
 tests compare delta and A→B→A behavior. Ben's absolute freshness budget is
 open.
 
+PHEBS-72 re-stages authenticated neutral partition facts through the current
+evidence sink, skipping parser execution for unchanged complete inputs. Its
+bounded native delta and return execute one of three parsers and reuse two,
+while retaining fresh citations and complete publication. Source reads,
+evidence staging, resolver and relationship work remain measurable stages in
+PHEBS-73. Auxiliary cache bytes inherit committed-generation retention.
+
 **Current scheduling snapshot (2026-10-18, T48.1a):** merged main through
 [PR #128](https://github.com/bmeddeb/phebs/pull/128) contains the scheduled
 independent Mac implementation and presentation leaves. The

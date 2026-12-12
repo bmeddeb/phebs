@@ -66,6 +66,8 @@ func New() sdk.Extractor { return extractor{} }
 
 type extractor struct{ selected generatorSelection }
 
+func (extractor) PartitionReplayable() bool { return true }
+
 func (extractor) Domain() string { return domain }
 func (reader extractor) Version() string {
 	switch reader.selected {

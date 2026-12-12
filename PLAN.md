@@ -21578,3 +21578,90 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     the lifecycle runner stopped. Existing handoff mutation-exclusion and
     accounting tests remain part of the gate. Linux pinned-tool ci-static,
     ci-go and ci-race plus docs/glossary are the integration bar.
+- **2026-12-12 — PHEBS-72 cross-commit extraction partition reuse (Ben asked to pick up the next faster-update ticket).**
+  - **Decision.** Pure extractors opt into recording a neutral stream of facts,
+    successful source reads and coverage. The complete replay identity binds
+    repository, domain, extractor version, candidate and extraction policy,
+    implementation revision, plane, ordered candidate records, typed-input
+    designation and the complete admitted typed-source path/blob inventory.
+    Source-generation placement and commit are replaceable. Changes to any
+    visible dependency invalidate the identity. Built-in extractors opt in
+    under an explicit SDK purity contract.
+  - **Authentication and publication.** A prospective v2 partition result binds
+    both input and replay-content digests. Existing v1 serialization and digest
+    bytes stay exact. Lookup validates the previous current generation, plan and
+    complete domain root against its immutable store seal. Replayed reads use
+    the current verified corpus and facts pass through the ordinary trusted
+    sink, generating current run, commit, chunk and citation identities. Quotas,
+    read completeness, typed ownership, accounting, leases, current-authority
+    fences and atomic all-partition publication still apply. Reuse selects only
+    the preceding current domain root. It creates no historical search or pin.
+  - **Optional data.** Each stream has an independent auxiliary byte bound of
+    `min(4 MiB, partition encoded-byte reservation)`. An oversized recording
+    drops its cache and completes ordinary extraction. Missing, corrupt,
+    oversized or unsealed prior data selects cold execution. An optional write
+    failure leaves the result uncached. Authenticated malformed streams refuse
+    through the trusted executor. Only ordinary serving enables replay.
+    Semantic exact launches and source-outcome diagnostics retain their owning
+    execution and accounting contracts.
+  - **Retention and restoration.** Files live solely beside their committed
+    extraction-generation result controls. Unchanged streams use hard links
+    when possible. Changed partitions add bounded payloads and each generation
+    adds directory entries. Committed generation history already has unbounded
+    live retention, so cumulative auxiliary disk growth remains unbounded.
+    The stage owner's 24-hour/newest-two policy applies to stages. No new
+    lifecycle owner, retention window, durable pin or schema is introduced.
+    Auxiliary removal preserves current evidence and a later update rebuilds
+    streams. The reconstructible filesystem tree remains excluded from backup.
+    Its absence after restore recovers the exact stored authority and permits
+    cold execution on the next changed generation.
+  - **Alternatives considered.** Copying prior partition results would retain
+    generation-bound chunk identities. Persisting neutral facts and re-staging
+    through the trusted sink preserves current provenance. A separate global
+    content store would require additional retention ownership. Colocating
+    auxiliary bytes with existing controls and using current-root-only lookup
+    keeps ownership and authority validation bounded.
+  - **Acceptance and attribution.** The bounded native three-partition fixture
+    executes three parsers cold, then one for a one-file delta and one for its
+    A→B→A return, with two actual reuses in each changed generation. Publication
+    remains hidden until the third result. Assertions, exact fresh citations,
+    policy and implementation-revision invalidation, changed typed-source
+    dependencies with unchanged SCIP bytes, corrupt/missing streams, missing
+    seals, restarted indexes, optional-write failure, cache removal and restored
+    filesystem absence are covered. The fixture's roughly 80–95 ms generation
+    times establish the bounded correctness case. The PHEBS-64 trace still
+    attributes roughly 95 seconds each to overlapping resolver and relationship
+    rebuilds. PHEBS-73 owns broader stage/readiness attribution. Ben answered
+    that the absolute freshness budget is undecided. No end-to-end latency SLO
+    or scale result follows from these parser-count reductions.
+  - **Steady-state cost.** Queries acquire no new store call, source read, child
+    or cache lookup. Existing root readers decode and hash two additional
+    digests per v2 partition. Ordinary startup allocates an empty bounded index
+    holder without scanning disk. Sync, no-op, retry and publication retain
+    their existing scheduling, source children and evidence writes. A partition
+    execution additionally hashes its already-loaded candidate records through
+    a streaming encoder and hashes its complete typed-source scope when
+    applicable. Cold capture serializes emitted facts and successful reads into
+    a stream whose length is bounded by the auxiliary allowance. Buffer growth
+    can reserve up to twice that allowance, with bounded old/new allocations
+    during growth. Per-fact encoding adds a fact-sized transient before the
+    buffer check. Replay reads at most 4 MiB of authenticated stream bytes,
+    with bounded reader/decoder copies and ordinary sink state, reads the same
+    required immutable sources and regenerates evidence.
+    Parser work is skipped. The existing admitted executor concurrency bounds
+    these per-execution allocations and writes.
+  - **Lookup, locks and invalidation cost.** Each lookup reads the bounded
+    current pointer. A cold prior-root index validates one at-most-64-KiB
+    generation control, one at-most-4-MiB plan and one at-most-4-MiB root, and
+    performs one point store read for its immutable seal. An index stores at
+    most 490 input/content-digest entries and one directory. A 64-root FIFO
+    bounds retained indexes. Unusable roots receive empty entries. A different
+    current root selects a new entry and eviction repeats validation. Concurrent
+    misses may repeat bounded validation. The existing ordinary repository
+    token and source lock serialize the normal same-repository path. The cache
+    mutex covers map and ring work only. Cache reads and hashes are bounded to
+    4 MiB. Installation adds a hard link and directory sync, or an atomic file
+    write and directory sync. The existing repository source lock remains held
+    across lookup, replay and installation, including bounded control I/O and
+    store latency, and is released before assembly. There is no full-corpus or
+    shard scan, new goroutine, timer, polling cadence, schema or child process.

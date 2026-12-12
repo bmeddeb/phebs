@@ -53,6 +53,8 @@ func New() sdk.Extractor { return thriftDecl{} }
 
 type thriftDecl struct{}
 
+func (thriftDecl) PartitionReplayable() bool { return true }
+
 func (thriftDecl) Domain() string  { return domain }
 func (thriftDecl) Version() string { return version }
 func (thriftDecl) Candidate(filePath string) bool {

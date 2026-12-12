@@ -132,6 +132,10 @@ func writeAtomicCanonical(path string, value any) error {
 	if err != nil {
 		return err
 	}
+	return writeAtomicBytes(path, raw)
+}
+
+func writeAtomicBytes(path string, raw []byte) error {
 	directory := filepath.Dir(path)
 	file, err := os.CreateTemp(directory, ".tmp-control-")
 	if err != nil {

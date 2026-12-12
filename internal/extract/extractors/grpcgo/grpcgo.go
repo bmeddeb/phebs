@@ -50,6 +50,8 @@ func New() sdk.Extractor { return grpcGo{} }
 
 type grpcGo struct{}
 
+func (grpcGo) PartitionReplayable() bool { return true }
+
 func (grpcGo) Domain() string  { return domain }
 func (grpcGo) Version() string { return version }
 

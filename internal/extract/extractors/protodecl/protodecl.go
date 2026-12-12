@@ -47,6 +47,8 @@ func New() sdk.Extractor { return protoDecl{} }
 
 type protoDecl struct{}
 
+func (protoDecl) PartitionReplayable() bool { return true }
+
 func (protoDecl) Domain() string  { return domain }
 func (protoDecl) Version() string { return version }
 func (protoDecl) Candidate(filePath string) bool {

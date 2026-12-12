@@ -55,6 +55,8 @@ type extractor struct {
 	domain   string
 }
 
+func (e extractor) PartitionReplayable() bool { return true }
+
 func (e extractor) Domain() string  { return e.domain }
 func (e extractor) Version() string { return version }
 func (e extractor) Candidate(filePath string) bool {

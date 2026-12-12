@@ -214,6 +214,15 @@ type ImplementationRevisioner interface {
 	ImplementationRevision() uint32
 }
 
+// PartitionReplayable opts a pure extractor into cross-commit fact replay.
+// Facts, candidate requirements and coverage must depend only on repository
+// identity and the complete visible path/blob/typed-input capability. Commit,
+// time and diagnostic hooks must not affect them. Behaviour changes still
+// require Version or ImplementationRevision changes.
+type PartitionReplayable interface {
+	PartitionReplayable() bool
+}
+
 // Extractor is one evidence domain. Extract must be a pure function of the
 // immutable Corpus and must return every Emit error to its caller.
 type Extractor interface {

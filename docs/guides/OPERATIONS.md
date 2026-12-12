@@ -1854,6 +1854,32 @@ or another exclusive mutation can delay that turn. Ownership corruption
 surfaces as a cleanup error and requires diagnosis. The job's existing lease
 and authority checks run again when the chunk is reclaimed.
 
+Ordinary extraction can reuse an unchanged partition across commits when its
+complete visible path/blob inventory, typed-source scope and extractor policy
+and implementation revision match. The prior sealed result authenticates a
+neutral fact/read stream. The worker revalidates reads and re-stages facts
+through the current evidence sink, generating fresh run and commit references.
+All partitions must complete before publication. A timing report's `reused`
+flag records skipped parser execution. Source acquisition, source reads,
+evidence staging, resolver and relationship work still contribute to readiness.
+
+Each optional stream is bounded by the smaller of 4 MiB and its partition's
+encoded-byte reservation. Missing, oversized, corrupt or unsealed cache data
+causes cold execution. Cache-write failure or a stream exceeding its allowance
+leaves an ordinary uncached result. Existing v1 results remain readable. The
+first changed generation after upgrading can create streams for later reuse.
+Semantic exact launches and source-outcome diagnostic runs use their existing
+execution paths.
+
+Streams live beside committed extraction-generation controls. Reuse links an
+existing payload when possible, while changed partitions add bounded payloads.
+Committed generations follow the existing unbounded historical-retention
+posture, so these auxiliary bytes add to live disk use. They introduce no
+retention pins. Removing auxiliary streams preserves evidence and causes cold
+execution on a later update. Backups exclude the reconstructible extraction
+control tree. Restore recovers exact stored authority and later updates rebuild
+optional streams.
+
 The selected historical-publication posture is unbounded in the live
 installation, but backup is not a live retention pin and does not promise the
 same history for every owner. The database export retains all evidence runs,

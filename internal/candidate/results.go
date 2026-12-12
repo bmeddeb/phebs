@@ -20,6 +20,7 @@ const (
 	DomainResultPlanSchema     = DomainResultPlanSchemaV1
 	DomainResultPlanV3Domain   = "kafka-producer"
 	PartitionResultSchema      = "phebs-extraction-partition-result-v1"
+	PartitionResultSchemaV2    = "phebs-extraction-partition-result-v2"
 	DomainResultRootSchema     = "phebs-extraction-domain-result-root-v1"
 	PartitionExpectationSchema = "phebs-extraction-partition-result-expectation-v1"
 
@@ -223,10 +224,12 @@ type DomainResultPlan struct {
 }
 
 type PartitionResultSpec struct {
-	Disposition   string             `json:"disposition"`
-	Reason        string             `json:"reason,omitempty"`
-	Totals        DomainResultTotals `json:"totals"`
-	ContentDigest string             `json:"content_digest,omitempty"`
+	Disposition         string             `json:"disposition"`
+	Reason              string             `json:"reason,omitempty"`
+	Totals              DomainResultTotals `json:"totals"`
+	ContentDigest       string             `json:"content_digest,omitempty"`
+	ReplayInputDigest   string             `json:"replay_input_digest,omitempty"`
+	ReplayContentDigest string             `json:"replay_content_digest,omitempty"`
 }
 
 type PartitionResult struct {
@@ -250,6 +253,8 @@ type PartitionResult struct {
 	Reason                      string             `json:"reason,omitempty"`
 	Totals                      DomainResultTotals `json:"totals"`
 	ContentDigest               string             `json:"content_digest"`
+	ReplayInputDigest           string             `json:"replay_input_digest,omitempty"`
+	ReplayContentDigest         string             `json:"replay_content_digest,omitempty"`
 	Digest                      string             `json:"digest"`
 	Identity                    string             `json:"identity"`
 }
@@ -544,6 +549,10 @@ func BuildPartitionResult(
 		Reserved:    expectation.Reservation,
 		Disposition: spec.Disposition, Reason: spec.Reason,
 		Totals: spec.Totals, ContentDigest: spec.ContentDigest,
+		ReplayInputDigest: spec.ReplayInputDigest, ReplayContentDigest: spec.ReplayContentDigest,
+	}
+	if spec.ReplayInputDigest != "" {
+		result.Schema = PartitionResultSchemaV2
 	}
 	result.Digest = partitionResultDigest(result)
 	result.Identity = partitionResultIdentity(result)
@@ -827,6 +836,12 @@ func validateDomainResultReservation(
 }
 
 func validatePartitionResultSpec(spec PartitionResultSpec, reserved DomainResultTotals) error {
+	if spec.ReplayInputDigest != "" || spec.ReplayContentDigest != "" {
+		if !validDigest(spec.ReplayInputDigest) || !validDigest(spec.ReplayContentDigest) ||
+			(spec.Disposition != PartitionResultSuccess && spec.Disposition != PartitionResultEmpty) {
+			return domainResultInvalid("partition replay binding is invalid")
+		}
+	}
 	if !validPartitionResultDisposition(spec.Disposition) ||
 		!validDomainResultTotals(spec.Totals) || !domainResultTotalsWithin(spec.Totals, reserved) {
 		return domainResultInvalid("partition result exceeds its reservation or has an invalid disposition")
@@ -859,11 +874,16 @@ func validatePartitionResult(
 	spec := PartitionResultSpec{
 		Disposition: result.Disposition, Reason: result.Reason,
 		Totals: result.Totals, ContentDigest: result.ContentDigest,
+		ReplayInputDigest: result.ReplayInputDigest, ReplayContentDigest: result.ReplayContentDigest,
 	}
 	if err := validatePartitionResultSpec(spec, expectation.Reservation); err != nil {
 		return err
 	}
-	if result.Schema != PartitionResultSchema || result.PlanDigest != plan.Digest ||
+	expectedSchema := PartitionResultSchema
+	if result.ReplayInputDigest != "" {
+		expectedSchema = PartitionResultSchemaV2
+	}
+	if result.Schema != expectedSchema || result.PlanDigest != plan.Digest ||
 		result.ExpectationDigest != expectation.Digest || result.Repository != plan.Repository ||
 		result.CandidateGenerationDigest != plan.CandidateGenerationDigest ||
 		result.SourceGenerationDigest != plan.SourceGenerationDigest ||
@@ -994,7 +1014,7 @@ func partitionResultDigest(value PartitionResult) string {
 	copy.Digest = ""
 	copy.Identity = ""
 	raw, _ := json.Marshal(copy)
-	return digest("phebs-extraction-partition-result-v1\x00", raw)
+	return digest(value.Schema+"\x00", raw)
 }
 
 func partitionResultIdentity(value PartitionResult) string {
