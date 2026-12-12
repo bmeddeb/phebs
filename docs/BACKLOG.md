@@ -20726,6 +20726,36 @@ it advertises `readOnlyHint: true`; the guard test classifies 24 read-only
 and 7 bundle-writing tools; WORKFLOWS.md matches; a new dated PLAN entry
 records the decision with corrected counts; the gates pass on the PR head.
 
+*PHEBS-68 (2026-12-11, PR #203 follow-up, Kite Backlog):* Ben shipped PR #203
+(OIDC access tokens at `/api/mcp`, off by default) as is, and this ticket
+tracks what the review found. With `bearer_audiences` listing the
+`client_id`, an ID token without a JOSE `typ` header authenticates. The PR's
+own test signs one with `oidctest.SignIDToken` and expects success.
+`allow_insecure_http` was not in the scope approved on issue #202. Browser
+login now accepts only RS256 or ES256, where go-oidc would otherwise accept
+every algorithm the provider advertises. Smaller items: a case-sensitive
+`typ` match, a JWKS re-fetch on every failed verification, and `auditMethod`
+never receiving `oidc_token`. Acceptance: config validation refuses the
+`client_id` as a bearer audience, with a test; the browser verifier's default
+algorithms come back; Ben decides `allow_insecure_http`; a PLAN correction to
+the #202 entry; the gates pass. Linux track (`internal/`).
+
+*v0.3.28 published (2026-12-12):*
+[`v0.3.28`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.28) (from
+`95ac8928`) ships the PHEBS-65 owner lock, the MCP annotations from PR #199
+and PHEBS-67, and PR #203. Its notes list PHEBS-68 as known issues. The gates
+passed on that exact commit on `dave`. The packaged smoke admitted all
+sixteen packs, and the bare runtime stayed dark. The published archive was
+downloaded back and matched `SHA256SUMS`. No combined-scale rerun was made.
+See the PHEBS-69 entry in `PLAN.md`.
+
+*PHEBS-69 (2026-12-12, Kite):* now that a release carries the owner lock, the
+`deploy/` kit drops its `rm -f /data/.surreal-runtime.json` startup step and
+names v0.3.28. This closes PHEBS-65's last acceptance item. Acceptance:
+`make docs-check` and `make ci-static` pass, the kit YAML parses,
+`shellcheck deploy/verify.sh` is clean and `git diff --check` is clean. A
+cluster re-run with a SIGKILL restart is not established.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

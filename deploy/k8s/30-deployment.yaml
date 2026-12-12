@@ -9,8 +9,9 @@ spec:
   # The data directory may be owned by exactly one phebs instance at a time;
   # do not raise the replica count.
   replicas: 1
-  # The old Pod must fully terminate before the new one starts, or two
-  # instances will fight over the same data directory.
+  # The old Pod must fully terminate before the new one starts: while the old
+  # instance holds the data directory, phebs refuses the new one, and a
+  # rolling update would never become ready.
   strategy:
     type: Recreate
   revisionHistoryLimit: 2
@@ -65,26 +66,14 @@ spec:
           image: phebs
           # If your registry needs authentication, add imagePullSecrets.
           imagePullPolicy: IfNotPresent
-          # Remove a stale /data/.surreal-runtime.json on every container
-          # start, then exec phebs so it stays PID 1 and gets SIGTERM directly.
-          # phebs records the SurrealDB child PID in that file to keep two
-          # servers off one data directory, and treats the owner as alive if
-          # that PID exists. After an unclean exit (OOMKill, or SIGKILL past
-          # the grace period) the file survives, and in the restarted
-          # container's fresh PID namespace the old PID can belong to a live
-          # process: phebs refuses with "another live server owns the data
-          # directory" and crash-loops. This lives here, not in an init
-          # container, because init containers do not re-run when only the
-          # container restarts.
-          # Safe only while all three hold: replicas fixed at 1, update
-          # strategy Recreate, and a ReadWriteOnce volume, so no other phebs
-          # can be using /data. Change any of them and remove the rm first.
-          # SurrealKV's own file lock stays the last line of defense against
-          # concurrent opens. Temporary until PHEBS-65 (PLAN.md, 2026-12-10).
-          command:
-            - sh
-            - -c
-            - rm -f /data/.surreal-runtime.json && exec /opt/phebs/runtime/phebs serve -config /etc/phebs/phebs.yaml
+          # The image's entrypoint runs phebs serve -config
+          # /etc/phebs/phebs.yaml as PID 1, so phebs gets SIGTERM directly.
+          # Build the image from v0.3.28 or later. From that release phebs
+          # holds a lock on /data/.surreal-runtime.lock while it runs, and the
+          # kernel drops the lock when the old container dies, so a stale
+          # /data/.surreal-runtime.json left by an OOMKill or a SIGKILL no
+          # longer blocks the restart (PHEBS-65). Older releases trusted the
+          # recorded PID and need the startup cleanup this kit used to run.
           ports:
             - name: http
               containerPort: 3070

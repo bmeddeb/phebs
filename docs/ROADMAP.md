@@ -159,8 +159,8 @@ checks do not establish native geometry, pressure/restore execution or readiness
 
 ## Current product posture
 
-**Release posture (2026-12-04, main `cf257012`):** the latest release is
-[`v0.3.27`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.27). Since
+**Release posture (2026-12-12, main `95ac8928`):** the latest release is
+[`v0.3.28`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.28). Since
 `v0.3.0` (T48.6, 2026-11-22) its Linux amd64 package turns all sixteen signed
 evidence packs on by default: protobuf and Thrift Contract Atlas, gRPC and
 Thrift Caller Map and caller comparison, protobuf change impact, gRPC and
@@ -170,10 +170,12 @@ records stay dark. Each release passes `ci-static`, `ci-go` and `ci-race` on
 its exact commit and is verified on `dave`. The current records expire
 between 2027-01-10 and 2027-01-16, so renewal needs a new signed release
 before then. The external validation result stays `NOT_ESTABLISHED`, and no
-accuracy, completeness, scale or SLO claim follows. The Kite board is closed
-through PHEBS-63; PHEBS-64 (extraction partition reuse and the unattributed
-a-return converge wait) is the open PHEBS-60 follow-up. Statements below that
-call these stacks experimental/default-dark predate `v0.3.0`.
+accuracy, completeness, scale or SLO claim follows. On the Kite board,
+PHEBS-64 is the open PHEBS-60 follow-up: extraction partition reuse, and an
+a-return converge wait now traced to the service-state preimage drain.
+PHEBS-68, the PR #203 follow-ups that `v0.3.28` lists as known issues, is
+also open. Statements below that call these stacks experimental or
+default-dark predate `v0.3.0`.
 
 **Current scheduling snapshot (2026-10-18, T48.1a):** merged main through
 [PR #128](https://github.com/bmeddeb/phebs/pull/128) contains the scheduled

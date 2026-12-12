@@ -21483,3 +21483,46 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     per-ticket revocation, a phebs-side authorization server (RFC 8693
     token exchange), and `WWW-Authenticate`/protected-resource metadata
     stay open.
+- **2026-12-12 — PHEBS-69: v0.3.28 published; the deploy kit drops its stale-runtime-file workaround (Ben: "publish", then "proceed").**
+  - **Release.** [`v0.3.28`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.28)
+    (archive sha256 `a9b42e9f…`, runtime sha256 `4e262039…`) is built from
+    `95ac8928`: main `52d7083`, then PR #203's commit `a518036`, then the
+    sixteen-template patch bump. Fast-forwarding main to that commit at
+    publication merged PR #203. The release ships PHEBS-65's owner lock,
+    the MCP annotations of PR #199 and PHEBS-67, and PR #203's opt-in OIDC
+    access tokens at `/api/mcp`.
+    - Ben took #203 as is and raised PHEBS-68 for the review findings. With
+      `bearer_audiences` listing the `client_id`, an ID token without `typ`
+      passes. `allow_insecure_http` is outside the approved scope. Browser
+      login now accepts only RS256 or ES256. The release notes and
+      `INSTALL.md` list all three as known issues.
+    - Ben skipped the PHEBS-60 combined-scale rerun. Nothing scale-relevant
+      changed, and epoch 3 would repeat the stall traced on PHEBS-64.
+  - **Decision (kit).** `deploy/k8s` now runs the image entrypoint, so
+    `phebs serve` is PID 1 with no startup cleanup, and kustomize names
+    v0.3.28.
+    - The README carries the new build example, says the kit needs v0.3.28
+      or later, and keeps copy-config as the only startup step.
+    - `replicas: 1` and `Recreate` stay. phebs now refuses a second instance
+      on the data directory, so a rolling update would never become ready.
+    - This closes PHEBS-65's last acceptance item.
+  - **Verified.** On `dave`, the gates passed on `95ac8928` on the first
+    attempt: `ci-static` 78 s, `ci-go` 4231 s, `ci-race` 1045 s.
+    - `make release`, `release-package`, `smoke-release-package` and
+      `smoke-release` passed. The released binary signed and self-verified
+      all sixteen records.
+    - `INSTALL.md` was rendered from a template. The operator-side release
+      script on `dave` now stops on a stale commit, binary hash, release id
+      or expiry date, which addresses PHEBS-64's release-script item.
+    - The archive downloaded back from GitHub matches `SHA256SUMS` byte for
+      byte. Its binary reports `v0.3.28`, and `scripts/release verify`
+      re-verified the bundle manifest.
+    - On this PR's head, `make docs-check` and `make ci-static` pass, the kit
+      YAML parses, `shellcheck deploy/verify.sh` is clean and
+      `git diff --check` is clean.
+  - **Steady-state cost.** Each kit container start drops one shell and one
+    file deletion. phebs itself does not change in this PR.
+  - **Not established.** The kit has not been re-run on a cluster with
+    v0.3.28, including a SIGKILL restart; pengzuyu was asked on PR #195 to
+    re-run it. The pack cards still expire between 2027-01-10 and
+    2027-01-16.
