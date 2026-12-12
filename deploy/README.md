@@ -12,8 +12,9 @@ The kit was verified on a 3-node linux/amd64 cluster (containerd, Kubernetes
 1.35): image build from the v0.3.5 release artifacts, first-run setup,
 indexing, and search all checked with `verify.sh`. The 2026-12-10 follow-up
 changes (optional Secret, ClusterIP and secure cookies by default, the image
-named once in kustomize, the startup cleanup moved into the main container)
-were checked statically but have not been re-run on a cluster.
+named once in kustomize) and the 2026-12-12 move to v0.3.28, which drops the
+stale-runtime-file cleanup, were checked statically but have not been re-run
+on a cluster.
 
 ## Layout
 
@@ -37,9 +38,9 @@ their SHA256 checksums, and needs no build context. Pass the release and its
 checksum; the build refuses to run without them.
 
 ```bash
-v=0.3.27
+v=0.3.28
 # The phebs-v$v-linux-amd64.tar.gz line of SHA256SUMS on the release page:
-sha=4aad6ecdb28ae80ca9abe39a085961474a9e8d977a8198305e52df01aa1f7707
+sha=a9b42e9f07c825e1a005e8ca73d975cb40479d3f020f2a6fdf8cf2e403a6beb4
 docker build --platform linux/amd64 \
   --build-arg PHEBS_VERSION=$v --build-arg PHEBS_SHA256=$sha \
   -t your-registry.example.com/phebs:$v .
@@ -117,7 +118,7 @@ kubectl -n phebs create secret generic phebs-git-auth \
 # EXPECT_VERSION/WAIT_REPO/Q). Everything past health needs ADMIN_PASSWORD
 # (and ADMIN_EMAIL unless it is admin@example.com).
 ./verify.sh
-EXPECT_VERSION=v0.3.27 WAIT_REPO=github.com/sourcegraph/zoekt Q='import' ./verify.sh
+EXPECT_VERSION=v0.3.28 WAIT_REPO=github.com/sourcegraph/zoekt Q='import' ./verify.sh
 
 # Backup (the database is the only state that cannot be rebuilt; images and
 # indexes can). -output names a new directory that must not exist yet. Copy it
@@ -137,6 +138,11 @@ kubectl apply -k k8s/
 
 ## Upgrading to a new release
 
+The kit needs v0.3.28 or later. Older releases trusted the PID recorded in
+`/data/.surreal-runtime.json`, so a restarted container could crash-loop
+behind a stale file; the kit used to delete that file at startup and no longer
+does.
+
 1. Read the upgrade notes in the new release's `INSTALL.md`. Some releases
    re-extract every repository on first start or change pack `release_id`s
    you may have revoked.
@@ -147,32 +153,20 @@ kubectl apply -k k8s/
 4. Set `newTag` in `k8s/kustomization.yaml`, run `kubectl apply -k k8s/`, and
    wait for the rollout.
 
-## What the startup steps solve (do not remove casually)
+## What the init container solves (do not remove casually)
 
-1. **copy-config** (init container): phebs refuses a named config file
-   readable by group or other (0600). ConfigMap volumes cannot provide that
-   (files are always root-owned), so this container copies the config to a
-   private 0600 copy.
-2. **Stale runtime file** (main container command): phebs maintains
-   `/data/.surreal-runtime.json` (containing the SurrealDB child PID) to
-   prevent two instances from sharing a data directory, and treats the owner
-   as alive if that PID exists. After an unclean exit (OOMKill, or SIGKILL
-   past the grace period) the file survives, and in the restarted
-   container's fresh PID namespace the old PID can belong to a live process;
-   phebs then refuses with "another live server owns the data directory" and
-   crash-loops (reproduced in practice). The main container removes the file
-   before `exec`ing phebs. It does this itself rather than in an init
-   container because init containers do not re-run when only the container
-   restarts. Safety rests on **replicas=1 + Recreate + RWO** holding
-   together; if you change any of them, remove the `rm` first. This is a
-   workaround until phebs stops trusting the PID (PHEBS-65).
+**copy-config**: phebs refuses a named config file readable by group or other
+(it expects 0600). ConfigMap volumes cannot provide that (the files are always
+root-owned), so this init container copies the config to a private 0600 copy.
 
 ## Constraints and known limitations
 
-- **Single replica**: the data directory is exclusively owned; `replicas`
-  cannot be raised, and the service is briefly unavailable during Pod
-  recreation. With a local-path volume the Pod is pinned to one node; that
-  node going down takes the service with it.
+- **Single replica**: the data directory is exclusively owned. phebs holds a
+  lock on `/data/.surreal-runtime.lock` while it runs and refuses a second
+  instance on the same data. So `replicas` cannot be raised, updates must use
+  `Recreate`, and the service is briefly unavailable while the Pod is
+  recreated. With a local-path volume the Pod is pinned to one node; that node
+  going down takes the service with it.
 - **Disk watermark**: phebs refuses to create indexes at ≥90% usage of the
   data volume's disk (soft watermark 80%).
 - **Buf WIRE contract checks are unavailable in-container**: they need

@@ -4,7 +4,7 @@
 # architecture:
 #
 #   docker build --platform linux/amd64 \
-#     --build-arg PHEBS_VERSION=<version, e.g. 0.3.27> \
+#     --build-arg PHEBS_VERSION=<version, e.g. 0.3.28> \
 #     --build-arg PHEBS_SHA256=<its linux-amd64 line in SHA256SUMS> \
 #     -t phebs:<version> .
 

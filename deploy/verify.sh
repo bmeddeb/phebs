@@ -11,7 +11,7 @@
 #   ADMIN_EMAIL    admin email, default admin@example.com
 #   ADMIN_PASSWORD admin password; when unset only /api/health is checked
 #                  (all post-login checks are skipped)
-#   EXPECT_VERSION fail unless /api/version reports exactly this, e.g. v0.3.27
+#   EXPECT_VERSION fail unless /api/version reports exactly this, e.g. v0.3.28
 #                  (when unset the version is printed, not checked)
 #   WAIT_REPO      wait for this full repository name to finish indexing,
 #                  e.g. github.com/sourcegraph/zoekt (not waited for by default)
