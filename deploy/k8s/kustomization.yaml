@@ -12,4 +12,4 @@ resources:
 images:
   - name: phebs
     newName: your-registry.example.com/phebs
-    newTag: "0.3.27"
+    newTag: "0.3.28"
