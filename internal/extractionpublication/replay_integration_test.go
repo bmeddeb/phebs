@@ -210,6 +210,10 @@ func TestPartitionReplayNativeDeltaReturnAndRestart(t *testing.T) {
 			t.Fatalf("%s calls=%d reused=%d reports=%d root reads=%d", epoch, extractor.calls, reused, len(reports), sealStore.reads)
 		}
 		published := fixture.publication(t, ctx)
+		progress, err := fixture.runtime.Progress(ctx, fixture.repository)
+		if err != nil || progress.Generation != schedule.Generation || progress.State != "current" {
+			t.Fatalf("current progress lost the selected execution generation: %+v, %v", progress, err)
+		}
 		semantics := make([]string, 0, len(published.assertions))
 		for _, assertion := range published.assertions {
 			semantics = append(semantics, strings.Join([]string{assertion.Predicate, assertion.Subject, assertion.Object,

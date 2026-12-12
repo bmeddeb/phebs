@@ -191,6 +191,14 @@ while retaining fresh citations and complete publication. Source reads,
 evidence staging, resolver and relationship work remain measurable stages in
 PHEBS-73. Auxiliary cache bytes inherit committed-generation retention.
 
+PHEBS-73 supplies prospective combined-result v2 attribution. Separate readiness
+milestones and unique current-generation executor reuse accompany unioned
+handler/deferral intervals with explicit unattributed time. Bounded reporting,
+catalog-progress and native reuse tests form the PHEBS-64/70 acceptance record.
+The working target is changed-partition parser work and bounded catalog
+progress. The absolute freshness budget remains undecided, and historical
+combined-scale results retain their measured claims.
+
 **Current scheduling snapshot (2026-10-18, T48.1a):** merged main through
 [PR #128](https://github.com/bmeddeb/phebs/pull/128) contains the scheduled
 independent Mac implementation and presentation leaves. The

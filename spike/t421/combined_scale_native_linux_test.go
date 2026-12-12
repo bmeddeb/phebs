@@ -15,10 +15,12 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +28,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bmeddeb/phebs/internal/extractionpublication"
+	"github.com/bmeddeb/phebs/internal/repositoryindex"
 	phebssync "github.com/bmeddeb/phebs/internal/sync"
 	"golang.org/x/sys/unix"
 )
@@ -107,11 +111,12 @@ type combinedScaleEpochResult struct {
 	// ExtractionRefused counts settled partitions whose only failure is a
 	// field-reference pack refusing a corpus without a SCIP producer.
 	ExtractionRefused int `json:"extraction_refused_field_reference"`
-	// PHEBS-63: summed handle time of this epoch's successful index jobs
-	// (job lifecycle log; 0 when job diagnostics are off) and the extraction
-	// partitions this epoch did not materialize.
-	IndexSeconds     float64 `json:"index_seconds"`
-	ReusedPartitions int     `json:"reused_partitions"`
+	// PHEBS-73 counts reuse from complete current-generation executor reports.
+	// -1 means attribution is unavailable. V2 convergence includes startup.
+	IndexSeconds         float64              `json:"index_seconds"`
+	ReusedPartitions     int                  `json:"reused_partitions"`
+	StartupHealthSeconds float64              `json:"startup_health_seconds"`
+	Timing               *combinedEpochTiming `json:"timing,omitempty"`
 }
 
 type combinedScaleResult struct {
@@ -170,7 +175,7 @@ func TestLinuxCombinedScaleRequiredNative(t *testing.T) {
 		t.Fatal("run unprivileged")
 	}
 	run := &combinedScaleRun{t: t, request: request, catalogs: map[string]string{}}
-	run.result.Schema = "phebs60-combined-scale-v1"
+	run.result.Schema = "phebs60-combined-scale-v2"
 	defer func() {
 		run.result.ElapsedSeconds = time.Since(started).Seconds()
 		encoded, err := json.MarshalIndent(run.result, "", "  ")
@@ -258,7 +263,7 @@ func (run *combinedScaleRun) execute(ctx context.Context) error {
 		return err
 	}
 	run.apiKey = hex.EncodeToString(key)
-	run.env = []string{"PATH=/usr/bin:/bin", "LANG=C", "HOME=" + run.home, "TMPDIR=" + run.tmp, "GIT_CONFIG_NOSYSTEM=1",
+	run.env = []string{"PATH=/usr/bin:/bin", "LANG=C", "TZ=UTC", "HOME=" + run.home, "TMPDIR=" + run.tmp, "GIT_CONFIG_NOSYSTEM=1",
 		"PHEBS_ZOEKT_GIT_INDEX=" + filepath.Join(request.Runtime, "bin", "zoekt-git-index"),
 		"PHEBS_FOCUSED_INDEX=" + filepath.Join(request.Runtime, "bin", "phebs-focused-index"),
 		"PHEBS_BUF=" + filepath.Join(request.Runtime, "bin", "buf"),
@@ -379,7 +384,8 @@ func (run *combinedScaleRun) importRevision(ctx context.Context, index int) (str
 }
 
 func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical string) error {
-	result := combinedScaleEpochResult{Epoch: index + 1, LogicalRevision: logical}
+	result := combinedScaleEpochResult{Epoch: index + 1, LogicalRevision: logical, ReusedPartitions: -1}
+	defer func() { run.result.Epochs = append(run.result.Epochs, result) }()
 	importStarted := time.Now()
 	commit, err := run.importRevision(ctx, index)
 	if err != nil {
@@ -405,7 +411,9 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
 		return err
 	}
+	convergeStarted := time.Now()
 	server, err := run.start(ctx, configPath, filepath.Join(run.request.Work, fmt.Sprintf("server-%d.log", index+1)))
+	result.StartupHealthSeconds = time.Since(convergeStarted).Seconds()
 	if err != nil {
 		return err
 	}
@@ -419,12 +427,12 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 	if index == 0 {
 		wait = combinedScaleColdWait
 	}
-	convergeStarted := time.Now()
-	summary, err := run.converge(ctx, server, commit, versions[logical], wait)
-	result.ConvergeSeconds = time.Since(convergeStarted).Seconds()
+	ready := combinedReadiness{start: convergeStarted, commit: commit, version: versions[logical]}
+	summary, err := run.converge(ctx, server, commit, versions[logical], wait, &ready)
+	convergedAt := time.Now()
+	result.ConvergeSeconds = convergedAt.Sub(convergeStarted).Seconds()
 	result.PeakTreeRSSBytes, result.PeakServerRSSBytes, result.MinMemAvailableBytes = server.sampler.peaks()
 	if err != nil {
-		run.result.Epochs = append(run.result.Epochs, result)
 		return fmt.Errorf("%w\n%s", err, server.tail())
 	}
 	result.CatalogServiceCount = summary.repository.CatalogServiceCount
@@ -469,15 +477,32 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 	}
 	serverLog := server.logPath
 	server = nil
-	result.ReusedPartitions = result.ExtractionPartitions - result.ExtractionAttempts
-	if result.IndexSeconds, err = combinedScaleIndexSeconds(serverLog); err != nil {
+	source, err := repositoryindex.ReadSourceManifestContext(ctx, filepath.Join(run.dataRoot, "index"), run.repository)
+	if err != nil || len(source.Revisions) == 0 || source.Revisions[0].Commit != commit || source.Digest != ready.SourceGeneration {
+		return errors.Join(err, errors.New("epoch timing indexed source changed"))
+	}
+	if err := combinedValidateExtraction(filepath.Join(run.dataRoot, "extraction-publications"), run.repository, ready, result.ExtractionPartitions); err != nil {
 		return err
 	}
+	logFile, err := os.Open(serverLog)
+	if err != nil {
+		return err
+	}
+	timing, timingErr := combinedAnalyzeTiming(logFile, ready, run.repository, convergedAt, result.ExtractionPartitions)
+	_ = logFile.Close()
+	result.Timing = &timing
+	if timingErr != nil {
+		return timingErr
+	}
+	if timing.TerminalPartitions != result.ExtractionRefused {
+		return errors.New("epoch timing terminal partition mismatch")
+	}
+	result.ReusedPartitions, result.IndexSeconds = timing.ReusedPartitions, timing.IndexHandleSeconds
+
 	result.DataRootBytes, err = combinedScaleDiskBytes(run.dataRoot)
 	if err != nil {
 		return err
 	}
-	run.result.Epochs = append(run.result.Epochs, result)
 	combinedScaleLogf("epoch %d converged in %.0fs peak tree RSS %d MiB min MemAvailable %d MiB data %d MiB changed services %d changed_at moved %d",
 		index+1, result.ConvergeSeconds, result.PeakTreeRSSBytes>>20, result.MinMemAvailableBytes>>20, result.DataRootBytes>>20, result.ChangedServices, result.ChangedAtMoved)
 	if index > 0 && result.ChangedServices > 1 {
@@ -653,10 +678,13 @@ type combinedScaleInventory struct {
 }
 
 type combinedScaleObservation struct {
-	State       string `json:"state"`
-	Publication *struct {
-		State       string `json:"state"`
-		RecordCount int    `json:"record_count"`
+	SourceGeneration string `json:"source_generation_digest"`
+	State            string `json:"state"`
+	Publication      *struct {
+		Generation       string `json:"generation_digest"`
+		SourceGeneration string `json:"source_generation_digest"`
+		State            string `json:"state"`
+		RecordCount      int    `json:"record_count"`
 	} `json:"publication"`
 	Planning *struct {
 		State   string `json:"state"`
@@ -675,6 +703,7 @@ type combinedScaleObservation struct {
 }
 
 type combinedScaleExtraction struct {
+	Generation     string `json:"generation,omitempty"`
 	State          string `json:"state"`
 	Total          int    `json:"total_partitions"`
 	Materialized   int    `json:"materialized"`
@@ -697,12 +726,17 @@ type combinedScaleSummary struct {
 
 // converge polls product endpoints until the exact commit and catalog version
 // are current everywhere, or a terminal failure or the deadline is reached.
-func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScaleServer, commit, version string, wait time.Duration) (combinedScaleSummary, error) {
+func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScaleServer, commit, version string, wait time.Duration, ready *combinedReadiness) (combinedScaleSummary, error) {
 	deadline := time.Now().Add(wait)
 	nextReport := time.Now().Add(combinedScaleReport)
 	repo := url.QueryEscape(run.repository)
 	var summary combinedScaleSummary
 	state := "starting"
+	var sourceGeneration string
+	searchable := false
+	validatedExtraction, validatedObservation := "", ""
+	inspectedExtraction := ""
+	var inspectedAuthority extractionpublication.PlanningAuthority
 	for {
 		select {
 		case err := <-server.waited:
@@ -724,29 +758,63 @@ func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScale
 		}
 		observationStatus, observationErr := run.getJSON(ctx, "/api/observation-progress?repository="+repo, &observation)
 		extractionStatus, extractionErr := run.getJSON(ctx, "/api/extraction-progress?repository="+repo, &extraction)
+		if extractionErr == nil && extractionStatus == http.StatusOK && extraction.State != "unavailable" && !combinedTimingDigest(extraction.Generation) {
+			return summary, errors.New("combined-scale v2 requires a runtime exposing extraction progress generation")
+		}
 		inventoryStatus, inventoryErr := run.getJSON(ctx, "/api/services?page_size=1&repository="+repo, &inventory)
 		indexed := row.IndexedCommit == commit && row.LatestStatus == "done"
-		observed := observationErr == nil && observation.State == "current"
-		extracted := extractionErr == nil && extraction.State == "current"
+		if indexed && !searchable {
+			searchable = run.searchReady(ctx, commit)
+		}
+		if indexed && sourceGeneration == "" {
+			source, err := repositoryindex.ReadSourceManifestContext(ctx, filepath.Join(run.dataRoot, "index"), run.repository)
+			if err == nil && len(source.Revisions) > 0 && source.Revisions[0].Commit == commit {
+				sourceGeneration = source.Digest
+			}
+		}
+		observed := observationErr == nil && observationStatus == http.StatusOK && observation.State == "current" &&
+			sourceGeneration != "" && observation.SourceGeneration == sourceGeneration && observation.Publication != nil &&
+			observation.Publication.SourceGeneration == sourceGeneration
+		extracted := extractionErr == nil && extractionStatus == http.StatusOK && extraction.State == "current"
 		refused := 0
 		if extractionErr == nil && extraction.State == "settled" && extraction.Failed > 0 {
 			// PHEBS-61: the default-on field-reference packs refuse this
 			// synthetic corpus (no SCIP producer). Those refusals, and only
 			// those, are tolerated; every failure must be accounted for.
-			refused = combinedScaleRefusedFieldReference(filepath.Dir(server.logPath))
+			refused = combinedScaleRefusedFieldReference(server.logPath, extraction.Generation)
 			extracted = refused == extraction.Failed
 		}
-		catalogued := inventoryErr == nil && inventory.Repository.SourceCommit == commit &&
+		if observed && extracted && (extraction.Generation != validatedExtraction || observation.Publication.Generation != validatedObservation) {
+			if extraction.Generation != inspectedExtraction {
+				runtime := extractionpublication.Runtime{Root: filepath.Join(run.dataRoot, "extraction-publications")}
+				authority, err := runtime.SchedulePlanningAuthority(run.repository, extraction.Generation)
+				if err == nil {
+					inspectedExtraction, inspectedAuthority = extraction.Generation, authority
+				}
+			}
+			if inspectedExtraction == extraction.Generation && inspectedAuthority.SourceGenerationDigest == sourceGeneration && inspectedAuthority.ObservationGenerationDigest == observation.Publication.Generation {
+				validatedExtraction, validatedObservation = extraction.Generation, observation.Publication.Generation
+			}
+		}
+		extracted = observed && extracted && extraction.Generation != "" && extraction.Generation == validatedExtraction && observation.Publication.Generation == validatedObservation
+		catalogued := inventoryErr == nil && inventoryStatus == http.StatusOK && inventory.Repository.SourceCommit == commit &&
 			inventory.Repository.Authority.Version == version &&
 			inventory.Repository.CatalogServiceCount == combinedScaleServices &&
 			inventory.Repository.CurrentCount == inventory.Repository.LiveServiceCount &&
-			inventory.Repository.LiveServiceCount > 0
+			inventory.Repository.LiveServiceCount > 0 && inventory.Repository.StaleCount == 0 && inventory.Repository.UnavailableCount == 0 && inventory.Repository.ConflictCount == 0
+		sample := combinedReadinessSample{IndexedCommit: row.IndexedCommit, CatalogCommit: inventory.Repository.SourceCommit,
+			CatalogVersion: inventory.Repository.Authority.Version, Source: sourceGeneration, ObservationSource: observation.SourceGeneration,
+			Extraction: extraction.Generation, IndexedReady: indexed, SearchReady: searchable, EvidenceReady: observed && extracted, CatalogReady: catalogued}
+		if observation.Publication != nil {
+			sample.Observation = observation.Publication.Generation
+		}
+		ready.observe(time.Now(), sample)
 		state = fmt.Sprintf("indexed=%t(%s/%s) observation=%s/%d extraction=%s/%d %d/%d failed=%d services=%s/%d live=%d current=%d stale=%d unavailable=%d conflict=%d",
 			indexed, combinedScaleShort(row.IndexedCommit), row.LatestStatus, combinedScaleObservationState(observation, observationStatus), observationStatus,
 			extraction.State, extractionStatus, extraction.Succeeded, extraction.Total, extraction.Failed,
 			inventory.Repository.Authority.Version, inventoryStatus, inventory.Repository.LiveServiceCount,
 			inventory.Repository.CurrentCount, inventory.Repository.StaleCount, inventory.Repository.UnavailableCount, inventory.Repository.ConflictCount)
-		if indexed && observed && extracted && catalogued {
+		if indexed && searchable && observed && extracted && catalogued {
 			summary.repository = inventory.Repository
 			summary.extraction = extraction
 			summary.refusedFieldReference = refused
@@ -966,83 +1034,75 @@ func combinedScaleDiskBytes(root string) (uint64, error) {
 	return total, err
 }
 
-// combinedScaleRefusedFieldReference counts distinct extraction partitions of
-// the most recently logged extraction generation whose latest outcome is a
-// field-reference pack's terminal refusal for a missing SCIP producer. Logs
-// are read in epoch order because a settled generation may have been logged
-// by an earlier epoch's server. Any other terminal outcome is not counted, so
-// it still fails convergence.
-func combinedScaleRefusedFieldReference(work string) int {
-	latest := map[string]bool{}
-	generations := map[string]string{}
-	newest := ""
-	for epoch := 1; ; epoch++ {
-		raw, err := os.ReadFile(filepath.Join(work, fmt.Sprintf("server-%d.log", epoch)))
-		if err != nil {
-			break
-		}
-		combinedScaleScanRefusals(raw, latest, generations, &newest)
+// combinedScaleRefusedFieldReference counts only the selected schedule's
+// current-epoch missing-SCIP refusals. An unavailable trace cannot admit failures.
+func combinedScaleRefusedFieldReference(logPath, generation string) int {
+	file, err := os.Open(logPath)
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = file.Close() }()
+	latest, err := combinedPartitionReports(file, generation)
+	if err != nil {
+		return 0
 	}
 	count := 0
-	for identity, refused := range latest {
-		if refused && generations[identity] == newest {
+	for _, timing := range latest {
+		if timing.Outcome == "terminal_refusal" &&
+			(timing.Domain == "scip-proto-field" || timing.Domain == "scip-thrift-field") &&
+			timing.RefusalClassification == "unsupported_input" && timing.RefusalDimension == "scip_producer" {
 			count++
 		}
 	}
 	return count
 }
 
-func combinedScaleScanRefusals(raw []byte, latest map[string]bool, generations map[string]string, newest *string) {
-	const marker = "extraction partition timing: "
-	for _, line := range strings.Split(string(raw), "\n") {
-		index := strings.Index(line, marker)
-		if index < 0 {
-			continue
-		}
-		var timing struct {
-			Identity       string `json:"identity"`
-			Generation     string `json:"generation"`
-			Domain         string `json:"domain"`
-			Outcome        string `json:"outcome"`
-			Classification string `json:"refusal_classification"`
-			Dimension      string `json:"refusal_dimension"`
-		}
-		if json.Unmarshal([]byte(line[index+len(marker):]), &timing) != nil || timing.Identity == "" {
-			continue
-		}
-		generations[timing.Identity] = timing.Generation
-		*newest = timing.Generation
-		latest[timing.Identity] = timing.Outcome == "terminal_refusal" &&
-			(timing.Domain == "scip-proto-field" || timing.Domain == "scip-thrift-field") &&
-			timing.Classification == "unsupported_input" && timing.Dimension == "scip_producer"
+// The frozen corpus includes root go.mod. One exact-file, one-match request
+// verifies that search serves this epoch's immutable commit before recording
+// usable search. It stops probing after the first successful observation.
+func (run *combinedScaleRun) searchReady(ctx context.Context, commit string) bool {
+	query := url.Values{"q": {"repo:^" + regexp.QuoteMeta(run.repository) + "$ file:^go\\.mod$ module"}, "max_matches": {"1"}, "context_lines": {"0"}}
+	var response struct {
+		Files []struct {
+			Repository string `json:"repo"`
+			Path       string `json:"path"`
+			Commit     string `json:"ref"`
+		} `json:"files"`
 	}
+	status, err := run.getJSON(ctx, "/api/search?"+query.Encode(), &response)
+	return err == nil && status == http.StatusOK && len(response.Files) == 1 && response.Files[0].Repository == run.repository &&
+		response.Files[0].Path == "go.mod" && response.Files[0].Commit == commit
 }
 
-// combinedScaleIndexSeconds sums handle_ms over successful index-job
-// lifecycle reports in one epoch's server log (PHEBS-63).
-func combinedScaleIndexSeconds(logPath string) (float64, error) {
-	raw, err := os.ReadFile(logPath)
-	if err != nil {
-		return 0, err
+func TestCombinedScaleSearchReadiness(t *testing.T) {
+	for _, mode := range []string{"current", "stale", "wrong_repository", "missing", "failed"} {
+		t.Run(mode, func(t *testing.T) {
+			commit := strings.Repeat("a", 40)
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path != "/api/search" || request.URL.Query().Get("max_matches") != "1" || request.URL.Query().Get("context_lines") != "0" {
+					t.Error("unbounded search probe")
+				}
+				file := map[string]string{"repo": "example.invalid/timing", "path": "go.mod", "ref": commit}
+				if mode == "stale" {
+					file["ref"] = strings.Repeat("b", 40)
+				}
+				if mode == "wrong_repository" {
+					file["repo"] = "example.invalid/other"
+				}
+				files := []map[string]string{file}
+				if mode == "missing" {
+					files = nil
+				}
+				if mode == "failed" {
+					writer.WriteHeader(http.StatusServiceUnavailable)
+				}
+				_ = json.NewEncoder(writer).Encode(map[string]any{"files": files})
+			}))
+			defer server.Close()
+			run := combinedScaleRun{repository: "example.invalid/timing", listen: strings.TrimPrefix(server.URL, "http://"), client: server.Client()}
+			if got := run.searchReady(t.Context(), commit); got != (mode == "current") {
+				t.Fatalf("usable search=%t", got)
+			}
+		})
 	}
-	var total int64
-	for _, line := range strings.Split(string(raw), "\n") {
-		_, report, found := strings.Cut(line, "job lifecycle: ")
-		if !found {
-			continue
-		}
-		var event struct {
-			Schema   string `json:"schema"`
-			Event    string `json:"event"`
-			Kind     string `json:"kind"`
-			HandleMS int64  `json:"handle_ms"`
-		}
-		if json.Unmarshal([]byte(report), &event) != nil || event.Schema != "phebs-job-lifecycle-v1" {
-			continue
-		}
-		if event.Kind == "indexing_job" && event.Event == "done" {
-			total += event.HandleMS
-		}
-	}
-	return float64(total) / 1000, nil
 }

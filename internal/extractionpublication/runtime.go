@@ -1645,7 +1645,8 @@ func (runtime *Runtime) Progress(ctx context.Context, repository string) (Progre
 		return Progress{}, invalid("progress generation schedule")
 	}
 	progress := Progress{
-		State: string(schedule.Status), Total: schedule.TotalChunks,
+		Generation: schedule.Generation,
+		State:      string(schedule.Status), Total: schedule.TotalChunks,
 		Materialized: schedule.Materialized, Pending: schedule.Pending,
 		Running: schedule.Running, Succeeded: schedule.Succeeded,
 		Failed: schedule.Failed, Domains: len(generation.Domains),

@@ -3328,6 +3328,45 @@ process logger while the repository mirror lock is held, so a slow log
 destination can extend that diagnostic turn. Keep the destination draining
 and enable these switches only for a bounded investigation.
 
+The authorized extraction-progress HTTP/MCP response includes the selected
+execution schedule's `generation` when a schedule is available. It comes from
+the existing fenced schedule read. A retry can increase `materialized` beyond
+the partition count, so subtracting those values cannot measure parser reuse.
+Use the current generation's unique settled executor reports and their
+`reused` flags. A final checkpoint reuse can follow an earlier execution in the
+same epoch. Attempt and handle totals retain that earlier work. Missing reports
+leave reuse unavailable.
+
+The prospective PHEBS-60 combined-run result uses schema
+`phebs60-combined-scale-v2`. Its convergence window starts before server launch
+and includes startup through final readiness. `startup_health_seconds` records
+the health boundary. The timing section records first-observed search,
+evidence-settled and catalog-ready milestones separately. A one-match search
+for root `go.mod` must return the expected immutable commit before search is
+ready. Evidence settlement
+can include the explicitly admitted missing-SCIP field-reference refusals,
+which remain separately counted. Readiness uses the existing five-second
+product loop and includes request latency. Selected source/observation and
+extraction-generation controls are checked before accepting evidence timing.
+
+Job and scheduler handler intervals are clipped to the epoch window and
+unioned. `observed_busy_seconds` measures time covered by those handlers,
+including their internal I/O and lock waits. `observed_wait_seconds` covers
+logged deferral/retry gaps during which no observed handler runs. The remaining
+`unattributed_seconds` stays explicit. Stage rows retain overlapping intervals,
+so their durations and the extraction source/executor/result/assembly handle
+totals must be read independently. Ordinary log timestamps have one-second
+resolution. These figures describe diagnostic wall intervals.
+
+Analysis streams at most 128 MiB, accepts at most 100,000 recognized reports
+and caps each log line at 64 KiB. Truncated or malformed reports, missing
+partition coverage and generation/authority mismatches refuse attribution.
+The harness checks bounded publication controls after joining the server.
+Historical v1 results keep their original bytes and interpretation. A v2 run
+requires a runtime exposing the selected progress generation. The bounded
+fixtures establish reporting behavior and parser-work reduction. An absolute
+freshness target remains undecided following Ben's answer.
+
 #### Closed pipeline refusals
 
 Derived-pipeline failures that reach the source-partition, observation,

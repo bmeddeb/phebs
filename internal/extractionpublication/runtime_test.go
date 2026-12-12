@@ -499,7 +499,7 @@ func TestRuntimeProgressReadsOnlyBoundedScheduleAndCurrentPointers(t *testing.T)
 	state.mu.Unlock()
 
 	progress, err := runtime.Progress(t.Context(), plan.Repository)
-	if err != nil || progress.State != "active" || progress.Total != len(plan.Expected) ||
+	if err != nil || progress.Generation != schedule.Generation || progress.State != "active" || progress.Total != len(plan.Expected) ||
 		progress.Materialized != len(plan.Expected) || progress.Pending != len(plan.Expected)-1 ||
 		progress.Running != 1 || progress.Domains != 1 || progress.CurrentDomains != 0 {
 		t.Fatalf("progress = %+v, error=%v", progress, err)
@@ -512,6 +512,20 @@ func TestValidateProgressAllowsMaterializedRetryAttempts(t *testing.T) {
 		progress Progress
 		wantErr  bool
 	}{
+		{
+			name:     "selected generation",
+			progress: Progress{Generation: "sha256:" + strings.Repeat("1", 64), State: "active", Total: 1, Domains: 1},
+		},
+		{
+			name:     "malformed generation",
+			progress: Progress{Generation: "invalid", State: "active", Total: 1, Domains: 1},
+			wantErr:  true,
+		},
+		{
+			name:     "unavailable generation",
+			progress: Progress{Generation: "sha256:" + strings.Repeat("1", 64), State: "unavailable"},
+			wantErr:  true,
+		},
 		{
 			name: "active retry",
 			progress: Progress{

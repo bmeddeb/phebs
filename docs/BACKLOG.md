@@ -20808,6 +20808,18 @@ nonmatching authority, and cover cold/delta/A→B→A through bounded fixture
 tests. Historical evidence retains its exact bytes. Existing combined-scale
 workloads require their own execution authorization.
 
+PHEBS-73 selects prospective combined-result v2 with separate first-observed
+search, evidence-settled and catalog-ready milestones, current-generation
+executor reuse counts, unioned handler/deferral intervals and explicit
+unattributed time. The response's optional selected schedule generation comes
+from existing fenced reads. Bounded fixtures cover cold/delta/A→B→A reporting,
+overlap, missing/truncated events and stale authority. Production polling and
+frozen accounting inventories retain their counts. PHEBS-71, PHEBS-72 and this
+reporting leaf satisfy PHEBS-64's implementation and integration-test acceptance
+and PHEBS-70's selected direction. The relative target is bounded catalog
+progress and unchanged-partition parser avoidance. Ben answered that an
+absolute freshness budget is undecided. Historical scale evidence stays exact.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

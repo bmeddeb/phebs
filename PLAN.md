@@ -21665,3 +21665,90 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     across lookup, replay and installation, including bounded control I/O and
     store latency, and is released before assembly. There is no full-corpus or
     shard scan, new goroutine, timer, polling cadence, schema or child process.
+- **2026-12-12 — PHEBS-73 readiness and wait attribution completes the PHEBS-64/70 implementation sequence (Ben asked to continue both open parents).**
+  - **Decision.** Prospective combined-scale result v2 starts its convergence
+    window before server launch, records the startup-health boundary, and
+    separates first-observed usable search, settled-evidence and selected
+    catalog readiness. The existing five-second product loop supplies these
+    observations. They are upper-bound observations subject to request latency.
+    Usable search additionally requires one exact-file, one-match root `go.mod`
+    query to return the expected immutable commit. The probe stops after that
+    first successful response. Catalog/evidence milestones remain independent
+    of the query's readiness.
+    Explicitly admitted missing-SCIP field-reference refusals remain counted
+    separately from successful evidence. The extraction-progress response adds
+    an optional selected schedule `generation` from its existing fenced read.
+    Absent schedules and retained generation-less values remain readable.
+  - **Identity and completeness.** The harness checks the indexed HEAD source
+    manifest, current observation source/generation and the selected extraction
+    planning authority before accepting an evidence milestone. Changed selected
+    generations replace the earlier evidence milestone. After server join it
+    rechecks the source and uses production planning/status readers to require
+    complete selected plan/root controls. Reuse counts unique current-generation
+    settled executor identities, using the latest attempt and its actual
+    `reused` flag. Missing coverage, malformed/truncated logs, stale generations
+    or mismatched source/observation authority refuse attribution. Unavailable
+    reuse is represented by -1. It cannot be inferred from scheduler materialized
+    counters, which include retry attempts.
+  - **Intervals and limits.** Existing job and scheduler durations produce
+    clipped wall intervals. Their union is observed handler time, including
+    internal I/O or lock waiting. Deferral/retry gaps contribute observed wait
+    only outside that union. The remaining wall time stays unattributed. Per-
+    stage intervals may overlap, and source-acquire/executor/result/assembly
+    handle totals describe work independently of elapsed latency. Ordinary
+    process-log timestamps have whole-second resolution. Analysis streams at
+    most 128 MiB with 64-KiB line and 100,000-recognized-report limits. Open
+    handlers are counted explicitly without inventing terminal durations. Advisory
+    diagnostics remain advisory to the production pipeline. An incomplete
+    diagnostic record refuses the harness's attribution result.
+  - **Target and parent disposition.** Ben's faster-update direction is expressed
+    as bounded ordinary catalog progress while unrelated retirement runs, plus
+    parser execution proportional to changed complete partition inputs. PHEBS-71
+    removes the observed stale-preimage dependency from that ordinary progress
+    path. PHEBS-72's native three-partition delta and return execute one parser
+    and reuse two, with fresh citations and complete publication. PHEBS-73 tests
+    the reporting contract with comparable bounded cold/delta/return traces and
+    genuine small candidate/plan/root controls. The existing PHEBS-64 trace
+    attributes 2,598 of the 3,015-second historical return window to stale-state
+    preimage waiting. Overlapping resolver and relationship rebuilds remain
+    recorded costs, roughly 95 seconds each in that trace. They stay separate
+    stages in prospective reports. These implementation decisions and bounded
+    acceptance close the PHEBS-64/70 sequence when their exact Linux gates pass.
+    Ben answered that the numerical freshness budget is undecided. That remains
+    an explicit product tradeoff. Historical results keep their bytes and
+    measured claims. The reporting change establishes no new scale or SLO result.
+  - **Alternatives considered.** Subtracting materialized chunks from total
+    partitions confuses retries and parser avoidance. Summing overlapping job
+    durations overstates wall time. Treating every diagnostic gap as lifecycle
+    waiting assigns a cause without an event. The selected report retains exact
+    generation matching, unions observed intervals and exposes unknown time.
+  - **Production steady-state cost.** An authorized extraction-progress HTTP/MCP
+    request serializes one additional 71-byte schedule digest and validates it
+    with a bounded hex decode. Runtime construction and all ordinary query,
+    sync, startup/restart, retry/no-op, publication and lifecycle work add zero
+    store calls, filesystem reads, scans, timers, children or lock acquisitions.
+    The existing two schedule reads, generation/current-pointer reads and
+    response cap retain their bounds. Frozen per-file store-call, startup and
+    subprocess inventories retain their counts. There is no store schema,
+    durable cache or retention change in this leaf.
+  - **Harness cost.** The harness reads one at-most-8-MiB source manifest after
+    indexing becomes current, retrying unavailable controls only in the existing
+    product loop, and rechecks it after join. A one-entry immutable authority
+    cache avoids repeated plan reads while the visible extraction generation
+    stays the same, including a successful stale-authority probe. A changed
+    generation or failed probe repeats bounded planning reads at that cadence.
+    Planning validation reads one schedule binding, generation and at most 64
+    plans. Final status validation additionally opens at most 31,360 result
+    controls and 64 selected roots and performs at most 64 existing current-root
+    validations, each with its existing bounded pointer/generation/plan/root
+    reads. These are source-free diagnostic reads after server join, with no
+    production lock held. They add no source-member or shard scan. The log
+    analyzer retains O(events) bounded identity/interval state under its
+    100,000-report limit, has a 64-KiB scanner buffer, and sorts intervals in
+    O(events log events). It writes
+    only the existing requested result file. Until usable search is observed, it
+    adds one exact-file query per existing product turn, capped to one match and
+    zero context lines. That query incurs ordinary search work and can warm the
+    selected shards. Missing-SCIP admission scans only
+    the current epoch's bounded log at the existing product cadence. No new
+    process, concurrent worker, polling cadence or on-disk history is introduced.

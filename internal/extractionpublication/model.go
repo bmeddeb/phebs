@@ -209,6 +209,7 @@ type DomainStatus struct {
 // generation control and at most MaxDomains current pointers; it never opens partition results, candidate
 // members, source content, or evidence rows.
 type ExtractionProgress struct {
+	Generation     string `json:"generation,omitempty"`
 	State          string `json:"state"`
 	Total          int    `json:"total_partitions"`
 	Materialized   int    `json:"materialized"`
@@ -226,6 +227,9 @@ type ExtractionProgress struct {
 type Progress = ExtractionProgress
 
 func ValidateProgress(value Progress) error {
+	if value.Generation != "" && !validDigest(value.Generation) {
+		return invalid("progress generation")
+	}
 	if value.State == "unavailable" {
 		if value != (Progress{State: "unavailable"}) {
 			return invalid("unavailable progress")
