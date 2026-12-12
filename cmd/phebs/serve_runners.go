@@ -277,6 +277,9 @@ func reconcileServeCatalogs(d *serveDeps) error {
 		d.relationshipRuntime, d.acquireLifecycleMutation, d.searchGenerationPins,
 		d.relationshipCache, d.relationshipV3Cache,
 	)
+	if semanticLaunch == nil {
+		serviceRuntime.acquirePreimageCleanup = d.acquireObservationTransition
+	}
 	d.catalogReconciler = catalogReconciler
 	d.v3CatalogReconciler = v3CatalogReconciler
 	d.serviceRuntime = serviceRuntime

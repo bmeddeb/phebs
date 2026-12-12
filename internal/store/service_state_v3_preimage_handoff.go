@@ -58,7 +58,7 @@ func (s *Surreal) DrainServiceStateV3PreimageHandoff(
 	if err := s.fenceServiceStateV3PreimageHandoff(ctx, tx, selected); err != nil {
 		return ServiceStateV3PreimageDrain{}, err
 	}
-	prior, err := s.serviceStateV3HandoffInventory(ctx, tx, selected.Repository)
+	prior, err := s.serviceStateV3PreimageInventory(ctx, tx, selected.Repository, true)
 	if err != nil {
 		return ServiceStateV3PreimageDrain{}, err
 	}
@@ -93,7 +93,7 @@ func (s *Surreal) DrainServiceStateV3PreimageHandoff(
 			if err != nil {
 				return ServiceStateV3PreimageDrain{}, err
 			}
-			remaining, err := s.serviceStateV3HandoffInventory(ctx, tx, selected.Repository)
+			remaining, err := s.serviceStateV3PreimageInventory(ctx, tx, selected.Repository, true)
 			if err != nil {
 				return ServiceStateV3PreimageDrain{}, err
 			}
@@ -138,12 +138,13 @@ func (s *Surreal) fenceServiceStateV3PreimageHandoff(
 // The summary is the snapshot owner; row desired/active catalog identities
 // cannot substitute for it. When no summary remains, a bounded sentinel
 // refuses orphan rows. It never scans every live row to exclude one snapshot.
-func (s *Surreal) serviceStateV3HandoffInventory(
+func (s *Surreal) serviceStateV3PreimageInventory(
 	ctx context.Context,
 	tx *surrealdb.Transaction,
 	repository string,
+	handoff bool,
 ) (*serviceRepositoryStateRec, error) {
-	if err := chargeServiceStateV3HandoffRead(ctx, true); err != nil {
+	if err := chargeServiceStateV3HandoffRead(ctx, handoff); err != nil {
 		return nil, err
 	}
 	results, err := storeQuery[[]serviceRepositoryStateRec](ctx, s.accounting, tx, `
@@ -171,7 +172,7 @@ SELECT * FROM service_state_v3_repository_preimage
 	if prior != nil {
 		return prior, nil
 	}
-	if err := chargeServiceStateV3HandoffRead(ctx, true); err != nil {
+	if err := chargeServiceStateV3HandoffRead(ctx, handoff); err != nil {
 		return nil, err
 	}
 	orphans, err := storeQuery[[]struct {

@@ -46,6 +46,10 @@ const (
 
 var ErrInvalidServiceStateV3 = errors.New("invalid service state v3")
 
+// ErrServiceStateV3PreimageBacklog identifies the recoverable prerequisite
+// separately from other conflicts so the ordinary worker can drain it.
+var ErrServiceStateV3PreimageBacklog = fmt.Errorf("preimage lifecycle backlog: %w", ErrConflict)
+
 type ServiceStateV3Plan struct {
 	Schema                 string
 	Digest                 string
@@ -2860,8 +2864,8 @@ COMMIT;`, map[string]any{
 	if err != nil {
 		if strings.Contains(err.Error(), serviceStateV3PreimageBacklogMarker) {
 			return WithDeferral(fmt.Errorf(
-				"commit service state v3 chunk: preimage lifecycle backlog: %w",
-				ErrConflict,
+				"commit service state v3 chunk: %w",
+				ErrServiceStateV3PreimageBacklog,
 			))
 		}
 		return fmt.Errorf("commit service state v3 chunk: %w", err)

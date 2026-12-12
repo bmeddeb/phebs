@@ -265,7 +265,7 @@ func TestServiceStateV3PreimageHandoffNative(t *testing.T) {
 	if err := fixture.store.fenceServiceStateV3PreimageHandoff(ctx, tx, selected); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := fixture.store.serviceStateV3HandoffInventory(ctx, tx, fixture.repository)
+	snapshot, err := fixture.store.serviceStateV3PreimageInventory(ctx, tx, fixture.repository, true)
 	if err != nil || snapshot == nil {
 		t.Fatalf("race snapshot: %+v/%v", snapshot, err)
 	}

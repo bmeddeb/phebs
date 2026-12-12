@@ -20756,6 +20756,45 @@ names v0.3.28. This closes PHEBS-65's last acceptance item. Acceptance:
 `shellcheck deploy/verify.sh` is clean and `git diff --check` is clean. A
 cluster re-run with a SIGKILL restart is not established.
 
+*PHEBS-70 (2026-12-12, child of PHEBS-64, Kite):* Ben selected faster
+commit-to-current updates and asked for implementation on dave. The chosen
+direction is cross-commit reuse of unchanged extraction partitions, ordinary
+catalog progress independent of background retirement, and per-stage timing
+that separates usable search from complete evidence and selected catalog
+authority. Comparable bounded delta and A→B→A tests establish improvement.
+An absolute freshness budget still needs Ben's input. The implementation
+leaves are PHEBS-71, PHEBS-72 and PHEBS-73 below. PHEBS-68 retains the auth
+decisions and acceptance criteria above.
+
+*PHEBS-71 (2026-12-12, child of PHEBS-70, Linux track):* when an ordinary
+service-state chunk defers on a stale preimage, release its shared mutation
+custody and controller mutex, acquire exclusive mutation custody then the
+controller mutex, and perform one repository-local cleanup turn. Reuse the
+lifecycle owner's ownership and selected-snapshot checks and its 16-record
+deletion cap. The existing scheduler deferral reclaims the same exact chunk
+after cleanup. ACs cover A→B→A through the ordinary controller with lifecycle
+stopped, selected-target preservation, bounded multi-turn deletion, malformed
+ownership refusal, cancellation, mutation exclusion, frozen accounting
+inventories, docs/glossary and all three Linux CI gates. The PLAN entry records
+the cost and distinguishes ordinary serving from the retained exact handoff.
+
+*PHEBS-72 (2026-12-12, child of PHEBS-70, Linux track):* implement
+cross-commit reuse using canonical complete partition input and extractor
+policy identities, validated imported results and exact new-generation
+publication. ACs include unchanged partition reuse on a one-file delta and
+A→B→A, changed input/policy refusal, corrupt result refusal, cold/restart and
+retention ownership. Measure resolver and relationship rebuild costs beside
+extraction so end-to-end improvement has stage attribution. Preserve existing
+generation, completeness, citation, accounting and admission fences.
+
+*PHEBS-73 (2026-12-12, child of PHEBS-70, Linux track):* report actual
+partition reuse from executor timing events and bounded per-epoch readiness
+milestones and busy/wait intervals. ACs distinguish usable search, evidence
+and catalog authority, account for overlapping stages, refuse missing or
+nonmatching authority, and cover cold/delta/A→B→A through bounded fixture
+tests. Historical evidence retains its exact bytes. Existing combined-scale
+workloads require their own execution authorization.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

@@ -177,6 +177,13 @@ PHEBS-68, the PR #203 follow-ups that `v0.3.28` lists as known issues, is
 also open. Statements below that call these stacks experimental or
 default-dark predate `v0.3.0`.
 
+The 2026-12-12 faster-update direction is PHEBS-70 under PHEBS-64. Its
+implementation sequence starts with PHEBS-71's bounded ordinary catalog
+cleanup, followed by PHEBS-72's cross-commit partition reuse, with PHEBS-73
+supplying stage/readiness and actual-reuse attribution. Bounded integration
+tests compare delta and A→B→A behavior. Ben's absolute freshness budget is
+open.
+
 **Current scheduling snapshot (2026-10-18, T48.1a):** merged main through
 [PR #128](https://github.com/bmeddeb/phebs/pull/128) contains the scheduled
 independent Mac implementation and presentation leaves. The

@@ -59,6 +59,9 @@ type serviceRuntimeController struct {
 	relationshipV3Cache *relationshippublication.CacheV3
 	pins                map[string]*serviceRuntimeProcessPins
 	uncertainPins       map[string]*serviceRuntimeProcessPins
+	// Ordinary serving supplies exclusive custody for a bounded stale-preimage
+	// turn after a blocked chunk releases its shared mutation lock.
+	acquirePreimageCleanup func(context.Context) (func(), error)
 	// afterActivationTransitionCommit is installed only by the prospective
 	// exact-control path. It owns any reporting failure because the state chunk
 	// is already durable when this callback runs.
@@ -161,6 +164,28 @@ func (controller *serviceRuntimeController) advanceLocked(
 // ProcessServiceStateV3Chunk keeps state mutation inside the selector and
 // backup fence. The store preserves the selected v3 preimage before mutation.
 func (controller *serviceRuntimeController) ProcessServiceStateV3Chunk(
+	ctx context.Context,
+	chunk store.GenerationChunk,
+) (store.ServiceStateV3ChunkResult, error) {
+	result, err := controller.processServiceStateV3Chunk(ctx, chunk)
+	if controller == nil || controller.acquirePreimageCleanup == nil ||
+		!errors.Is(err, store.ErrServiceStateV3PreimageBacklog) {
+		return result, err
+	}
+	release, cleanupErr := controller.acquirePreimageCleanup(ctx)
+	if cleanupErr != nil {
+		return result, store.WithDeferral(fmt.Errorf("preimage cleanup custody: %w", cleanupErr))
+	}
+	defer release()
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	if _, cleanupErr := controller.store.DrainServiceStateV3PreimageBacklog(ctx, chunk.Repository); cleanupErr != nil {
+		return result, fmt.Errorf("service runtime preimage cleanup: %w", cleanupErr)
+	}
+	return result, err
+}
+
+func (controller *serviceRuntimeController) processServiceStateV3Chunk(
 	ctx context.Context,
 	chunk store.GenerationChunk,
 ) (store.ServiceStateV3ChunkResult, error) {

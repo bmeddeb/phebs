@@ -1843,6 +1843,17 @@ restartable `observation-plans/`, incomplete stages, and unrooted generations.
 Restore strict-opens every staged v1/v2 root before installing it and grants no
 authority to an invalid or omitted generation.
 
+When an ordinary v3 service-state update reports a preimage lifecycle backlog,
+its worker performs one repository-local stale-snapshot cleanup turn before
+returning the chunk through the scheduler's existing deferral. Each turn
+deletes at most 16 records under exclusive mutation custody, preserving the
+currently selected snapshot. Further attempts continue a larger backlog.
+This gives a pending catalog update a cleanup path while the background
+lifecycle runner is idle or collecting unrelated catalog members. A backup
+or another exclusive mutation can delay that turn. Ownership corruption
+surfaces as a cleanup error and requires diagnosis. The job's existing lease
+and authority checks run again when the chunk is reclaimed.
+
 The selected historical-publication posture is unbounded in the live
 installation, but backup is not a live retention pin and does not promise the
 same history for every owner. The database export retains all evidence runs,

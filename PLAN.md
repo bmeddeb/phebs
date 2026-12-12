@@ -21526,3 +21526,55 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     v0.3.28, including a SIGKILL restart; pengzuyu was asked on PR #195 to
     re-run it. The pack cards still expire between 2027-01-10 and
     2027-01-16.
+- **2026-12-12 — PHEBS-70/71 faster updates and ordinary catalog progress (Ben asked to pick up the backlog on dave).**
+  - **Direction.** Select cross-commit reuse of unchanged extraction partitions
+    for the faster-update goal. PHEBS-72 owns complete partition input identity,
+    imported-result validation and exact new-generation publication. PHEBS-73
+    owns stage/readiness attribution and actual executor reuse. Comparable
+    bounded delta and A→B→A tests establish improvement. An absolute freshness
+    budget remains Ben's decision.
+  - **Catalog decision.** The PHEBS-64 run-7 trace attributes 2,598 seconds of
+    its 3,015-second return convergence to a stale state snapshot waiting
+    behind unrelated member collection. Ordinary state workers now recognize
+    that precise typed backlog, release shared mutation custody and controller
+    serialization, then acquire exclusive mutation custody before controller
+    serialization for one repository-local cleanup turn. The existing lifecycle
+    deletion implementation validates the summary's historical root owner and
+    current selector, preserves selected preimages, and deletes at most 16
+    records. Cleanup commits before releasing custody. The worker returns the
+    original non-attempt-consuming deferral and the scheduler reclaims the exact
+    chunk through its existing lease and authority checks. A larger snapshot
+    drains across bounded attempts.
+  - **Readers and retained controls.** Ordinary readers retain the final selected
+    summary and selector checks. A reader using an obsolete snapshot refuses
+    after its selector changes. The retained exact handoff still requires its
+    joined owners/readers and fixed read-attempt accounting. Semantic exact
+    launches do not install the ordinary cleanup callback.
+  - **Alternatives considered.** Sweep fairness alone leaves progress dependent
+    on the background owner's rotation and idle timer. Waiting for the indexed
+    commit before startup publication avoids one extra root but leaves stale
+    snapshots after ordinary selection changes. The selected repository-local
+    cleanup addresses the prerequisite at the blocked worker. Its exclusive
+    custody adapts the existing deletion primitive to ordinary serving instead
+    of adopting the joined-reader handoff contract.
+  - **Steady-state cost.** Query/request, sync tick, startup, successful chunks,
+    no-op chunks and publication add zero store calls or children. Startup sets
+    one callback in ordinary serving. A typed backlog adds one exclusive
+    filesystem lock acquisition after releasing the shared lock and mutex,
+    followed by one controller-mutex hold for the cleanup transaction. The
+    blocked attempt has already performed its ordinary bounded projection work.
+    The added transaction submits at most six reads and two writes, deleting
+    at most 16 state records including an optional summary. Its ordinary owner
+    read can decode one at-most-256-KiB catalog root, plus bounded metadata and
+    up to 16 state preimages. Begin/commit and deferred cancel use existing
+    transaction accounting. Cancel has its existing five-second cleanup context.
+    Each later deferred attempt repeats the bounded chunk and cleanup work.
+    The exclusive hold excludes all admitted publication/lifecycle mutations
+    and backup across repositories. No new cache, timer, polling cadence,
+    goroutine, schema, retention allowance, artifact or child is introduced.
+    Existing per-file store-call and startup inventories retain their counts.
+  - **Acceptance.** Bounded native tests cover selected-target protection,
+    16-record multi-turn cleanup, cancellation and ordinary A→B→A progress with
+    the lifecycle runner stopped. Existing handoff mutation-exclusion and
+    accounting tests remain part of the gate. Linux pinned-tool ci-static,
+    ci-go and ci-race plus docs/glossary are the integration bar.
