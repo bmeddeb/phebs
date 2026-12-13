@@ -711,8 +711,8 @@ func legacyRelationshipReconcileFor(
 
 func openStoreAfterRetentionWarning(
 	warn func(string),
-	open func() (*store.Surreal, error),
-) (*store.Surreal, error) {
+	open func() (serveStore, error),
+) (serveStore, error) {
 	warn(api.RetentionStatusWarningCode)
 	return open()
 }
@@ -1291,7 +1291,7 @@ func enqueueObservationPlanningStartup(
 
 func reconcileServiceSearchGeneration(
 	ctx context.Context,
-	st *store.Surreal,
+	st servicequery.GenerationStore,
 	dataDir, repository string,
 ) (servicequery.ReconcileOutcome, error) {
 	repo, err := st.GetRepo(ctx, repository)

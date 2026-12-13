@@ -60,7 +60,7 @@ type serveDeps struct {
 	startup *serveOwners
 	exact   *serveExact
 
-	st           *store.Surreal
+	st           serveStore
 	callerReader *callerexecute.PublicationReader
 
 	runBackground  func(func())

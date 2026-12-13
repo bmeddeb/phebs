@@ -19,7 +19,6 @@ import (
 	"github.com/bmeddeb/phebs/internal/observationpublication"
 	"github.com/bmeddeb/phebs/internal/recovery"
 	"github.com/bmeddeb/phebs/internal/relationshippublication"
-	"github.com/bmeddeb/phebs/internal/store"
 )
 
 // newServeExactScaffolding wires the exact-report and exact-read failure
@@ -102,16 +101,9 @@ func openServeStore(d *serveDeps) error {
 		func(code string) {
 			log.Printf("WARNING: %s", code)
 		},
-		func() (*store.Surreal, error) {
-			open := store.OpenLocalWithConfig
-			if d.semanticLaunch != nil && d.semanticLaunch.request.LogicalStoreWork != "" {
-				open = store.OpenLocalWithConfigAndBoundedJobClaims
-			}
-			return open(
-				d.ctx,
-				cfg.Server.DataDir,
-				recovery.ConfigDigest(d.rawConfig),
-			)
+		func() (serveStore, error) {
+			bounded := d.semanticLaunch != nil && d.semanticLaunch.request.LogicalStoreWork != ""
+			return openLocalServeStore(d.ctx, cfg.Server.DataDir, recovery.ConfigDigest(d.rawConfig), bounded)
 		},
 	)
 	if err != nil {
@@ -408,7 +400,11 @@ func startServeLifecycleController(d *serveDeps) error {
 		if err != nil {
 			return err
 		}
-		if err = lifecycleControl.bindWorkspaceBytes(st); err != nil {
+		guard, ok := st.(localEngineGuard)
+		if !ok {
+			return fmt.Errorf("selected workspace accounting requires a local engine guard: %w", errT422LifecycleControl)
+		}
+		if err = lifecycleControl.bindWorkspaceBytes(guard); err != nil {
 			return err
 		}
 		d.lifecycleControl = lifecycleControl

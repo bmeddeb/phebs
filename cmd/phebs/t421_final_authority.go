@@ -126,11 +126,26 @@ func t422FinalQueryAuthority(ctx context.Context, root servicecatalogv3.Root, re
 		ResolverNamespaceRootSHA256:       resolver.Digest}, nil
 }
 
+type finalAuthorityStore interface {
+	store.ServiceRuntimeSelectorReader
+	store.ServiceStateV3ReadSource
+	extractionpublication.DownstreamDomainStore
+	t422ArchiveTailScheduleSource
+	ReadServiceStateV3ActivationAuthority(context.Context, store.ServiceRuntimeSelector) (store.ServiceStateV3ActivationAuthority, error)
+	GetServiceStateV3SummarySnapshot(context.Context, string, uint64, string) (servicecatalog.RepositoryState, error)
+	GetCallerGenerationPublicationSummary(context.Context, string) (*store.CallerGenerationPublicationSummary, error)
+	CallerGenerationPublicationSummaryCurrent(context.Context, store.CallerGenerationPublicationSummary) (bool, error)
+	GetPartitionedExtractionDomainReference(context.Context, string, string) (store.PartitionedExtractionDomainReference, error)
+	GetResolverCatalogPublication(context.Context, string) (*store.ResolverCatalogPublication, error)
+	ResolverCatalogPublicationCurrent(context.Context, store.ResolverCatalogPublication) (bool, error)
+	GetRepo(context.Context, string) (*store.Repo, error)
+}
+
 type t421FinalAuthorityReader struct {
 	repository         string
 	dataDir            string
 	indexDir           string
-	store              *store.Surreal
+	store              finalAuthorityStore
 	pins               *focusedindex.SearchGenerationPins
 	catalog            *t421FinalCatalogCache
 	source             *t421FinalSourceCache
@@ -151,7 +166,7 @@ type t421FinalAuthorityReader struct {
 
 func newT421FinalAuthorityReader(
 	repository, dataDir, indexDir string,
-	state *store.Surreal,
+	state finalAuthorityStore,
 	pins *focusedindex.SearchGenerationPins,
 	policies []candidate.Policy,
 	candidateState func(context.Context) (candidate.State, error),

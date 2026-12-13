@@ -10,15 +10,29 @@ import (
 	"github.com/bmeddeb/phebs/internal/relationshippublication"
 	"github.com/bmeddeb/phebs/internal/resolvernamespace"
 	"github.com/bmeddeb/phebs/internal/rpccallerposting"
+	"github.com/bmeddeb/phebs/internal/servicecatalog"
+	"github.com/bmeddeb/phebs/internal/servicecatalogv3"
 	"github.com/bmeddeb/phebs/internal/store"
 )
+
+// RuntimeSelectionStore supplies the database witnesses used to verify
+// that a selected snapshot matches its local artifacts.
+type RuntimeSelectionStore interface {
+	store.ServiceRuntimeSelectorReader
+	ListServiceRuntimeSelectors(context.Context) ([]store.ServiceRuntimeSelector, error)
+	GetServiceCatalog(context.Context, string) (*servicecatalog.Publication, error)
+	GetServiceStateSummary(context.Context, string) (*servicecatalog.RepositoryState, error)
+	ReadServiceCatalogV3Root(context.Context, string, string) (servicecatalogv3.Root, error)
+	GetServiceStateV3SummarySnapshot(context.Context, string, uint64, string) (servicecatalog.RepositoryState, error)
+	ValidateServiceRuntimeDatabaseTarget(context.Context, string, string, store.ServiceRuntimeTarget) error
+}
 
 // ValidateServiceRuntimeSelections fail-closes startup and backup/restore when
 // any durable selector names an authority that can no longer be strict-opened.
 func ValidateServiceRuntimeSelections(
 	ctx context.Context,
 	dataDir string,
-	st *store.Surreal,
+	st RuntimeSelectionStore,
 ) error {
 	selectors, err := st.ListServiceRuntimeSelectors(ctx)
 	if err != nil {
@@ -30,7 +44,7 @@ func ValidateServiceRuntimeSelections(
 func validateServiceRuntimeSelections(
 	ctx context.Context,
 	dataDir string,
-	st *store.Surreal,
+	st RuntimeSelectionStore,
 	selectors []store.ServiceRuntimeSelector,
 ) error {
 	for _, selector := range selectors {
@@ -68,7 +82,7 @@ func validateServiceRuntimeSelections(
 func ValidateServiceRuntimeTarget(
 	ctx context.Context,
 	dataDir string,
-	st *store.Surreal,
+	st RuntimeSelectionStore,
 	repository, backend string,
 	target store.ServiceRuntimeTarget,
 ) error {
@@ -80,7 +94,7 @@ func ValidateServiceRuntimeTarget(
 func validateServiceRuntimeTarget(
 	ctx context.Context,
 	dataDir string,
-	st *store.Surreal,
+	st RuntimeSelectionStore,
 	repository, backend string,
 	target store.ServiceRuntimeTarget,
 ) error {

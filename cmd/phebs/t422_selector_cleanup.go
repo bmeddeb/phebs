@@ -21,12 +21,16 @@ const (
 
 var errT422SelectorCleanup = errors.New("T42.2 selector handoff cleanup refused")
 
+type selectorCleanupStore interface {
+	DrainServiceStateV3PreimageHandoff(context.Context, store.ServiceRuntimeSelector) (store.ServiceStateV3PreimageDrain, error)
+}
+
 // One scalar selector survives a successful F tail. Cleanup never starts from
 // a caller-supplied selector or while ordinary owners can still use its prior.
 type t422SelectorCleanupControl struct {
 	ctx                                 context.Context
 	launch                              *t422SemanticLaunch
-	store                               *store.Surreal
+	store                               selectorCleanupStore
 	acquireExclusive                    func(context.Context) (func(), error)
 	sink                                func([]byte) error
 	mu                                  sync.Mutex
@@ -64,7 +68,7 @@ func t422SelectorCleanupLimits(phase uint32) (turns, deleted uint64) {
 	}
 }
 
-func newT422SelectorCleanupControl(ctx context.Context, launch *t422SemanticLaunch, state *store.Surreal,
+func newT422SelectorCleanupControl(ctx context.Context, launch *t422SemanticLaunch, state selectorCleanupStore,
 	acquireExclusive func(context.Context) (func(), error),
 ) (*t422SelectorCleanupControl, error) {
 	current, err := dispatchadmission.ProductionSemanticState()
