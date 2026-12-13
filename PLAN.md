@@ -21811,3 +21811,134 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
   - **Deferred from PHEBS-68.** JWKS refresh throttling needs a key
     rotation policy. Per-request `oidc_token` audit events and MCP
     challenge metadata on 401 remain separate design decisions.
+
+### PHEBS-75 — Single-node PostgreSQL contract
+
+- **2026-12-13 — Evaluate an optional external PostgreSQL store before P6.**
+  Existing installations keep supervised SurrealDB. Test against PostgreSQL
+  18.x first, using pgx/v5 with pgxpool and stock SQL, without extensions.
+  This decision sets the implementation target. It adds no supported config
+  key or runtime dependency today. Reconsider other majors after running the
+  same suite on each. One Phebs process still owns the Git mirrors, local
+  Zoekt shards and publication files. P6 placement and peer search stay open.
+- **Selection and lifetime.** Omitted storage settings select SurrealDB.
+  Require explicit PostgreSQL selection and a dedicated database. Reject
+  contradictory settings, unknown versions and partial schemas before workers
+  start. Never fall back or split writes. Use a private Unix socket with peer
+  authentication locally or verified TLS with hostname checking remotely.
+  Keep credentials out of diagnostics and manifests. Bound pool size,
+  connection attempts, statement lifetimes and shutdown. Reserve a dedicated
+  owner session outside worker borrowing. Bind a persistent installation ID
+  to the locked data directory and database. Acquire a session advisory lock
+  before migration or serving, advance an ownership epoch transactionally
+  under it, and check that epoch under lock on each write. Losing the session
+  stops admission and cancels work. A replacement must fence delayed writers
+  before serving. Never use transaction pooling for the owner session.
+- **Privileges.** The operator provisions the database and private schema.
+  A migration role owns schema objects and serializes versioned migrations.
+  Runtime needs CONNECT, schema USAGE, table DML and necessary sequence
+  privileges only. Restrict append-only tables to the operations their
+  owners use. Pin the search path to trusted schemas. No superuser, database
+  creation, server file access or public schema writes. Test migrations and
+  ordinary startup separately with these roles. Restore into an empty target
+  offline. Preserve the source until reconciliation and cutover.
+- **Representation.** Preserve public IDs, including table-qualified job
+  IDs and history cursors, as opaque strings. Compare identifiers by exact
+  bytes with deterministic ordering and an explicit ID tie-breaker. Preserve
+  defined list order, normalized email and case-sensitive OIDC values.
+  Distinguish missing, null, empty, false and zero where the Go type does.
+  Compare instants in UTC. Store seconds and nanosecond remainder for
+  nanosecond-sensitive deadlines and exact replay. Never round a lease,
+  expiry or cursor across its boundary. Keep canonical payloads as bytea
+  and verify digests over the original versioned bytes in Go. Use JSONB
+  only for projections. Rebuild derived hashes tied to SurrealQL rendering
+  under a versioned writer rather than hashing reserialized JSON.
+- **Transactions.** Use unique constraints for identity and pending work.
+  Claim a ready job with a row lock and SKIP LOCKED, assign a fresh lease
+  and return the job in one transaction. Use a consistent lock order across
+  claim, publication and invalidation. Recheck the owner epoch, lease, repo
+  incarnation, revision and all input witnesses while locked before publishing.
+  Restrict skip-locked reads to independent work. Serialize multirow invariants
+  with a shared parent lock or serializable isolation. Retry only known
+  rollbacks within a bounded context. Reconcile uncertain commits by stable
+  operation identity before any replay. A file write precedes its pointer
+  commit and an orphan file alone never establishes visibility.
+- **Errors and cost.** Preserve errors.Is for ErrNotFound (including an
+  empty queue), ErrLeaseLost (stale token), ErrConflict (incompatible state),
+  ErrResultLimit, validation errors and cancellation. Interpret constraint
+  errors by operation. An outage is never an empty queue or a grant.
+  PHEBS-75 changes no runtime work. Each adapter change must account for
+  requests, sync ticks, restart, retry, no-op and publication paths.
+
+#### PostgreSQL coverage matrix
+
+At `53222354`, `internal/store/schema.surql` defines 50 tables. Store
+bootstrap SQL in Go defines 14 more (the last six rows). Each row names
+the owner and atomic operation, the recovery rule and a reference test
+in `internal/store` to run against both implementations. Keep this
+inventory current with schema changes. Preserve means reconcile IDs,
+counts, content and links after transfer. Rebuild means keep invisible
+until the exact sources are revalidated. Each bounded restore page is a
+transaction and the target stays offline until all pages pass.
+
+| Store records | Owner and atomic operation | Recovery | Reference test |
+| --- | --- | --- | --- |
+| `repo` | Indexer updates revisions and invalidates old evidence, typed scope and caller pointers together | Preserve metadata, reset job projections, verify local shards | TestRepoCRUD |
+| `connection`, `repo_connection` | Sync replaces a complete membership set | Preserve, reconcile with configuration | TestSetRepoConnectionsRollsBackFailedReplacement |
+| `connection_sync_job`, `repo_fetch_job`, `indexing_job`, `extraction_job`, `candidate_manifest_job`, `resolver_catalog_job`, `caller_leaf_job` | Queue updates lease, successor and status projection | Preserve history, fence old leases | TestListJobsPageCapKeysetAndScopeAllKinds |
+| `user`, `auth_setup` | Auth creates the first account and setup marker together | Preserve IDs and identity bindings | TestAuthCreateFirstUserIsAtomic |
+| `api_key`, `auth_session` | Auth checks scope, expiry and revocation on access | Preserve hashes, session bytes and expiry | TestAuthAPIKeysAndSessions |
+| `repo_permission` | Sync replaces all grants for one repo | Preserve and enforce before reads | TestRepoPermissionsReplaceListDelete |
+| `audit_event` | Audit appends one event or prunes by cutoff | Preserve retained history | TestAuditEventsAppendListPrune |
+| `usage_event` | Analytics appends one sample or prunes by cutoff | Preserve retained history | TestUsageEventsRecordListPrune |
+| `store_migration` | Bootstrap commits schema step and version together | Verify logical writer versions, initialize target-specific migrations | TestSchemaIdempotent |
+| `service_catalog_generation`, `service_catalog_authority_version`, `service_catalog_current` | Catalog advances generation and current revision | Preserve canonical bytes and source binding | TestServiceCatalogSurvivesReopen |
+| `service_state_current`, `service_state_repository` | Service activation replaces rows and summary | Preserve tombstones, incarnation and revisions | TestServiceStateIndependentTransitionsAndABA |
+| `generation_schedule`, `generation_schedule_current`, `generation_schedule_repository`, `generation_schedule_chunk` | Scheduler advances chunk, lease and repository token | Rebuild schedules from current inputs | TestGenerationSchedulePagedFanoutAndLeaseLifecycle |
+| `lifecycle_cursor` | Retention advances a cursor conditionally | Validate cursor or restart bounded traversal on changed key order | TestLifecycleCursorCompareAndSwap |
+| `candidate_manifest_publication`, `resolver_catalog_publication` | Publisher replaces pointer and creates downstream work | Clear and rebuild from verified inputs | TestResolverCatalogPublicationCallerLeafFanout |
+| `caller_leaf_outcome`, `caller_generation_admission`, `caller_generation_publication` | Caller Map checks complete admitted set and advances pointer with repo revision | Clear outcomes, admission and pointer, advance revision | TestCallerGenerationPublicationRejectsPartialSettledSet |
+| `evidence_atom`, `snapshot_evidence`, `assertion`, `evidence_chunk`, `extraction_run` | Extractor stages each chunk with counters and swaps published runs atomically | Preserve evidence and provenance | TestEvidenceConcurrentPublishLeavesOneVisibleRun |
+| `extraction_domain_root` | Extractor seals a run with exact totals and root | Clear derived root and rebuild | TestPartitionedEvidencePublicationSealsExactAccountedRun |
+| `extraction_attempt`, `extraction_domain_outcome` | Extractor settles an attempt against current inputs | Preserve history, clear candidate-control failures and recheck eligibility | TestCandidateTransitionAbortsOnlyActivePartitionRun |
+| `evidence_pin`, `proof_bundle` | Proof writer binds immutable content to pins, expires only owned pins | Preserve exact bytes and references | TestProofBundleExpiryReleasesOnlyOwnedPins |
+| `typed_index_intent` | Administrator replaces a profile with its epoch | Preserve intent, require revalidation | TestTypedIndexDurableFlow |
+| `typed_index_job`, `typed_index_request`, `typed_index_plan`, `typed_index_attempt`, `typed_index_current`, `typed_index_state` | Typed worker checks input fences before selection | Regenerate from validated intent | TestTypedIndexFencesAndResume |
+| `service_catalog_v3_root`, `service_catalog_v3_member`, `service_catalog_v3_authority_version`, `service_catalog_v3_candidate` | Catalog checks membership and promotes a complete candidate | Preserve authoritative roots and validate membership | TestServiceCatalogV3CandidateLifecycleAndV2Isolation |
+| `service_catalog_v3_lifecycle`, `service_catalog_v3_root_member`, `service_catalog_v3_state_reference` | Catalog retention checks live references before reclaiming a root | Reconcile pins before sweeping | TestServiceCatalogV3LifecycleRetainsCandidateAndTwoPrior |
+| `service_catalog_v3_relationship_reference` | Relationship publisher pins an exact root | Verify references before reclaim | TestServiceCatalogV3RelationshipReferencePinsExactCurrentAuthority |
+| `service_runtime_selector` | Runtime conditionally selects one matching snapshot | Preserve selection and compatibility markers | TestServiceRuntimeSelectorCASAndReverseAreMonotonic |
+| `service_state_v3_current`, `service_state_v3_repository`, `service_state_v3_plan` | Service reconciler applies rows and plan progress together | Recover selected rows and summary before clearing plan | TestServiceStateV3ChunkFailureRollsBackRowsAndPlan |
+| `service_state_v3_preimage`, `service_state_v3_repository_preimage` | Rollback restores matched previous rows and summary under selector check | Consume for rollback, discard unselected state | TestRestoreSelectedStateV3NativePagesAndFences |
+
+#### PostgreSQL acceptance fixtures
+
+1. Replace concrete startup dependencies in `cmd/phebs/serve_deps.go`,
+   `serve_store.go`, typed navigation and service runtime incrementally.
+   Identify Surreal-specific instrumentation in `internal/storeaccounting`
+   and `internal/store/store_accounting.go`. Account for PostgreSQL attempts
+   separately, including failed calls. Refuse unsupported exact-accounting
+   modes before startup. In `internal/recovery`, distinguish database formats
+   by manifest, preserve v8/v9 Surreal restore and validate local artifacts.
+   Exercise bad config, interrupted migration, owner loss and partial restore.
+2. Use fresh persisted SurrealKV and PostgreSQL databases with identical
+   inputs, explicit close and reopen, matching worker limits and a private
+   directory per run. Commit a Go file containing marker A, replace A with B,
+   then revert the content in a third commit. Verify three distinct revisions,
+   identical first and last trees, exact path and marker hits, stale result
+   exclusion, a forced rebuild and an unchanged sync without a rebuild.
+3. Race five workers for 100 distinct jobs and 32 enqueues for one active
+   target, including one force request. Expect 100 unique claims and one
+   forced successor. Reclaim an expired job and block publication behind a
+   reindex. Require zero stale mutations. Repeat after disconnect around
+   commit. Compare results for two identities with disjoint grants, a revoked
+   grant, pinned evidence and a migrated service with a tombstone.
+4. Record host, versions, database distance, connection limits, fixture
+   revisions and cache state. Compare cold start, idle polling, small deltas,
+   retry, recovery and forced work. Report sample counts, queue and query
+   latency distributions, time to correct search and evidence, statements,
+   rows scanned, locks, peak connections, CPU, memory and disk per profile.
+   Inspect query plans with terminal history. Reject unbounded scans on
+   bounded paths, data mismatches and leaked workers. No scale or latency
+   claim follows from these fixtures. The standalone SQL probe exercises
+   selected invariants only. PHEBS-82 requires real Phebs integration.
