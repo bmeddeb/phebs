@@ -89,10 +89,6 @@ auth:
     # as aud, and config validation refuses it. Required and non-empty
     # when accept_bearer_tokens is true; there is no default.
     bearer_audiences: []
-    # Admit plain-HTTP issuer/redirect URLs for intranet deployments without
-    # TLS termination. The default requires HTTPS except loopback; enabling
-    # this sends OIDC credentials over unencrypted HTTP.
-    allow_insecure_http: false
     # accept_bearer_tokens: true
     # bearer_audiences: ["https://phebs.example.com/api/mcp"]
     # issuer_url: https://idp.example.com
