@@ -95,7 +95,7 @@ service_catalogs:
 | `auth.session_lifetime`                     | `12h`            | absolute lifetime, Go duration from `15m` through `720h`; fixed idle timeout is 30 minutes                                                                        |
 | `auth.trusted_proxies`                      | `[]`             | trusted reverse-proxy hop CIDRs, including the direct peer, allowed in `X-Forwarded-For` resolution for per-client auth throttling; never include client networks |
 | `auth.bootstrap_user`                       | *(none)*         | optional one-time first local administrator; requires `email` and a password of at least 12 bytes                                                                 |
-| `auth.oidc`                                 | *(none)*         | one OIDC provider; requires issuer/client/secret/redirect URL; HTTPS except loopback tests (or `allow_insecure_http: true` for intranet HTTP); `accept_bearer_tokens` admits provider access tokens (JOSE `typ` `at+jwt`) at `/api/mcp` only, requiring a non-empty `bearer_audiences` without the `client_id` and a prior browser OIDC login for the account |
+| `auth.oidc`                                 | *(none)*         | one OIDC provider; requires issuer/client/secret/redirect URL; HTTPS except loopback tests; `accept_bearer_tokens` admits provider access tokens (JOSE `typ` `at+jwt`) at `/api/mcp` only, requiring a non-empty `bearer_audiences` without the `client_id` and a prior browser OIDC login for the account |
 | `sync.cleanup_orphans`                      | `false`          | see [orphans](#orphans-and-cleanup)                                                                                                                               |
 | `sync.poll_interval`                        | `15s`            | Go duration; job pollers wake with ±50 % jitter around it                                                                                                         |
 | `sync.resync_interval`                      | `1h`             | re-sync cadence for remote connections; `"0"` disables                                                                                                            |
@@ -887,9 +887,9 @@ email equality never links an OIDC identity to an existing local or OIDC
 account, and collisions fail closed. Anonymous authorization-flow
 sessions expire after 10 minutes, starts are rate limited, and starting a new
 flow never clears an already authenticated browser session. Issuer and
-redirect URLs must use HTTPS except loopback; `allow_insecure_http: true`
-admits plain HTTP for intranet deployments whose provider runs an
-insecure/dev mode — use it only on a network you control end to end.
+redirect URLs must use HTTPS except for loopback testing: discovery and the
+JWKS travel over the issuer URL, and over plain HTTP anyone on the network
+path could substitute their own signing keys.
 
 #### OIDC access tokens for MCP clients
 

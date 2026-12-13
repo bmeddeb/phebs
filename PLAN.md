@@ -21785,7 +21785,13 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     token the browser verifier accepts (the test fails with the #203 pin).
   - **Steady-state cost.** Unchanged: the same header decode and one string
     comparison the #202 entry described.
-  - **Not decided here.** `allow_insecure_http` (Ben decides); the JWKS
-    re-fetch go-oidc performs after a failed verification; per-request
-    `oidc_token` auditing (API-key requests are not audited per request
-    either).
+  - **`allow_insecure_http` removed.** PR #203 added the switch outside the
+    scope agreed on #202. It admitted a plain-HTTP issuer, and discovery and
+    the JWKS travel over that URL unauthenticated: anyone on the network
+    path could substitute their own keys and mint any principal. An intranet
+    without TLS termination can serve the provider over TLS with an
+    internal CA instead. HTTPS except loopback is the only admitted posture
+    again, as before PR #203.
+  - **Not decided here.** The JWKS re-fetch go-oidc performs after a failed
+    verification; per-request `oidc_token` auditing (API-key requests are
+    not audited per request either).

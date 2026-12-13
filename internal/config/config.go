@@ -434,13 +434,6 @@ type OIDC struct {
 	// this client; the browser client_id is refused as an entry because
 	// ID tokens carry it as aud. Ignored unless AcceptBearerTokens is true.
 	BearerAudiences []string `yaml:"bearer_audiences"`
-	// AllowInsecureHTTP admits plain-HTTP issuer and redirect URLs for
-	// intranet deployments without TLS termination (the provider side usually
-	// runs its own dev/insecure mode in that case). The fail-closed default
-	// requires HTTPS except loopback; enabling this sends OIDC credentials
-	// over unencrypted HTTP, so pair it with cookie_secure: false only on a
-	// network you control end to end.
-	AllowInsecureHTTP bool `yaml:"allow_insecure_http"`
 }
 
 // IsZero reports whether OIDC login is disabled.
@@ -792,10 +785,10 @@ func (c *Config) validate(lines []int) error {
 		if oidc.IssuerURL == "" || oidc.ClientID == "" || oidc.ClientSecret == "" || oidc.RedirectURL == "" {
 			errs = append(errs, errors.New("auth.oidc requires issuer_url, client_id, client_secret, and redirect_url"))
 		} else {
-			if err := validateAuthURL("issuer_url", oidc.IssuerURL, oidc.AllowInsecureHTTP); err != nil {
+			if err := validateAuthURL("issuer_url", oidc.IssuerURL); err != nil {
 				errs = append(errs, err)
 			}
-			if err := validateAuthURL("redirect_url", oidc.RedirectURL, oidc.AllowInsecureHTTP); err != nil {
+			if err := validateAuthURL("redirect_url", oidc.RedirectURL); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -1337,7 +1330,7 @@ func validateExcludes(fail func(int, string, ...any), i int, ex Exclude) {
 	}
 }
 
-func validateAuthURL(field, raw string, allowInsecure bool) error {
+func validateAuthURL(field, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return fmt.Errorf("auth.oidc.%s must be an absolute URL without credentials, query, or fragment", field)
@@ -1346,10 +1339,10 @@ func validateAuthURL(field, raw string, allowInsecure bool) error {
 		return nil
 	}
 	host := strings.Trim(u.Hostname(), "[]")
-	if u.Scheme == "http" && (allowInsecure || host == "localhost" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()) {
+	if u.Scheme == "http" && (host == "localhost" || net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()) {
 		return nil
 	}
-	return fmt.Errorf("auth.oidc.%s must use HTTPS (HTTP is allowed only for loopback testing; set allow_insecure_http for intranet HTTP)", field)
+	return fmt.Errorf("auth.oidc.%s must use HTTPS (HTTP is allowed only for loopback testing)", field)
 }
 
 func (c *Config) applyDefaults(expandSecrets bool) error {
