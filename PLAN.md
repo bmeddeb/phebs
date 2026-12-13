@@ -21752,3 +21752,40 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
     selected shards. Missing-SCIP admission scans only
     the current epoch's bounded log at the existing product cadence. No new
     process, concurrent worker, polling cadence or on-disk history is introduced.
+- **2026-12-12 — PHEBS-68: PR #203's access-token checks corrected (Ben's review on #203: "The review turned up a few issues … they won't hold up this PR").**
+  This entry governs where the Issue #202 entry above differs.
+  - **Correction: an absent JOSE `typ` is refused.** The #202 entry had the
+    bearer path admit a token with no `typ`, reading RFC 9068 §4.1 as making
+    the header optional. Only the `application/` prefix is optional; §5 has
+    the resource server verify `typ` is `at+jwt` or `application/at+jwt`
+    and reject any other value. OIDC Core lets ID tokens omit `typ`, and an
+    ID token's `aud` is the `client_id`, so with `client_id` listed as an
+    audience an ID token authenticated at `/api/mcp` (the #202 test "absent
+    typ admitted" pinned it). `typ` now compares case-insensitively as a
+    media type (RFC 7515 §4.1.9), so `application/at+jwt` and `AT+JWT` pass.
+  - **Correction: `client_id` is refused as a bearer audience.** Config
+    validation rejects `bearer_audiences` entries equal to `client_id`,
+    with a test. The resource's audience is its own identifier; the OAuth
+    client identifier says which client a token was issued to, not which
+    resource it is for.
+  - **Correction: the browser-login verifier takes go-oidc's default
+    algorithms again.** PR #203 pinned RS256/ES256 on the ID-token verifier
+    too, on a wrong reading that go-oidc defaults to RS256 only; it defaults
+    to `id_token_signing_alg_values_supported` from discovery. A provider
+    signing ID tokens with anything else lost browser login. The bearer
+    verifier keeps its explicit RS256/ES256 list: access tokens carry no
+    discovery metadata for algorithms.
+  - **Rejected.** Keeping the absent-`typ` acceptance and relying on the
+    audience ban alone (two barriers close the same hole; §5 requires both).
+    Pinning the bearer verifier to discovery (no such metadata exists).
+  - **Tests.** ES256 test issuer over the real go-oidc verifier: `at+jwt`,
+    `application/at+jwt` and `AT+JWT` authenticate; an ID token (`JWT`), an
+    unknown `typ` and an absent `typ` are refused; config validation refuses
+    `client_id` as an audience; a provider advertising PS256 signs an ID
+    token the browser verifier accepts (the test fails with the #203 pin).
+  - **Steady-state cost.** Unchanged: the same header decode and one string
+    comparison the #202 entry described.
+  - **Not decided here.** `allow_insecure_http` (Ben decides); the JWKS
+    re-fetch go-oidc performs after a failed verification; per-request
+    `oidc_token` auditing (API-key requests are not audited per request
+    either).

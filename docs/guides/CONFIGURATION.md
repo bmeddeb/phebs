@@ -95,7 +95,7 @@ service_catalogs:
 | `auth.session_lifetime`                     | `12h`            | absolute lifetime, Go duration from `15m` through `720h`; fixed idle timeout is 30 minutes                                                                        |
 | `auth.trusted_proxies`                      | `[]`             | trusted reverse-proxy hop CIDRs, including the direct peer, allowed in `X-Forwarded-For` resolution for per-client auth throttling; never include client networks |
 | `auth.bootstrap_user`                       | *(none)*         | optional one-time first local administrator; requires `email` and a password of at least 12 bytes                                                                 |
-| `auth.oidc`                                 | *(none)*         | one OIDC provider; requires issuer/client/secret/redirect URL; HTTPS except loopback tests (or `allow_insecure_http: true` for intranet HTTP); `accept_bearer_tokens` admits provider access tokens at `/api/mcp` only, requiring a non-empty `bearer_audiences` and a prior browser OIDC login for the account |
+| `auth.oidc`                                 | *(none)*         | one OIDC provider; requires issuer/client/secret/redirect URL; HTTPS except loopback tests (or `allow_insecure_http: true` for intranet HTTP); `accept_bearer_tokens` admits provider access tokens (JOSE `typ` `at+jwt`) at `/api/mcp` only, requiring a non-empty `bearer_audiences` without the `client_id` and a prior browser OIDC login for the account |
 | `sync.cleanup_orphans`                      | `false`          | see [orphans](#orphans-and-cleanup)                                                                                                                               |
 | `sync.poll_interval`                        | `15s`            | Go duration; job pollers wake with ±50 % jitter around it                                                                                                         |
 | `sync.resync_interval`                      | `1h`             | re-sync cadence for remote connections; `"0"` disables                                                                                                            |
@@ -905,14 +905,16 @@ auth:
 ```
 
 The audience list is required: name the identifiers this Phebs MCP resource
-is known by at the provider. OIDC access tokens usually carry the
-`client_id` while on-behalf-of agent tickets carry the destination endpoint
-URL, so list both shapes. There is no default.
+is known by at the provider — its endpoint URL, or a name the provider issues
+access tokens for. Do not list the `client_id`: ID tokens carry it as `aud`,
+and config validation refuses it. There is no default.
 
 At `/api/mcp` a `Bearer` token with the JWT `eyJ` prefix is verified against
 the provider's JWKS (signature, issuer, expiry; RS256 and ES256 are both
-accepted), must be an access token (an OpenID Connect ID token is refused
-even from this issuer), must carry one of `bearer_audiences` in `aud`, and
+accepted), must declare itself an access token (JOSE `typ` `at+jwt` or
+`application/at+jwt`, case-insensitive; an OpenID Connect ID token or a token
+without a `typ` is refused even from this issuer), must carry one of
+`bearer_audiences` in `aud`, and
 must resolve to a local user through the issuer+subject binding created by
 a prior browser OIDC login. Without that binding, disabled users, wrong
 audiences, and expired or foreign-signed tokens are all 401. Bearer tokens

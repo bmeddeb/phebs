@@ -966,7 +966,8 @@ func newBearerIDP(t *testing.T) (string, *ecdsa.PrivateKey, func(sub string, aud
 		}
 		claims := fmt.Sprintf(`{"iss":%q,"aud":%s,"sub":%q,"exp":%d,"iat":%d%s}`,
 			issuer, audJSON, sub, exp.Unix(), time.Now().Unix(), additional)
-		return oidctest.SignIDToken(privateKey, "bearer-key", oidc.ES256, claims)
+		// A compliant access token declares its type (RFC 9068 §5).
+		return signWithTyp(privateKey, "at+jwt", claims)
 	}
 	return issuer, privateKey, sign
 }
@@ -1007,7 +1008,7 @@ func newBearerService(t *testing.T, issuer string, audiences []string) (*Service
 }
 
 func TestOIDCBearerTokenAuthentication(t *testing.T) {
-	issuer, _, sign := newBearerIDP(t)
+	issuer, legitKey, sign := newBearerIDP(t)
 	service, _, _ := newBearerService(t, issuer, []string{"bbc-test", "https://phebs.example.com"})
 	future := time.Now().Add(time.Hour)
 
@@ -1056,15 +1057,22 @@ func TestOIDCBearerTokenAuthentication(t *testing.T) {
 			t.Fatalf("user count %d -> %d: bearer auth must not provision", before, after)
 		}
 	})
-	t.Run("absent typ admitted as an access token", func(t *testing.T) {
-		// oidctest signs without a typ header; RFC 9068 makes it optional.
+	t.Run("application/at+jwt typ admitted", func(t *testing.T) {
+		claims := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`, issuer, future.Unix())
 		principal, err := service.AuthenticateMCP(bearerRequest(
-			"Bearer " + sign("42", []string{"bbc-test"}, future)))
+			"Bearer " + signWithTyp(legitKey, "application/at+jwt", claims)))
 		if err != nil {
-			t.Fatalf("typ-less access token rejected: %v", err)
+			t.Fatalf("application/at+jwt rejected: %v", err)
 		}
 		if principal.AuthMethod != "oidc_token" {
 			t.Fatalf("auth method = %q", principal.AuthMethod)
+		}
+	})
+	t.Run("typ compares case-insensitively", func(t *testing.T) {
+		claims := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`, issuer, future.Unix())
+		if _, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + signWithTyp(legitKey, "AT+JWT", claims))); err != nil {
+			t.Fatalf("AT+JWT rejected: %v", err)
 		}
 	})
 }
@@ -1095,6 +1103,17 @@ func TestOIDCBearerTokenRefusals(t *testing.T) {
 			issuer, time.Now().Add(time.Hour).Unix())
 		if _, err := service.AuthenticateMCP(bearerRequest(
 			"Bearer " + signWithTyp(legitKey, "login+jwt", claims))); !errors.Is(err, ErrUnauthenticated) {
+			t.Fatalf("err = %v, want unauthenticated", err)
+		}
+	})
+	t.Run("absent typ refused", func(t *testing.T) {
+		// oidctest signs without a typ header. RFC 9068 §5 has the resource
+		// server reject any typ other than at+jwt, and OIDC Core lets ID
+		// tokens omit it too, so absence proves nothing.
+		claims := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`,
+			issuer, time.Now().Add(time.Hour).Unix())
+		if _, err := service.AuthenticateMCP(bearerRequest(
+			"Bearer " + oidctest.SignIDToken(legitKey, "bearer-key", oidc.ES256, claims))); !errors.Is(err, ErrUnauthenticated) {
 			t.Fatalf("err = %v, want unauthenticated", err)
 		}
 	})
@@ -1211,6 +1230,41 @@ func TestOIDCBearerTokenOnlyOnMCP(t *testing.T) {
 // API boundary keeps its 512-byte cap and never consults the OIDC verifier,
 // so the same credential is refused on /api/, /metrics and the rest.
 
+// TestOIDCBrowserVerifierFollowsDiscoveryAlgorithms pins the browser-login
+// verifier to go-oidc's default: the algorithms the provider advertises in
+// discovery. PR #203 pinned RS256/ES256 there, which would lock out every
+// other algorithm; PS256 stands in for one.
+func TestOIDCBrowserVerifierFollowsDiscoveryAlgorithms(t *testing.T) {
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testIDP := &oidctest.Server{
+		Algorithms: []string{"PS256"},
+		PublicKeys: []oidctest.PublicKey{{PublicKey: privateKey.Public(), KeyID: "browser-key", Algorithm: "PS256"}},
+	}
+	idp := httptest.NewServer(testIDP)
+	t.Cleanup(idp.Close)
+	testIDP.SetIssuer(idp.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service, err := New(ctx, Options{Store: newMemoryAuthStore(), Config: config.Auth{
+		CookieSecure: insecureCookieConfig(),
+		OIDC: config.OIDC{IssuerURL: idp.URL, ClientID: "bbc-test", ClientSecret: "client-secret",
+			RedirectURL: "http://127.0.0.1/callback"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.WaitCleanup() })
+
+	claims := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`, idp.URL, time.Now().Add(time.Hour).Unix())
+	if _, err := service.verifier.Verify(ctx, oidctest.SignIDToken(privateKey, "browser-key", "PS256", claims)); err != nil {
+		t.Fatalf("provider-advertised PS256 ID token rejected: %v", err)
+	}
+}
+
 // TestRequireMCPMiddleware drives the real middleware chain end to end over an
 // in-memory store: a valid access token reaches the handler as an
 // "oidc_token" principal, an ID token and a wrong audience get 401 without
@@ -1302,6 +1356,15 @@ func TestOIDCBearerAudienceConfigValidation(t *testing.T) {
 		body := base + "    accept_bearer_tokens: true\n"
 		if _, err := config.Parse([]byte(body)); err == nil ||
 			!strings.Contains(fmt.Sprint(err), "requires at least one bearer_audiences") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("client_id as audience refused", func(t *testing.T) {
+		// ID tokens carry the client_id as aud, so listing it would let a
+		// typ-less ID token through the audience check alone.
+		body := base + "    accept_bearer_tokens: true\n    bearer_audiences: [c, 'https://phebs.example.com']\n"
+		if _, err := config.Parse([]byte(body)); err == nil ||
+			!strings.Contains(fmt.Sprint(err), "must not list client_id") {
 			t.Fatalf("err = %v", err)
 		}
 	})
