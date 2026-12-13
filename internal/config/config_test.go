@@ -191,6 +191,41 @@ connections:
 			"",
 		},
 		{
+			"OIDC v0.3.28 example with login disabled",
+			`auth:
+  oidc:
+    issuer_url: ""
+    client_id: ""
+    client_secret: ""
+    redirect_url: ""
+    scopes: []
+    accept_bearer_tokens: false
+    bearer_audiences: []
+    allow_insecure_http: false
+`,
+			"",
+		},
+		{
+			"OIDC removed HTTP opt-out rejected even without a provider",
+			"auth:\n  oidc: {allow_insecure_http: true}\n",
+			"remove auth.oidc.allow_insecure_http",
+		},
+		{
+			"OIDC removed HTTP opt-out rejected with a provider",
+			"auth:\n  oidc: {issuer_url: 'https://idp.example', client_id: phebs, client_secret: secret, redirect_url: 'https://phebs.example/api/auth/oidc/callback', allow_insecure_http: true}\n",
+			"remove auth.oidc.allow_insecure_http",
+		},
+		{
+			"OIDC legacy false still requires HTTPS for external redirects",
+			"auth:\n  oidc: {issuer_url: 'https://idp.example', client_id: phebs, client_secret: secret, redirect_url: 'http://phebs.example/api/auth/oidc/callback', allow_insecure_http: false}\n",
+			"redirect_url must use HTTPS",
+		},
+		{
+			"OIDC unknown field rejected",
+			"auth:\n  oidc: {allow_insecure_https: false}\n",
+			"field allow_insecure_https not found",
+		},
+		{
 			"OIDC partial",
 			"auth:\n  oidc: {issuer_url: 'https://idp.example', client_id: phebs}\n",
 			"auth.oidc requires issuer_url, client_id, client_secret, and redirect_url",

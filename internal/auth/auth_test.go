@@ -1126,7 +1126,7 @@ func TestOIDCBearerTokenRefusals(t *testing.T) {
 		}
 		rogue := fmt.Sprintf(`{"iss":%q,"aud":"bbc-test","sub":"42","exp":%d}`,
 			issuer, time.Now().Add(time.Hour).Unix())
-		forged := oidctest.SignIDToken(rogueKey, "bearer-key", oidc.ES256, rogue)
+		forged := signWithTyp(rogueKey, "at+jwt", rogue)
 		if _, err := service.AuthenticateMCP(bearerRequest("Bearer " + forged)); !errors.Is(err, ErrUnauthenticated) {
 			t.Fatalf("err = %v, want unauthenticated", err)
 		}
@@ -1135,7 +1135,7 @@ func TestOIDCBearerTokenRefusals(t *testing.T) {
 		// A well-signed token from a foreign issuer is still refused.
 		rogue := fmt.Sprintf(`{"iss":"https://evil.example.com","aud":"bbc-test","sub":"42","exp":%d}`,
 			time.Now().Add(time.Hour).Unix())
-		forged := oidctest.SignIDToken(legitKey, "bearer-key", oidc.ES256, rogue)
+		forged := signWithTyp(legitKey, "at+jwt", rogue)
 		if _, err := service.AuthenticateMCP(bearerRequest("Bearer " + forged)); !errors.Is(err, ErrUnauthenticated) {
 			t.Fatalf("err = %v, want unauthenticated", err)
 		}

@@ -89,6 +89,9 @@ auth:
     # as aud, and config validation refuses it. Required and non-empty
     # when accept_bearer_tokens is true; there is no default.
     bearer_audiences: []
+    # Deprecated. You can remove this line from v0.3.28 configs.
+    # Only false is accepted. HTTP is allowed only on loopback.
+    # allow_insecure_http: false
     # accept_bearer_tokens: true
     # bearer_audiences: ["https://phebs.example.com/api/mcp"]
     # issuer_url: https://idp.example.com

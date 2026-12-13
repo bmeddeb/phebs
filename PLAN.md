@@ -21795,3 +21795,19 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
   - **Not decided here.** The JWKS re-fetch go-oidc performs after a failed
     verification; per-request `oidc_token` auditing (API-key requests are
     not audited per request either).
+- **2026-12-13 — PHEBS-74, upgrading the v0.3.28 OIDC example after PR #208.**
+  The strict decoder rejected the shipped `allow_insecure_http: false`
+  even when OIDC was disabled. Accept the deprecated key with its old
+  default. Reject `true` before checking whether a provider is configured,
+  with instructions to remove the key and use HTTPS outside loopback.
+  Keeping a typed field preserves unknown-key checks. The browser and MCP
+  examples use distinct client and resource identifiers. The wrong-key
+  and wrong-issuer tests now declare `typ: at+jwt` so verification runs.
+  - **Cost.** One boolean check per configuration load. For the #202
+    request cost above, go-oidc can fetch the JWKS whenever cached keys
+    fail to verify a signature, including a known key ID. Concurrent
+    refreshes share a request. PHEBS-74 adds no request, sync, retry or
+    publication work.
+  - **Deferred from PHEBS-68.** JWKS refresh throttling needs a key
+    rotation policy. Per-request `oidc_token` audit events and MCP
+    challenge metadata on 401 remain separate design decisions.

@@ -20820,6 +20820,15 @@ and PHEBS-70's selected direction. The relative target is bounded catalog
 progress and unchanged-partition parser avoidance. Ben answered that an
 absolute freshness budget is undecided. Historical scale evidence stays exact.
 
+*PHEBS-74 (2026-12-13, PR #208 follow-up, Linux track):* PR #208 landed
+PHEBS-68 at `ee331b48`. The v0.3.28 example includes
+`auth.oidc.allow_insecure_http: false` even with login disabled. Accept that
+value on upgrade, reject `true` with migration guidance, and keep strict
+field and URL checks. The combined browser and MCP guide examples must
+parse with a dedicated resource audience. Exercise the wrong-key and
+wrong-issuer refusals with typed access tokens and test missing `typ`
+separately. See the PHEBS-74 decision in [PLAN.md](../PLAN.md).
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
