@@ -89,6 +89,11 @@ auth:
     # as aud, and config validation refuses it. Required and non-empty
     # when accept_bearer_tokens is true; there is no default.
     bearer_audiences: []
+    # allow_insecure_http: false
+    #   Deprecated and ignored. v0.3.28 shipped it to admit plain-HTTP issuer
+    #   and redirect URLs; `false` keeps a v0.3.28 config loadable and `true`
+    #   is refused, because discovery and the JWKS travel over the issuer URL
+    #   unauthenticated. Serve the provider over HTTPS; an internal CA works.
     # accept_bearer_tokens: true
     # bearer_audiences: ["https://phebs.example.com/api/mcp"]
     # issuer_url: https://idp.example.com

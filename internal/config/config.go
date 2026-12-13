@@ -434,6 +434,14 @@ type OIDC struct {
 	// this client; the browser client_id is refused as an entry because
 	// ID tokens carry it as aud. Ignored unless AcceptBearerTokens is true.
 	BearerAudiences []string `yaml:"bearer_audiences"`
+	// AllowInsecureHTTP is deprecated and has no effect. PR #203 added it to
+	// admit plain-HTTP issuer and redirect URLs, and v0.3.28 shipped it in
+	// the example config; PHEBS-68 removed the behavior because discovery
+	// and the JWKS travel over the issuer URL unauthenticated. `false` is
+	// accepted so a v0.3.28 config keeps loading; `true` is refused. It
+	// does not count toward IsZero, so an oidc block holding only it leaves
+	// OIDC disabled.
+	AllowInsecureHTTP bool `yaml:"allow_insecure_http"`
 }
 
 // IsZero reports whether OIDC login is disabled.
@@ -812,6 +820,12 @@ func (c *Config) validate(lines []int) error {
 		} else if len(oidc.BearerAudiences) > 0 {
 			errs = append(errs, errors.New("auth.oidc.bearer_audiences requires accept_bearer_tokens: true"))
 		}
+	}
+	// Checked outside the OIDC-enabled block: the deprecated key must be
+	// refused wherever it is set to true, and accepted as false even when
+	// it is the only key in the block.
+	if c.Auth.OIDC.AllowInsecureHTTP {
+		errs = append(errs, errors.New("auth.oidc.allow_insecure_http was removed in PHEBS-68: discovery and the JWKS travel over the issuer URL unauthenticated, so serve the provider over HTTPS (an internal CA is fine)"))
 	}
 
 	if p := c.Permissions; p != nil {

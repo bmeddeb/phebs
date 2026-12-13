@@ -201,6 +201,31 @@ connections:
 			"issuer_url must use HTTPS",
 		},
 		{
+			"OIDC allow_insecure_http false is a no-op",
+			"auth:\n  oidc: {issuer_url: 'https://idp.example', client_id: phebs, client_secret: secret, redirect_url: 'https://phebs.example/api/auth/oidc/callback', allow_insecure_http: false}\n",
+			"",
+		},
+		{
+			"OIDC allow_insecure_http true refused",
+			"auth:\n  oidc: {issuer_url: 'https://idp.example', client_id: phebs, client_secret: secret, redirect_url: 'https://phebs.example/api/auth/oidc/callback', allow_insecure_http: true}\n",
+			"allow_insecure_http was removed",
+		},
+		{
+			"OIDC allow_insecure_http false does not admit an HTTP issuer",
+			"auth:\n  oidc: {issuer_url: 'http://idp.intranet', client_id: phebs, client_secret: secret, redirect_url: 'https://phebs.example/api/auth/oidc/callback', allow_insecure_http: false}\n",
+			"issuer_url must use HTTPS",
+		},
+		{
+			"allow_insecure_http false alone leaves OIDC disabled",
+			"auth:\n  oidc: {allow_insecure_http: false}\n",
+			"",
+		},
+		{
+			"allow_insecure_http true refused with OIDC otherwise disabled",
+			"auth:\n  oidc: {allow_insecure_http: true}\n",
+			"allow_insecure_http was removed",
+		},
+		{
 			"OIDC credential URL rejected",
 			"auth:\n  oidc: {issuer_url: 'https://user:secret@idp.example', client_id: phebs, client_secret: secret, redirect_url: 'https://phebs.example/api/auth/oidc/callback'}\n",
 			"without credentials, query, or fragment",

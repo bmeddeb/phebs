@@ -46,6 +46,94 @@ func TestConfigExampleDocumentsEveryOption(t *testing.T) {
 	}
 }
 
+// TestOIDCDeprecatedFlagAloneKeepsOIDCDisabled pins that the deprecated
+// allow_insecure_http does not count toward IsZero: a v0.3.28 config whose
+// oidc block holds only `allow_insecure_http: false` still leaves OIDC off
+// instead of demanding issuer, client and redirect.
+func TestOIDCDeprecatedFlagAloneKeepsOIDCDisabled(t *testing.T) {
+	cfg, err := Parse([]byte("auth:\n  oidc: {allow_insecure_http: false}\n"))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if !cfg.Auth.OIDC.IsZero() {
+		t.Fatalf("oidc = %+v, want disabled", cfg.Auth.OIDC)
+	}
+}
+
+// TestConfigurationGuideOIDCSnippetsParse joins the guide's OpenID Connect
+// block with the access-token block that extends it and parses the result,
+// so the two snippets cannot drift apart or contradict validation: the
+// PHEBS-74 snippet listed client_id as a bearer audience, which the
+// validator refuses.
+func TestConfigurationGuideOIDCSnippetsParse(t *testing.T) {
+	// The guide spells the client secret as a documented ${ENV} reference.
+	t.Setenv("PHEBS_OIDC_CLIENT_SECRET", "guide-snippet")
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "CONFIGURATION.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := guideMergeOIDCBlocks(t,
+		guideYAMLBlock(t, data, "#### OpenID Connect"),
+		guideYAMLBlock(t, data, "#### OIDC access tokens for MCP clients"))
+	cfg, err := Parse(merged)
+	if err != nil {
+		t.Fatalf("guide snippets do not parse together: %v\n%s", err, merged)
+	}
+	if !cfg.Auth.OIDC.AcceptBearerTokens || len(cfg.Auth.OIDC.BearerAudiences) == 0 {
+		t.Fatalf("access-token snippet did not reach the config: oidc = %+v", cfg.Auth.OIDC)
+	}
+}
+
+// guideYAMLBlock returns the first fenced yaml block after the heading.
+func guideYAMLBlock(t *testing.T, doc []byte, heading string) []byte {
+	t.Helper()
+	text := string(doc)
+	i := strings.Index(text, heading)
+	if i < 0 {
+		t.Fatalf("heading %q not found", heading)
+	}
+	rest := text[i:]
+	start := strings.Index(rest, "```yaml\n")
+	if start < 0 {
+		t.Fatalf("no yaml block after %q", heading)
+	}
+	rest = rest[start+len("```yaml\n"):]
+	end := strings.Index(rest, "```")
+	if end < 0 {
+		t.Fatalf("unterminated yaml block after %q", heading)
+	}
+	return []byte(rest[:end])
+}
+
+// guideMergeOIDCBlocks layers the second snippet's auth.oidc keys over the
+// first, as the guide presents the second as an extension of the first.
+func guideMergeOIDCBlocks(t *testing.T, base, extra []byte) []byte {
+	t.Helper()
+	var b, e map[string]any
+	if err := yaml.Unmarshal(base, &b); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(extra, &e); err != nil {
+		t.Fatal(err)
+	}
+	boidc, ok := b["auth"].(map[string]any)["oidc"].(map[string]any)
+	if !ok {
+		t.Fatal("base snippet has no auth.oidc mapping")
+	}
+	eoidc, ok := e["auth"].(map[string]any)["oidc"].(map[string]any)
+	if !ok {
+		t.Fatal("extension snippet has no auth.oidc mapping")
+	}
+	for key, value := range eoidc {
+		boidc[key] = value
+	}
+	merged, err := yaml.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return merged
+}
+
 func TestOpenTelemetryDemoConfigIsPortableAndEnablesContractAtlas(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "phebs-otel-demo.yaml"))
 	if err != nil {

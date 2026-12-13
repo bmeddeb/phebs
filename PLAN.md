@@ -21795,3 +21795,26 @@ in [docs/ROADMAP.md](./docs/ROADMAP.md).
   - **Not decided here.** The JWKS re-fetch go-oidc performs after a failed
     verification; per-request `oidc_token` auditing (API-key requests are
     not audited per request either).
+- **2026-12-13 — PHEBS-74: PR #208's follow-ups from Ben's approval ("The first is the upgrade issue to address before the next release").**
+  This entry governs where the PHEBS-68 entry above differs.
+  - **`allow_insecure_http` returns as a deprecated no-op.** PHEBS-68 removed
+    the key, but v0.3.28 shipped `allow_insecure_http: false` in its example
+    config, and the strict decoder rejected that file on the PHEBS-68 tree
+    even with OIDC disabled. The key is back on the schema so `false` keeps a
+    v0.3.28 config loadable; `true` is refused with the reason, checked
+    wherever it is set. It does not count toward `IsZero`, so an `oidc`
+    block holding only it leaves OIDC disabled. Behavior is unchanged:
+    HTTPS except loopback stays the only admitted posture. Verified: the
+    v0.3.28 `docs/config.example.yaml` parses on this tree.
+  - **Guide snippets parse together.** The access-token snippet listed
+    `phebs` as a bearer audience beside `client_id: phebs`, which the
+    PHEBS-68 validator refuses. It now names the MCP endpoint URL.
+    `TestConfigurationGuideOIDCSnippetsParse` joins the guide's OpenID
+    Connect block with the access-token block and parses the result.
+  - **Refusal tests reach their check.** The wrong-key and wrong-issuer
+    fixtures were signed without a `typ`, so the `typ` check refused them
+    before the verifier ran. They now declare `at+jwt`; the absent-`typ`
+    case keeps covering the header check. Mutation-checked: skipping the
+    issuer check fails only the issuer test, and skipping signature
+    verification fails only the signature test.
+  - **Steady-state cost.** None.

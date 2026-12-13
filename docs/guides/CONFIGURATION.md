@@ -889,7 +889,9 @@ sessions expire after 10 minutes, starts are rate limited, and starting a new
 flow never clears an already authenticated browser session. Issuer and
 redirect URLs must use HTTPS except for loopback testing: discovery and the
 JWKS travel over the issuer URL, and over plain HTTP anyone on the network
-path could substitute their own signing keys.
+path could substitute their own signing keys. (`allow_insecure_http`, which
+v0.3.28 offered for intranet HTTP, is deprecated: `false` is accepted and
+ignored so a v0.3.28 config keeps loading, and `true` is refused.)
 
 #### OIDC access tokens for MCP clients
 
@@ -901,13 +903,13 @@ auth:
   oidc:
     # ...browser-login fields above...
     accept_bearer_tokens: true
-    bearer_audiences: ["phebs", "https://phebs.example.com"]
+    bearer_audiences: ["https://phebs.example.com/api/mcp"]
 ```
 
 The audience list is required: name the identifiers this Phebs MCP resource
-is known by at the provider — its endpoint URL, or a name the provider issues
-access tokens for. Do not list the `client_id`: ID tokens carry it as `aud`,
-and config validation refuses it. There is no default.
+is known by at the provider — the endpoint URL above, or another name the
+provider issues access tokens for. Do not list the `client_id`: ID tokens
+carry it as `aud`, and config validation refuses it. There is no default.
 
 At `/api/mcp` a `Bearer` token with the JWT `eyJ` prefix is verified against
 the provider's JWKS (signature, issuer, expiry; RS256 and ES256 are both
