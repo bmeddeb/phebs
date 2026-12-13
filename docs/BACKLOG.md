@@ -20829,6 +20829,27 @@ parse with a dedicated resource audience. Exercise the wrong-key and
 wrong-issuer refusals with typed access tokens and test missing `typ`
 separately. See the PHEBS-74 decision in [PLAN.md](../PLAN.md).
 
+### PostgreSQL before fleet deployment (PHEBS-75–97)
+
+The [storage decision and coverage matrix](../PLAN.md#phebs-75--single-node-postgresql-contract)
+define the acceptance fixtures. Each ticket in the
+[Kite milestone](https://kite.meddeb.me/phebs/projects/adb831fa-6f30-49c8-a0be-c068a2b69c6f/modules/bc38442d-381a-4e6e-9214-54a447e0c17a)
+owns its tests and cost review. Keep SurrealDB as the default throughout.
+
+- **PHEBS-75–78, foundation.** Account for every table and recovery owner,
+  share store tests, bootstrap PostgreSQL and refuse concurrent owners.
+- **PHEBS-79–82, first checkpoint.** Persist repositories, claim and recover
+  work and run the same Git-to-Zoekt journey on each database. Resolve any
+  correctness gaps before expanding to the remaining features.
+- **PHEBS-83–85, identity.** Verify session and key continuity, OIDC
+  bindings, repository revocation, audit and usage retention.
+- **PHEBS-86–92, analysis.** Verify atomic scheduling and publication,
+  evidence and proof pins, caller results, service state and typed indexes.
+  Check cleanup against active work and retained rollback generations.
+- **PHEBS-93–97, operations.** Exercise the complete server, backup and
+  restore, offline transfer and rollback. Compare costs, qualify both
+  profiles and document installation and recovery before offering support.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

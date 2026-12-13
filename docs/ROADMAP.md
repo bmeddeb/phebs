@@ -6313,6 +6313,16 @@ recipes compose once with exact selected-set version fences and bounded green
 integration checks. Operating/artifact/signature promotion remains open for
 each generator; production signing awaits the existing key.
 
+## Single-node PostgreSQL before P6
+
+PHEBS-75–97 targets optional external PostgreSQL for one Phebs instance.
+SurrealDB remains the shipped default. The first checkpoint is a shared
+repository, queue and search integration test on persisted stores (PHEBS-82).
+Identity, publication, retention, migration and recovery follow that check.
+The [storage contract](../PLAN.md#phebs-75--single-node-postgresql-contract)
+keeps Git and Zoekt local. Database selection alone does not enable replicas.
+The future fleet decision below must revisit its store choice after this work.
+
 ## On demand
 
 Epic 32 measured the target whole repository and did not trigger P6. P6 remains
