@@ -891,6 +891,11 @@ redirect URLs must use HTTPS except for loopback testing: discovery and the
 JWKS travel over the issuer URL, and over plain HTTP anyone on the network
 path could substitute their own signing keys.
 
+When upgrading from v0.3.28, you can remove `allow_insecure_http: false`
+from `auth.oidc`. Leaving it in place has no effect. If you used `true`,
+switch non-loopback issuer and redirect URLs to HTTPS and remove the key
+before starting the server. The server rejects `true` even with OIDC disabled.
+
 #### OIDC access tokens for MCP clients
 
 With `accept_bearer_tokens: true`, agents that already hold a provider
@@ -901,7 +906,7 @@ auth:
   oidc:
     # ...browser-login fields above...
     accept_bearer_tokens: true
-    bearer_audiences: ["phebs", "https://phebs.example.com"]
+    bearer_audiences: ["https://phebs.example.com/api/mcp"]
 ```
 
 The audience list is required: name the identifiers this Phebs MCP resource

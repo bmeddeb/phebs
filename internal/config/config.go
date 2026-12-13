@@ -434,6 +434,9 @@ type OIDC struct {
 	// this client; the browser client_id is refused as an entry because
 	// ID tokens carry it as aud. Ignored unless AcceptBearerTokens is true.
 	BearerAudiences []string `yaml:"bearer_audiences"`
+	// Deprecated: v0.3.28 shipped this key set to false. Accept that value
+	// on upgrade and reject true even when OIDC login is disabled.
+	AllowInsecureHTTP bool `yaml:"allow_insecure_http,omitempty"`
 }
 
 // IsZero reports whether OIDC login is disabled.
@@ -780,6 +783,9 @@ func (c *Config) validate(lines []int) error {
 		if strings.TrimSpace(bootstrap.Email) == "" || bootstrap.Password == "" {
 			errs = append(errs, errors.New("auth.bootstrap_user requires email and password"))
 		}
+	}
+	if c.Auth.OIDC.AllowInsecureHTTP {
+		errs = append(errs, errors.New("remove auth.oidc.allow_insecure_http and use HTTPS for issuer_url and redirect_url outside loopback"))
 	}
 	if oidc := c.Auth.OIDC; !oidc.IsZero() {
 		if oidc.IssuerURL == "" || oidc.ClientID == "" || oidc.ClientSecret == "" || oidc.RedirectURL == "" {
