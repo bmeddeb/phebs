@@ -14,15 +14,20 @@ import (
 	"github.com/bmeddeb/phebs/internal/typedworkspace"
 )
 
+type typedNavigationStore interface {
+	ReadTypedIndexIntent(context.Context, string) (store.TypedIndexIntent, error)
+	ReadTypedIndexCurrentCustody(context.Context, string) (store.TypedIndexCurrentCustody, error)
+}
+
 // This adapter is installed only by the explicitly composed typed runtime. Its
 // sole path comes from trusted installation configuration, never a navigation query.
 // Every open re-resolves exact current custody; no binding→authority map survives.
 type typedCodeNavigationResolver struct {
-	store     *store.Surreal
+	store     typedNavigationStore
 	workspace string
 }
 
-func newTypedCodeNavigationResolver(s *store.Surreal, workspace string) (*typedCodeNavigationResolver, error) {
+func newTypedCodeNavigationResolver(s typedNavigationStore, workspace string) (*typedCodeNavigationResolver, error) {
 	if s == nil || !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
 		return nil, codenav.ErrTypedIndexBinding
 	}

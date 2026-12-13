@@ -346,15 +346,13 @@ type servedCallerSurfaces struct {
 // set, bindServeCallerReader binds the caller publication reader,
 // newServeAPIOptions assembles the API options, api.New serves /api/version,
 // and newServeMCPServer builds the MCP tool registry from those same options.
-// The store is never opened: a nil *store.Surreal stands in for it, so every
-// presence check sees a store and nothing on this path reads it. Two
-// stand-ins remain, each named where it is set.
+// The discovery store satisfies presence checks without opening a database.
 func serveCallerSurfaces(t *testing.T, cfg *config.Config) servedCallerSurfaces {
 	t.Helper()
 	t.Setenv("PHEBS_CONTRACT_ATLAS_FIXTURE", "")
 	// A validated Buf checker is stood in for, so admission alone decides
 	// whether the compatibility surfaces appear; nothing here calls it.
-	deps := &serveDeps{ctx: context.Background(), cfg: cfg, compatibility: stubCompatibility{}}
+	deps := &serveDeps{ctx: context.Background(), cfg: cfg, st: discoveryStore{}, compatibility: stubCompatibility{}}
 	if err := newServeExtractionRegistries(deps); err != nil {
 		t.Fatalf("newServeExtractionRegistries: %v", err)
 	}

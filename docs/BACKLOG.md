@@ -20850,6 +20850,13 @@ owns its tests and cost review. Keep SurrealDB as the default throughout.
   restore, offline transfer and rollback. Compare costs, qualify both
   profiles and document installation and recovery before offering support.
 
+**PHEBS-76 · Shared store contracts.** Keep the default backend and startup
+warning order. Refuse unsupported selected accounting and preserve shutdown
+on error. Run shared repository and job assertions on isolated persistent
+storage with cancellation and reopen coverage. PHEBS-77 owns the PostgreSQL
+connection and migration fixture. PHEBS-79–81 supply its repository and queue
+implementations. PHEBS-93 wires the complete server.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
