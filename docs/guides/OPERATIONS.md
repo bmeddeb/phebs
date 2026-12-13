@@ -3126,11 +3126,12 @@ administrator principal.
 Bearer clients must not put tokens in URLs, logs, or browser-local storage,
 and bearer credentials cannot access the API-key management endpoints.
 - With `auth.oidc.accept_bearer_tokens: true`, a provider-issued access token
-authenticates at `/api/mcp` only: JOSE `typ` absent or `at+jwt`, signature,
-issuer, expiry and one of the explicitly configured `bearer_audiences` must
+authenticates at `/api/mcp` only: JOSE `typ` `at+jwt` (or `application/at+jwt`,
+case-insensitive), signature, issuer, expiry and one of the explicitly
+configured `bearer_audiences` — which may not list the `client_id` — must
 all verify, and the `iss`+`sub` must already belong to an enabled account
-created by a browser OIDC login. ID tokens from the same issuer, tokens for
-other audiences, and unknown subjects are 401; the path never provisions
+created by a browser OIDC login. ID tokens from the same issuer, tokens
+without a `typ`, tokens for other audiences, and unknown subjects are 401; the path never provisions
 accounts and never falls back to a session or an API key. The same token
 authenticates nothing on any other route.
 - Named bearer keys are read-only. Their `capabilities` metadata remains an

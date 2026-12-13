@@ -213,22 +213,22 @@ func (s *Service) configureOIDC(ctx context.Context) error {
 		}
 	}
 	s.provider = provider
-	// go-oidc defaults to RS256 only; ES256 providers (e.g. zitadel-based
-	// issuer) fail every verification. Both asymmetric algorithms are listed
-	// explicitly — the verifier's algorithm whitelist stays the confusion
-	// defense, and key selection still follows the JWKS kid.
-	s.verifier = provider.Verifier(&oidc.Config{
-		ClientID:             s.cfg.OIDC.ClientID,
-		SupportedSigningAlgs: []string{"RS256", "ES256"},
-	})
+	// The browser-login verifier takes go-oidc's default algorithm set: the
+	// ones the provider advertises in discovery. Pinning a list here would
+	// lock out providers that sign ID tokens with anything else.
+	s.verifier = provider.Verifier(&oidc.Config{ClientID: s.cfg.OIDC.ClientID})
 	if s.cfg.OIDC.AcceptBearerTokens {
-		// Config validation requires at least one entry: there is no
-		// client_id default, so an operator cannot silently accept every
-		// token the provider minted for this OAuth client.
+		// Config validation requires at least one entry and refuses the
+		// client_id: an operator cannot silently accept every token the
+		// provider minted for this OAuth client, nor ID tokens, which carry
+		// the client_id as aud.
 		s.bearerAudiences = make(map[string]bool, len(s.cfg.OIDC.BearerAudiences))
 		for _, aud := range s.cfg.OIDC.BearerAudiences {
 			s.bearerAudiences[aud] = true
 		}
+		// Access tokens carry no discovery metadata for algorithms, so this
+		// verifier names the asymmetric algorithms it accepts explicitly;
+		// key selection still follows the JWKS kid.
 		s.bearerVerifier = provider.Verifier(&oidc.Config{
 			ClientID:             s.cfg.OIDC.ClientID,
 			SupportedSigningAlgs: []string{"RS256", "ES256"},

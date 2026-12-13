@@ -123,14 +123,14 @@ func (s *Service) authenticateBearer(ctx context.Context, token string) (Princip
 func (s *Service) authenticateOIDCToken(r *http.Request, token string) (Principal, error) {
 	ctx := r.Context()
 	// Distinguish access tokens from ID tokens before any signature work
-	// (MCP authorization spec, Token Handling; RFC 9068 §4). A JWT-form
-	// access token carries typ "at+jwt"; OpenID Connect ID tokens carry
-	// typ "JWT". An absent typ is admitted as an access token — RFC 9068
-	// makes it optional and several providers omit it — while any other
-	// value is refused, so an ID token from the configured issuer can
-	// never pass as an access token.
+	// (MCP authorization spec, Token Handling; RFC 9068 §5). A JWT access
+	// token declares typ "at+jwt" or "application/at+jwt"; media type values
+	// compare case-insensitively (RFC 7515 §4.1.9). An absent or different
+	// typ is refused — OpenID Connect ID tokens carry "JWT" or none — so a
+	// login credential from the configured issuer can never pass as an
+	// access token, whatever its audience.
 	header, err := parseJOSEHeader(token)
-	if err != nil || (header.Typ != "" && header.Typ != "at+jwt") {
+	if err != nil || !isAccessTokenTyp(header.Typ) {
 		return Principal{}, ErrUnauthenticated
 	}
 	verified, err := s.bearerVerifier.Verify(ctx, token)
@@ -296,4 +296,12 @@ func parseJOSEHeader(token string) (joseHeader, error) {
 		return joseHeader{}, err
 	}
 	return h, nil
+}
+
+// isAccessTokenTyp reports whether a JOSE typ header names a JWT access
+// token under RFC 9068 §5: "at+jwt" or "application/at+jwt", compared
+// case-insensitively as media types are (RFC 7515 §4.1.9).
+func isAccessTokenTyp(typ string) bool {
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	return typ == "at+jwt" || typ == "application/at+jwt"
 }

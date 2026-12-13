@@ -419,20 +419,20 @@ type OIDC struct {
 	// endpoint (/api/mcp) beside phebs API keys. A token starting with
 	// the JWT "eyJ" prefix is verified against the provider's JWKS
 	// (signature, iss, exp), must be an access token (JOSE header typ
-	// "at+jwt"; ID tokens are refused even from the same issuer) and must
-	// carry one of BearerAudiences in aud. It must map to an existing,
-	// enabled issuer+subject user binding, so browser OIDC login provisions
-	// the account before its tokens authenticate anything. Nothing in this
+	// "at+jwt" or "application/at+jwt", case-insensitive; an absent typ and
+	// ID tokens are refused even from the same issuer) and must carry one
+	// of BearerAudiences in aud. It must map to an existing, enabled
+	// issuer+subject user binding, so browser OIDC login provisions the
+	// account before its tokens authenticate anything. Nothing in this
 	// path falls back to a browser session or an API key.
 	AcceptBearerTokens bool `yaml:"accept_bearer_tokens"`
-	// BearerAudiences lists accepted JWT audience values — the Phebs MCP
-	// resource identifier(s) the provider issues access tokens for. OIDC
-	// access tokens usually name the client_id while on-behalf-of agent
-	// tickets name the destination endpoint URL, so both forms go here.
-	// Required (non-empty) when AcceptBearerTokens is true; there is no
-	// default so an operator cannot silently accept every token the
-	// provider minted for this client. Ignored unless AcceptBearerTokens
-	// is true.
+	// BearerAudiences lists accepted JWT audience values: the Phebs MCP
+	// resource identifier(s) the provider issues access tokens for — the
+	// endpoint URL, or a name configured at the IdP for it. Required
+	// (non-empty) when AcceptBearerTokens is true, with no default, so an
+	// operator cannot silently accept every token the provider minted for
+	// this client; the browser client_id is refused as an entry because
+	// ID tokens carry it as aud. Ignored unless AcceptBearerTokens is true.
 	BearerAudiences []string `yaml:"bearer_audiences"`
 	// AllowInsecureHTTP admits plain-HTTP issuer and redirect URLs for
 	// intranet deployments without TLS termination (the provider side usually
@@ -811,6 +811,9 @@ func (c *Config) validate(lines []int) error {
 			for _, aud := range oidc.BearerAudiences {
 				if strings.TrimSpace(aud) == "" || strings.ContainsAny(aud, " \t\r\n") {
 					errs = append(errs, fmt.Errorf("auth.oidc bearer_audiences entry %q must be one non-empty token", aud))
+				}
+				if aud == oidc.ClientID {
+					errs = append(errs, errors.New("auth.oidc bearer_audiences must not list client_id: ID tokens carry it as aud, so the MCP resource could not tell them from access tokens"))
 				}
 			}
 		} else if len(oidc.BearerAudiences) > 0 {
