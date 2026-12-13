@@ -430,7 +430,10 @@ func TestRawChildShutdownIgnoringChildIsKilled(t *testing.T) {
 }
 
 func TestRepoCRUD(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkRepoCRUD)
+}
+
+func checkRepoCRUD(t *testing.T, s contractStore) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -623,7 +626,10 @@ func TestAnalysisUnitStateSurvivesUpgradeReopen(t *testing.T) {
 }
 
 func TestJobLifecycle(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkJobLifecycle)
+}
+
+func checkJobLifecycle(t *testing.T, s contractStore) {
 	ctx := context.Background()
 
 	for _, kind := range []store.JobKind{
@@ -679,7 +685,14 @@ func TestJobLifecycle(t *testing.T) {
 }
 
 func TestEnqueuePendingCollapsesConcurrentSuccessorsAndUpgradesForce(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkEnqueuePendingCollapsesConcurrentSuccessorsAndUpgradesForce)
+	// Candidate publication is a separate capability from the core queue.
+	t.Run("candidate fanout clears recovery provenance", func(t *testing.T) {
+		assertCandidateFanoutPreservesFreshResolverWork(t, t.Context(), newTestStore(t))
+	})
+}
+
+func checkEnqueuePendingCollapsesConcurrentSuccessorsAndUpgradesForce(t *testing.T, s contractStore) {
 	ctx := context.Background()
 
 	enqueueMany := func(forceOne bool) {
@@ -838,13 +851,13 @@ func TestEnqueuePendingCollapsesConcurrentSuccessorsAndUpgradesForce(t *testing.
 			}
 		})
 	}
-	t.Run("candidate fanout clears recovery provenance", func(t *testing.T) {
-		assertCandidateFanoutPreservesFreshResolverWork(t, ctx, s)
-	})
 }
 
 func TestEnqueuePendingWakesBackedOffJobForFreshEvent(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkEnqueuePendingWakesBackedOffJobForFreshEvent)
+}
+
+func checkEnqueuePendingWakesBackedOffJobForFreshEvent(t *testing.T, s contractStore) {
 	ctx := t.Context()
 	if _, err := s.EnqueuePending(ctx, store.JobResolverCatalog, "github.com/acme/wake", false); err != nil {
 		t.Fatal(err)
@@ -876,7 +889,10 @@ func TestEnqueuePendingWakesBackedOffJobForFreshEvent(t *testing.T) {
 }
 
 func TestLeaseFencesReapedWorker(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkLeaseFencesReapedWorker)
+}
+
+func checkLeaseFencesReapedWorker(t *testing.T, s contractStore) {
 	ctx := context.Background()
 	if _, err := s.EnqueuePending(ctx, store.JobIndex, "repo", false); err != nil {
 		t.Fatal(err)
@@ -922,7 +938,10 @@ func TestLeaseFencesReapedWorker(t *testing.T) {
 }
 
 func TestRepoStatusesAndOrphans(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkRepoStatusesAndOrphans)
+}
+
+func checkRepoStatusesAndOrphans(t *testing.T, s contractStore) {
 	ctx := context.Background()
 
 	for _, name := range []string{"h/a", "h/b", "h/c"} {
@@ -982,7 +1001,10 @@ func TestRepoStatusesAndOrphans(t *testing.T) {
 }
 
 func TestSetRepoConnectionsRollsBackFailedReplacement(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkSetRepoConnectionsRollsBackFailedReplacement)
+}
+
+func checkSetRepoConnectionsRollsBackFailedReplacement(t *testing.T, s contractStore) {
 	ctx := context.Background()
 	if err := s.SetRepoConnections(ctx, "conn", []string{"h/original"}); err != nil {
 		t.Fatal(err)
@@ -1011,7 +1033,10 @@ func TestSetRepoConnectionsRollsBackFailedReplacement(t *testing.T) {
 // TestClaimJobConcurrent is the T1.3 AC: N concurrent pollers drain the
 // queue through the shipped ClaimJob with zero double-claims.
 func TestClaimJobConcurrent(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkClaimJobConcurrent)
+}
+
+func checkClaimJobConcurrent(t *testing.T, s contractStore) {
 	ctx := context.Background()
 	const jobs, workers = 100, 5
 
@@ -1060,7 +1085,10 @@ func TestClaimJobConcurrent(t *testing.T) {
 }
 
 func TestJobStatusEnumEnforced(t *testing.T) {
-	s := newTestStore(t)
+	runStoreContract(t, checkJobStatusEnumEnforced)
+}
+
+func checkJobStatusEnumEnforced(t *testing.T, s contractStore) {
 	_, err := s.CreateJob(context.Background(), store.JobSync, "t")
 	if err != nil {
 		t.Fatal(err)

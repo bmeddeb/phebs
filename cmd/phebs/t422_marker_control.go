@@ -71,7 +71,7 @@ func newT422MarkerControl(
 	if ctx == nil || ctx.Err() != nil || launch == nil || launch.fail == nil ||
 		launch.request.ServerEpoch != 3 || launch.initial.Phase != 6 ||
 		runtime == nil || runtime.Store == nil || runtime.Acquire == nil || runtime.AfterV3MarkerInstall != nil ||
-		services == nil || services.store == nil || runtime.Store != services.store || services.relationship != runtime ||
+		services == nil || services.store == nil || runtime.Store != any(services.store) || services.relationship != runtime ||
 		services.acquire == nil || services.v3Catalog == nil || exclusive == nil ||
 		launch.request.ReturnSourceCommit == "" || services.v3Catalog.RequiredIndexedCommit != launch.request.ReturnSourceCommit ||
 		!filepath.IsAbs(runtime.DataDir) || filepath.Clean(runtime.DataDir) != runtime.DataDir || services.dataDir != runtime.DataDir ||

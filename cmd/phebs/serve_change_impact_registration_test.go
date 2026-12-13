@@ -21,7 +21,7 @@ import (
 func serveChangeImpactTools(t *testing.T, cfg *config.Config) ([]string, bool, api.Options) {
 	t.Helper()
 	t.Setenv("PHEBS_CONTRACT_ATLAS_FIXTURE", "")
-	deps := &serveDeps{ctx: t.Context(), cfg: cfg, compatibility: stubCompatibility{}}
+	deps := &serveDeps{ctx: t.Context(), cfg: cfg, st: discoveryStore{}, compatibility: stubCompatibility{}}
 	if err := newServeExtractionRegistries(deps); err != nil {
 		t.Fatal(err)
 	}

@@ -451,14 +451,14 @@ func TestStartupAdmissionAndDiscoveryMatrix(t *testing.T) {
 // reader the admitted caller registry permits, newServeAPIOptions assembles the
 // API options, api.New serves /api/version and its capability list, and
 // newServeMCPServer builds the MCP tool registry from those same options. The
-// store is never opened: a nil *store.Surreal stands in for it, so every
-// presence check sees a store and nothing on this path reads it. Two stand-ins
+// discovery store satisfies presence checks without database reads. Two stand-ins
 // remain outside production assembly, each named where it is set: the
 // evidence view the extraction pipeline installs, and an authenticated
 // principal for the version request.
 func startupCallerMapDiscovery(t *testing.T, deps *serveDeps) (service, capability, tools bool) {
 	t.Helper()
 	t.Setenv("PHEBS_CONTRACT_ATLAS_FIXTURE", "")
+	deps.st = discoveryStore{}
 	if err := bindServeCallerReader(deps); err != nil {
 		t.Fatalf("bindServeCallerReader: %v", err)
 	}

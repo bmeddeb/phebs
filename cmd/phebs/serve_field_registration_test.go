@@ -53,7 +53,7 @@ func TestReleasedProtobufFieldRegistration(t *testing.T) {
 				test.configure(cfg)
 			}
 			selection.bind(cfg)
-			deps := &serveDeps{ctx: t.Context(), cfg: cfg, compatibility: stubCompatibility{}}
+			deps := &serveDeps{ctx: t.Context(), cfg: cfg, st: discoveryStore{}, compatibility: stubCompatibility{}}
 			err := newServeExtractionRegistries(deps)
 			if test.refused {
 				if err == nil {

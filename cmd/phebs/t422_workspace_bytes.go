@@ -6,13 +6,17 @@ import (
 	"github.com/bmeddeb/phebs/internal/custodybytes"
 	"github.com/bmeddeb/phebs/internal/dispatchadmission"
 	"github.com/bmeddeb/phebs/internal/generationscheduler"
-	"github.com/bmeddeb/phebs/internal/store"
 )
+
+type localEngineGuard interface {
+	WithQuiescentLocalEngine(context.Context, func(context.Context) error) error
+	WithRetiredLocalEngine(context.Context, func(context.Context) error) error
+}
 
 // Bind before the runner starts. Legacy selected startup/park can lack a
 // workspace, but requesting a measured capacity checkpoint cannot fall back
 // to data-only bytes or a zero observation.
-func (control *t422LifecycleControl) bindWorkspaceBytes(st *store.Surreal) error {
+func (control *t422LifecycleControl) bindWorkspaceBytes(st localEngineGuard) error {
 	if control == nil || control.collector == nil && (control.launch == nil || control.launch.request.ServerEpoch < 1 || control.launch.request.ServerEpoch > 3) {
 		return nil
 	}

@@ -65,7 +65,7 @@ func TestReleasedThriftFieldRegistration(t *testing.T) {
 				cfg.Experimental.ProvisionalThriftExtraction = true
 				cfg.Experimental.ProvisionalThriftFieldExtraction = true
 			}
-			deps := &serveDeps{ctx: t.Context(), cfg: cfg, compatibility: stubCompatibility{}}
+			deps := &serveDeps{ctx: t.Context(), cfg: cfg, st: discoveryStore{}, compatibility: stubCompatibility{}}
 			err := newServeExtractionRegistries(deps)
 			if test.badClaim != "" {
 				if err == nil {

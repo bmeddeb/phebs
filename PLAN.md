@@ -21942,3 +21942,20 @@ transaction and the target stays offline until all pages pass.
    bounded paths, data mismatches and leaked workers. No scale or latency
    claim follows from these fixtures. The standalone SQL probe exercises
    selected invariants only. PHEBS-82 requires real Phebs integration.
+
+- **2026-12-13 — PHEBS-76, separate serving from the local database driver.**
+  Only the server assembly requires the combined store capabilities. Workers,
+  typed navigation, service selection and recovery take the interfaces they
+  use. Construction returns a nil interface on error. Register close before
+  wiring readers so later failures release the store. A selected measurement
+  that needs the local engine guard must refuse a store without it.
+  SurrealDB remains the only server adapter. No PostgreSQL settings are live.
+  - **Verification.** Run the existing repository and queue assertions with
+    fresh persistent storage. Cancel a real open, reopen after shutdown and
+    verify metadata and queued work. Exercise candidate publication separately
+    so a queue adapter can run the core tests independently. Discovery tests
+    supply a presence-only store that fails on unexpected database access.
+  - **Cost.** Interface dispatch replaces concrete calls. No new database
+    reads, writes, retries, scans, locks, child processes or cache changes
+    on any production path. Persistent test fixtures pay disk setup and
+    teardown per case instead of using a memory engine.

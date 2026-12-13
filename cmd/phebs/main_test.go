@@ -958,7 +958,7 @@ func TestRetentionWarningPrecedesStoreOpenEvenWhenOpenFails(t *testing.T) {
 		func(code string) {
 			events = append(events, "warning:"+code)
 		},
-		func() (*store.Surreal, error) {
+		func() (serveStore, error) {
 			events = append(events, "store-open")
 			return nil, openErr
 		},

@@ -16,6 +16,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/servicecatalog"
 	"github.com/bmeddeb/phebs/internal/servicecatalogingest"
 	"github.com/bmeddeb/phebs/internal/servicecatalogv3"
+	"github.com/bmeddeb/phebs/internal/servicequery"
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
@@ -43,13 +44,30 @@ func (pins *serviceRuntimeProcessPins) release() {
 	pins.relationshipV3.Release()
 }
 
+type serviceRuntimeStore interface {
+	recovery.RuntimeSelectionStore
+	servicequery.GenerationStore
+	store.ServiceRuntimeSelectorWriter
+	store.ServiceRuntimeSelectorRetirer
+	DrainServiceStateV3PreimageBacklog(context.Context, string) (int, error)
+	ProcessServiceStateV3Chunk(context.Context, store.GenerationChunk) (store.ServiceStateV3ChunkResult, error)
+	PublishServiceCatalogV3Holding(context.Context, store.ServiceRuntimeSelector, servicecatalogv3.Generation) error
+	BeginServiceStateV3Reconcile(context.Context, string) (store.ServiceStateV3Begin, error)
+	BeginServiceStateV3Activation(context.Context, string, string) (store.ServiceStateV3Begin, error)
+	GetServiceCatalogV3CandidateRoot(context.Context, string) (*store.ServiceCatalogV3CandidateRoot, error)
+	GetServiceCatalogV3CandidatePointer(context.Context, string) (store.ServiceCatalogV3Pointer, error)
+	GetServiceStateV3SummaryPoint(context.Context, string) (servicecatalog.RepositoryState, error)
+	ReadServiceStateV3ActivationTransition(context.Context, store.ServiceStateV3ActivationTransitionRequest) (store.ServiceStateV3ActivationTransition, error)
+	GetServiceCatalogGeneration(context.Context, string, string) (*servicecatalog.Publication, error)
+}
+
 type serviceRuntimeController struct {
 	// ponytail: one global lock is enough for at most 4,096 rare selector
 	// transitions; split by repository only if transition throughput matters.
 	mu sync.Mutex
 
 	dataDir             string
-	store               *store.Surreal
+	store               serviceRuntimeStore
 	selections          map[string]config.ServiceCatalog
 	v3Catalog           *servicecatalogingest.V3Reconciler
 	relationship        *relationshippublication.Runtime
@@ -70,7 +88,7 @@ type serviceRuntimeController struct {
 
 func newServiceRuntimeController(
 	dataDir string,
-	st *store.Surreal,
+	st serviceRuntimeStore,
 	selections map[string]config.ServiceCatalog,
 	v3Catalog *servicecatalogingest.V3Reconciler,
 	relationship *relationshippublication.Runtime,
