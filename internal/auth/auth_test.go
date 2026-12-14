@@ -379,7 +379,7 @@ func checkSetupLoginSessionAPIKeyAndCSRF(t *testing.T, st store.AuthStore, reope
 	var loggedIn statusResponse
 	decodeResponse(t, response, &loggedIn)
 	if !loggedIn.Authenticated || loggedIn.SetupRequired || loggedIn.CSRFToken == "" || loggedIn.User == nil || !loggedIn.User.IsAdmin {
-		t.Fatal("unexpected setup response")
+		t.Fatalf("setup: authenticated=%t setup required=%t user present=%t csrf set=%t", loggedIn.Authenticated, loggedIn.SetupRequired, loggedIn.User != nil, loggedIn.CSRFToken != "")
 	}
 	stored, err := st.GetUserByID(ctx, loggedIn.User.ID)
 	if err != nil {
@@ -403,7 +403,7 @@ func checkSetupLoginSessionAPIKeyAndCSRF(t *testing.T, st store.AuthStore, reope
 	}
 	decodeResponse(t, response, &created)
 	if !strings.HasPrefix(created.Token, "phebs_") || created.Key.ID == "" {
-		t.Fatal("invalid key response")
+		t.Fatalf("key response: valid prefix=%t id present=%t", strings.HasPrefix(created.Token, "phebs_"), created.Key.ID != "")
 	}
 	if created.Key.Capabilities == nil || len(created.Key.Capabilities) != 0 {
 		t.Fatalf("omitted capability selection = %#v, want explicit read-only metadata", created.Key.Capabilities)
@@ -420,7 +420,7 @@ func checkSetupLoginSessionAPIKeyAndCSRF(t *testing.T, st store.AuthStore, reope
 		t.Fatal(err)
 	}
 	if readPrincipal.APIKeyID != created.Key.ID || readPrincipal.AuthMethod != "api_key" {
-		t.Fatal("unexpected named bearer identity")
+		t.Fatalf("named bearer: method=%q key matches=%t", readPrincipal.AuthMethod, readPrincipal.APIKeyID == created.Key.ID)
 	}
 
 	for _, invalid := range []struct {
@@ -484,7 +484,7 @@ func checkSetupLoginSessionAPIKeyAndCSRF(t *testing.T, st store.AuthStore, reope
 	}
 	decodeResponse(t, response, &secondCreated)
 	if secondCreated.Key.Capabilities == nil || len(secondCreated.Key.Capabilities) != 0 {
-		t.Fatal("unexpected key capabilities")
+		t.Fatalf("explicit capabilities: nil=%t count=%d", secondCreated.Key.Capabilities == nil, len(secondCreated.Key.Capabilities))
 	}
 	response = request(t, client, http.MethodGet, server.URL+"/api/auth/keys", "", "", "")
 	if response.StatusCode != http.StatusOK {
@@ -570,7 +570,7 @@ func checkSetupLoginSessionAPIKeyAndCSRF(t *testing.T, st store.AuthStore, reope
 	var relogged statusResponse
 	decodeResponse(t, response, &relogged)
 	if !relogged.Authenticated || relogged.CSRFToken == "" || relogged.CSRFToken == loggedIn.CSRFToken {
-		t.Fatal("unexpected password login response")
+		t.Fatalf("password login: authenticated=%t csrf set=%t csrf changed=%t", relogged.Authenticated, relogged.CSRFToken != "", relogged.CSRFToken != loggedIn.CSRFToken)
 	}
 
 	// A second service instance over the same session table can load the SCS
@@ -589,7 +589,7 @@ func checkSetupLoginSessionAPIKeyAndCSRF(t *testing.T, st store.AuthStore, reope
 	}
 	status = getStatus(t, client, secondServer.URL)
 	if !status.Authenticated || status.User == nil || status.User.Email != "admin@example.com" {
-		t.Fatal("session lost across restart")
+		t.Fatalf("restart: authenticated=%t user present=%t", status.Authenticated, status.User != nil)
 	}
 	sessionDigest(t, st, jar, secondServer.URL)
 	if u, err := st.GetUserByID(t.Context(), loggedIn.User.ID); err != nil || u.LastLoginAt == nil {
@@ -612,10 +612,10 @@ func sessionDigest(t *testing.T, st store.AuthStore, jar *cookiejar.Jar, base st
 		hash := sha256.Sum256([]byte(cookie.Value))
 		digest := base64.RawURLEncoding.EncodeToString(hash[:])
 		if _, found, err := st.FindAuthSession(t.Context(), cookie.Value, time.Now()); err != nil || found {
-			t.Fatal("raw cookie lookup must miss")
+			t.Fatalf("raw cookie lookup: found=%t err=%v", found, err)
 		}
 		if _, found, err := st.FindAuthSession(t.Context(), digest, time.Now()); err != nil || !found {
-			t.Fatal("hashed session lookup failed")
+			t.Fatalf("session digest lookup: found=%t err=%v", found, err)
 		}
 		return digest
 	}
@@ -804,7 +804,7 @@ func checkOIDCLoginBridgesToSession(t *testing.T, st store.AuthStore) {
 	flow := sessionDigest(t, st, jar, server.URL)
 	for _, minutes := range []int{9, 11} {
 		if _, found, err := st.FindAuthSession(ctx, flow, time.Now().Add(time.Duration(minutes)*time.Minute)); err != nil || found != (minutes == 9) {
-			t.Fatal("wrong anonymous OIDC flow lifetime")
+			t.Fatalf("anonymous OIDC flow after %d minutes: found=%t err=%v", minutes, found, err)
 		}
 	}
 	callbackURL := server.URL + "/api/auth/oidc/callback?code=valid-code&state=" + url.QueryEscape(location.Query().Get("state"))
@@ -818,7 +818,7 @@ func checkOIDCLoginBridgesToSession(t *testing.T, st store.AuthStore) {
 	status := getStatus(t, client, server.URL)
 	if !status.Authenticated || status.SetupRequired || status.User == nil ||
 		status.User.Email != "oidc@example.com" || !status.User.IsAdmin || status.CSRFToken == "" {
-		t.Fatal("unexpected OIDC session status")
+		t.Fatalf("OIDC session: authenticated=%t setup required=%t user present=%t csrf set=%t", status.Authenticated, status.SetupRequired, status.User != nil, status.CSRFToken != "")
 	}
 	if sessionDigest(t, st, jar, server.URL) == flow {
 		t.Fatal("cookie did not rotate on login")
@@ -837,7 +837,7 @@ func checkOIDCLoginBridgesToSession(t *testing.T, st store.AuthStore) {
 	_ = preserved.Body.Close()
 	status = getStatus(t, client, server.URL)
 	if !status.Authenticated || status.CSRFToken != preservedCSRF {
-		t.Fatal("OIDC start destroyed authenticated session")
+		t.Fatalf("OIDC start: authenticated=%t csrf changed=%t", status.Authenticated, status.CSRFToken != preservedCSRF)
 	}
 	replay, err := client.Get(callbackURL)
 	if err != nil {

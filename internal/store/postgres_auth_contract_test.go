@@ -15,8 +15,16 @@ func TestPostgresAuthContract(t *testing.T) {
 	}{
 		{"phebs_users", checkAuthUsersAndOIDCIdentity},
 		{"phebs_local", checkAuthMultipleLocalUsersDoNotCollideOnEmptyOIDCIdentity},
-		{"phebs_first", checkAuthCreateFirstUserIsAtomic},
-		{"phebs_oidc", checkAuthOIDCFirstAdminIsAtomic},
+		{"phebs_first", func(t *testing.T, db store.AuthStore) {
+			if n := checkAuthCreateFirstUserIsAtomic(t, db); n != authContenders-1 {
+				t.Fatalf("local setup: got %d conflicts, want %d", n, authContenders-1)
+			}
+		}},
+		{"phebs_oidc", func(t *testing.T, db store.AuthStore) {
+			if n := checkAuthOIDCFirstAdminIsAtomic(t, db); n != authContenders {
+				t.Fatalf("OIDC contention: got %d users, want %d", n, authContenders)
+			}
+		}},
 		{"phebs_keys", checkAuthAPIKeysAndSessions},
 	} {
 		t.Run(tc.database, func(t *testing.T) {

@@ -65,7 +65,7 @@ func authError(ctx context.Context, err error) error {
 }
 
 func (s *Store) authRead(ctx context.Context, read func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := s.Ready(ctx); err != nil {
 		return err
@@ -168,6 +168,11 @@ func (s *Store) UpsertOIDCUser(ctx context.Context, issuer, subject, email, norm
 // All account creation takes the same lock before checking the user table.
 // Use a separate statement after the lock wait for a fresh READ COMMITTED snapshot.
 func (s *Store) createUser(ctx context.Context, u store.User, mode userCreation) (*store.User, error) {
+	// Reject partial identities before PostgreSQL can include a failing row
+	// (and its password hash) in CHECK constraint diagnostics.
+	if (u.OIDCIssuer == "") != (u.OIDCSubject == "") {
+		return nil, errAuth
+	}
 	if u.CreatedAt.IsZero() {
 		u.CreatedAt = time.Now().UTC()
 	}
@@ -197,7 +202,6 @@ func (s *Store) createUser(ctx context.Context, u store.User, mode userCreation)
 			}
 		}
 		// Only an exact issuer/subject match may refresh an existing identity.
-		// A matching email on a different account hits the unique constraint.
 		var err error
 		if mode == oidcLogin {
 			result, err = scanUser(tx.QueryRow(ctx, `UPDATE phebs.auth_user SET
@@ -207,11 +211,17 @@ func (s *Store) createUser(ctx context.Context, u store.User, mode userCreation)
 				return authError(ctx, err)
 			}
 		}
+		// Keep expected collisions out of server error DETAIL, including
+		// normalized emails, OIDC bindings and the unique admin slot.
 		result, err = scanUser(tx.QueryRow(ctx, `INSERT INTO phebs.auth_user
  (id,email,normalized_email,display_name,password_hash,oidc_issuer,oidc_subject,is_admin,created_at,updated_at)
  VALUES (CASE WHEN $10 THEN replace(gen_random_uuid()::text,'-','') ELSE $1 END,
- $2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$9) RETURNING `+userColumns,
+ $2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$9)
+ ON CONFLICT DO NOTHING RETURNING `+userColumns,
 			u.ID, u.Email, u.NormalizedEmail, u.DisplayName, u.PasswordHash, u.OIDCIssuer, u.OIDCSubject, u.IsAdmin, now, mode == oidcLogin))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return store.ErrConflict
+		}
 		return authError(ctx, err)
 	})
 	if err != nil {

@@ -209,7 +209,7 @@ func (s *Store) Ready(ctx context.Context) error {
 // take the exclusive lock to advance the epoch. Old transactions therefore
 // either finish before takeover or fail, even on a reconnected pool.
 func (s *Store) write(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
-	work, cancel := context.WithTimeout(ctx, startupTimeout)
+	work, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := s.Ready(work); err != nil {
 		return err

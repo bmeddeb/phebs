@@ -167,7 +167,7 @@ func checkPersistedBearers(t *testing.T, open func() store.AuthStore) {
 	}
 	checkBearerRefusals(t, svc, issuer, key, sign)
 	if stats, err := st.AuthStats(ctx); err != nil || stats.Users != 1 || stats.PasswordUsers != 0 || !stats.SetupComplete {
-		t.Fatal("bearer changed identities")
+		t.Fatalf("after bearer requests: users=%d password users=%d complete=%t err=%v", stats.Users, stats.PasswordUsers, stats.SetupComplete, err)
 	}
 	// Exercise the real closed pool with otherwise valid credentials. A storage
 	// fault is an unavailable service, never an authenticated or anonymous call.
@@ -180,7 +180,7 @@ func checkPersistedBearers(t *testing.T, open func() store.AuthStore) {
 			w := httptest.NewRecorder()
 			svc.RequireMCP(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("granted access after store failure") })).ServeHTTP(w, bearerRequest("Bearer "+credential))
 			if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), credential) || strings.Contains(w.Body.String(), cfg.OIDC.ClientSecret) {
-				t.Fatal("unsafe storage error response")
+				t.Fatalf("storage error: HTTP %d credential leaked=%t client secret leaked=%t", w.Code, strings.Contains(w.Body.String(), credential), strings.Contains(w.Body.String(), cfg.OIDC.ClientSecret))
 			}
 		}
 	}

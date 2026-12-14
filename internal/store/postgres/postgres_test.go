@@ -26,6 +26,7 @@ func TestPostgresExplicitConfiguration(t *testing.T) {
 	}
 	cc := c.ConnConfig
 	if cc.User != runtimeRole || cc.Host != p.Host || cc.Password != "" || cc.TLSConfig != nil || len(cc.Fallbacks) != 0 ||
+		cc.RuntimeParams["default_transaction_isolation"] != "read committed" ||
 		cc.RuntimeParams["options"] != "" || cc.RuntimeParams["search_path"] != "pg_catalog" || cc.ConnectTimeout != connectTimeout || c.MaxConns != 2 {
 		t.Fatal("ambient settings changed connection policy")
 	}

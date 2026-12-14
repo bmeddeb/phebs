@@ -29,7 +29,7 @@ func checkAuthUsersAndOIDCIdentity(t *testing.T, s store.AuthStore) {
 		t.Fatalf("CreateFirstUser: %v", err)
 	}
 	if !admin.IsAdmin || admin.PasswordHash == "" {
-		t.Fatalf("first user = %+v, want admin with password hash", admin)
+		t.Fatalf("first user: admin=%t password set=%t", admin.IsAdmin, admin.PasswordHash != "")
 	}
 	if _, err := s.CreateFirstUser(ctx, store.User{
 		ID: "other", Email: "other@example.com", NormalizedEmail: "other@example.com",
@@ -52,7 +52,7 @@ func checkAuthUsersAndOIDCIdentity(t *testing.T, s store.AuthStore) {
 	}
 	stillLocal, err := s.GetUserByID(ctx, admin.ID)
 	if err != nil || stillLocal.OIDCIssuer != "" || stillLocal.OIDCSubject != "" {
-		t.Fatalf("OIDC collision modified local admin: user=%+v err=%v", stillLocal, err)
+		t.Fatalf("after OIDC collision: local user found=%t, has binding=%t", stillLocal != nil, stillLocal != nil && (stillLocal.OIDCIssuer != "" || stillLocal.OIDCSubject != ""))
 	}
 	if _, err := s.UpsertOIDCUser(ctx, "https://idp.example", "subject-2",
 		"Admin@example.com", "admin@example.com", "Attacker", true); !errors.Is(err, store.ErrConflict) {
@@ -106,7 +106,7 @@ func checkAuthMultipleLocalUsersDoNotCollideOnEmptyOIDCIdentity(t *testing.T, s 
 		t.Fatalf("second local user collided on absent OIDC fields: %v", err)
 	}
 	if second.IsAdmin || second.OIDCIssuer != "" || second.OIDCSubject != "" {
-		t.Fatalf("second local user = %+v", second)
+		t.Fatalf("second local user: admin=%t issuer set=%t subject set=%t", second.IsAdmin, second.OIDCIssuer != "", second.OIDCSubject != "")
 	}
 	if _, err := s.CreateUser(ctx, store.User{
 		ID: "local-3", Email: "duplicate@example.com", NormalizedEmail: "two@example.com",
@@ -116,16 +116,17 @@ func checkAuthMultipleLocalUsersDoNotCollideOnEmptyOIDCIdentity(t *testing.T, s 
 	}
 }
 
+const authContenders = 16
+
 func TestAuthCreateFirstUserIsAtomic(t *testing.T) {
 	checkAuthCreateFirstUserIsAtomic(t, newTestStore(t))
 }
 
-func checkAuthCreateFirstUserIsAtomic(t *testing.T, s store.AuthStore) {
+func checkAuthCreateFirstUserIsAtomic(t *testing.T, s store.AuthStore) int {
 	ctx := context.Background()
-	const contenders = 16
 	var wg sync.WaitGroup
-	results := make(chan error, contenders)
-	for i := range contenders {
+	results := make(chan error, authContenders)
+	for i := range authContenders {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -139,13 +140,12 @@ func checkAuthCreateFirstUserIsAtomic(t *testing.T, s store.AuthStore) {
 	}
 	wg.Wait()
 	close(results)
-	successes := 0
-	var failures []string
+	successes, conflicts := 0, 0
 	for err := range results {
 		if err == nil {
 			successes++
-		} else {
-			failures = append(failures, err.Error())
+		} else if errors.Is(err, store.ErrConflict) {
+			conflicts++
 		}
 	}
 	stats, err := s.AuthStats(ctx)
@@ -153,19 +153,19 @@ func checkAuthCreateFirstUserIsAtomic(t *testing.T, s store.AuthStore) {
 		t.Fatal(err)
 	}
 	if successes != 1 || stats.Users != 1 {
-		t.Fatalf("concurrent first-user setup: successes=%d stats=%+v failures=%v, want exactly one", successes, stats, failures)
+		t.Fatalf("concurrent setup: successes=%d conflicts=%d stats=%+v, want one user", successes, conflicts, stats)
 	}
+	return conflicts
 }
 
 func TestAuthOIDCFirstAdminIsAtomic(t *testing.T) {
 	checkAuthOIDCFirstAdminIsAtomic(t, newTestStore(t))
 }
 
-func checkAuthOIDCFirstAdminIsAtomic(t *testing.T, s store.AuthStore) {
+func checkAuthOIDCFirstAdminIsAtomic(t *testing.T, s store.AuthStore) int {
 	ctx := context.Background()
-	const contenders = 16
 	var wg sync.WaitGroup
-	for i := range contenders {
+	for i := range authContenders {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -176,7 +176,7 @@ func checkAuthOIDCFirstAdminIsAtomic(t *testing.T, s store.AuthStore) {
 	}
 	wg.Wait()
 	users, admins := 0, 0
-	for i := range contenders {
+	for i := range authContenders {
 		email := fmt.Sprintf("oidc-%d@example.com", i)
 		user, err := s.GetUserByEmail(ctx, email)
 		if errors.Is(err, store.ErrNotFound) {
@@ -193,6 +193,7 @@ func checkAuthOIDCFirstAdminIsAtomic(t *testing.T, s store.AuthStore) {
 	if users == 0 || admins != 1 {
 		t.Fatalf("concurrent OIDC creation produced users=%d admins=%d, want users>0 and exactly one admin", users, admins)
 	}
+	return users
 }
 
 func TestAuthAPIKeysAndSessions(t *testing.T) {
@@ -210,7 +211,7 @@ func checkAuthAPIKeysAndSessions(t *testing.T, s store.AuthStore) {
 		t.Fatalf("CreateAPIKey: %v", err)
 	}
 	if key.Hash != "digest-not-plaintext" {
-		t.Fatalf("stored key hash = %q", key.Hash)
+		t.Fatalf("unexpected stored digest, length=%d", len(key.Hash))
 	}
 	if key.Capabilities == nil || len(key.Capabilities) != 0 {
 		t.Fatalf("default key capabilities = %#v, want explicit empty set", key.Capabilities)
@@ -246,7 +247,7 @@ func checkAuthAPIKeysAndSessions(t *testing.T, s store.AuthStore) {
 	}
 	keys, err := s.ListAPIKeys(ctx, "user1")
 	if err != nil || len(keys) != 1 {
-		t.Fatalf("ListAPIKeys = %+v, %v", keys, err)
+		t.Fatalf("ListAPIKeys count=%d err=%v", len(keys), err)
 	}
 	if err := s.TouchAPIKey(ctx, "key1", now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
@@ -258,7 +259,7 @@ func checkAuthAPIKeysAndSessions(t *testing.T, s store.AuthStore) {
 		t.Fatal(err)
 	}
 	if keys, err := s.ListAPIKeys(ctx, "user1"); err != nil || len(keys) != 0 {
-		t.Fatalf("active keys after revoke = %+v, %v", keys, err)
+		t.Fatalf("active keys after revoke: count=%d err=%v", len(keys), err)
 	}
 
 	payload := []byte("encoded-scs-session")
@@ -267,7 +268,7 @@ func checkAuthAPIKeysAndSessions(t *testing.T, s store.AuthStore) {
 	}
 	got, found, err := s.FindAuthSession(ctx, "token-digest", now)
 	if err != nil || !found || !bytes.Equal(got, payload) {
-		t.Fatalf("FindAuthSession = %q, %v, %v", got, found, err)
+		t.Fatalf("FindAuthSession size=%d found=%t err=%v", len(got), found, err)
 	}
 	if _, found, err := s.FindAuthSession(ctx, "token-digest", now.Add(2*time.Hour)); err != nil || found {
 		t.Fatalf("expired FindAuthSession found=%v err=%v", found, err)
@@ -301,6 +302,6 @@ func TestAuthSessionPersistsAcrossReopen(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
 	data, found, err := s.FindAuthSession(ctx, "persisted-token-digest", time.Now().UTC())
 	if err != nil || !found || string(data) != "persisted" {
-		t.Fatalf("persisted session = %q, %v, %v", data, found, err)
+		t.Fatalf("persisted session size=%d found=%t err=%v", len(data), found, err)
 	}
 }

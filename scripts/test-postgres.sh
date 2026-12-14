@@ -30,7 +30,7 @@ local all all peer
 hostssl phebs_boot phebs_runtime 127.0.0.1/32 scram-sha-256
 HBA
 printf 'fixture %s phebs_runtime\nfixture %s phebs_migrator\n' "$(id -un)" "$(id -un)" > "$root/db/pg_ident.conf"
-pg_ctl -D "$root/db" -l "$root/server.log" -o "-k $root -p $PGPORT -h 127.0.0.1 -c ssl=on -c log_error_verbosity=terse -c log_parameter_max_length_on_error=0" -w start
+pg_ctl -D "$root/db" -l "$root/server.log" -o "-k $root -p $PGPORT -h 127.0.0.1 -c ssl=on" -w start
 openssl rand -hex 24 > "$root/password"
 psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL
 CREATE ROLE phebs_migrator LOGIN;
@@ -51,11 +51,23 @@ CREATE SCHEMA phebs AUTHORIZATION phebs_migrator;
 GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
 SQL
 done
+# Exercise both paths that serialize on the setup row against a stricter
+# database default. The adapter needs a fresh snapshot after the lock wait.
+psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL
+ALTER DATABASE phebs_first SET default_transaction_isolation = 'serializable';
+ALTER DATABASE phebs_oidc SET default_transaction_isolation = 'serializable';
+SQL
 go test -race -p 1 -tags postgresintegration -count=1 -timeout=2m -v \
   -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store ./internal/auth
+# The deliberately duplicated, synthetic key digest must appear in DETAIL.
+# An empty log or a switch back to terse logging would mask real regressions.
+if ! grep -Fq 'duplicate-fixture-digest' "$root/server.log"; then
+  echo "missing PostgreSQL constraint detail for the log control" >&2
+  exit 1
+fi
 # Keep authentication canaries out of server diagnostics, including the
-# deliberately rejected setup and duplicate-key fixture transactions.
-if grep -Fq -e 'private-marker' -e 'private-test-value' -e 'correct horse battery staple' \
+# malformed identity and expected email collisions at default log verbosity.
+if grep -Fiq -e 'collision-canary@example.org' -e 'private-marker' -e 'private-test-value' -e 'correct horse battery staple' \
     -e 'client-secret' -e 'phebs_legacy-shaped.token' -e 'rotated-legacy-key' "$root/server.log"; then
   echo "authentication fixture leaked to PostgreSQL diagnostics" >&2
   exit 1
