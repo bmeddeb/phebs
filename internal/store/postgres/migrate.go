@@ -7,6 +7,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Offline migrations and the runtime session exclude one another.
+const ownershipLock int64 = 72844077
+
 // Append only. The first migration creates the version record. The second
 // reserves the installation identity and fencing counter used by PHEBS-78.
 var migrations = []string{
@@ -23,6 +26,9 @@ var migrations = []string{
  );
  INSERT INTO phebs.installation VALUES (true, NULL, 0);
  GRANT SELECT, UPDATE (identity,epoch) ON phebs.installation TO phebs_runtime`,
+	`UPDATE phebs.installation SET identity=gen_random_uuid() WHERE identity IS NULL AND epoch=0;
+ ALTER TABLE phebs.installation ALTER COLUMN identity SET NOT NULL;
+ REVOKE UPDATE(identity) ON phebs.installation FROM phebs_runtime`,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -43,11 +49,7 @@ func migrate(ctx context.Context, s config.Storage, steps []string) error {
 	if err != nil {
 		return failure(ctx, errConnection)
 	}
-	defer func() {
-		closeCtx, stop := context.WithTimeout(context.Background(), connectTimeout)
-		defer stop()
-		_ = conn.Close(closeCtx)
-	}()
+	defer closeSession(conn)
 	if err := c.AfterConnect(ctx, conn); err != nil {
 		return failure(ctx, errConnection)
 	}
@@ -57,7 +59,7 @@ func migrate(ctx context.Context, s config.Storage, steps []string) error {
 	}
 	// Closing this dedicated connection also rolls back any failed attempt.
 	// Acquire before inspecting the catalog, including on simultaneous first use.
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(72844077)"); err != nil {
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", ownershipLock); err != nil {
 		return failure(ctx, errMigration)
 	}
 	var exists bool
@@ -96,8 +98,8 @@ type querier interface {
 
 func checkSchema(ctx context.Context, q querier) error {
 	var ok bool
-	err := q.QueryRow(ctx, `SELECT v.version=$1 AND i.epoch>=0 AND (i.identity IS NOT NULL OR i.epoch=0)
-   AND has_column_privilege('phebs_runtime','phebs.installation','identity','UPDATE')
+	err := q.QueryRow(ctx, `SELECT v.version=$1 AND i.epoch>=0 AND i.identity IS NOT NULL
+   AND NOT has_column_privilege('phebs_runtime','phebs.installation','identity','UPDATE')
    AND has_column_privilege('phebs_runtime','phebs.installation','epoch','UPDATE')
    AND NOT has_table_privilege('phebs_runtime','phebs.schema_version','INSERT,UPDATE,DELETE,TRUNCATE')
    AND NOT has_table_privilege('phebs_runtime','phebs.installation','INSERT,DELETE,TRUNCATE')

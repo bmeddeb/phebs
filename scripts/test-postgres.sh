@@ -19,6 +19,7 @@ trap cleanup EXIT
 export PGHOST="$root" PGPORT=$((49152 + RANDOM % 15000))
 export PHEBS_TEST_SOCKET="$root" PHEBS_TEST_PORT="$PGPORT"
 initdb -D "$root/db" --no-locale -E UTF8 --auth-local=peer --auth-host=scram-sha-256 >/dev/null
+touch "$root/db/phebs-test-only"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext 'subjectAltName=DNS:localhost' -keyout "$root/db/server.key" \
   -out "$root/db/server.crt" 2>"$root/openssl.log"
@@ -36,8 +37,10 @@ CREATE ROLE phebs_migrator LOGIN;
 CREATE ROLE phebs_runtime LOGIN PASSWORD '$(cat "$root/password")';
 CREATE DATABASE phebs_boot;
 CREATE DATABASE phebs_contract;
+CREATE DATABASE phebs_owner;
+CREATE DATABASE phebs_other;
 SQL
-for db in phebs_boot phebs_contract; do
+for db in phebs_boot phebs_contract phebs_owner phebs_other; do
   psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d "$db" <<SQL
 REVOKE ALL ON DATABASE $db FROM PUBLIC;
 GRANT CONNECT ON DATABASE $db TO phebs_migrator, phebs_runtime;
@@ -45,5 +48,5 @@ CREATE SCHEMA phebs AUTHORIZATION phebs_migrator;
 GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
 SQL
 done
-go test -race -tags postgresintegration -count=1 -timeout=2m -v \
+go test -race -p 1 -tags postgresintegration -count=1 -timeout=2m -v \
   -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store

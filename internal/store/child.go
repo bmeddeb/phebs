@@ -1011,6 +1011,16 @@ func claimLocalRuntimeOwner(dataDir string) (_ *localRuntimeOwner, retErr error)
 	return owner, nil
 }
 
+// ClaimDataDirectory shares the server lock and predecessor checks with
+// external stores. The caller must retain the lock through local worker drain.
+func ClaimDataDirectory(dataDir string) (func(), error) {
+	owner, err := claimLocalRuntimeOwner(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	return owner.release, nil
+}
+
 // release frees the owner lock. It is idempotent; the lock file stays.
 func (owner *localRuntimeOwner) release() {
 	if owner == nil {

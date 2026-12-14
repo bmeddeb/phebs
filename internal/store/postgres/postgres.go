@@ -104,11 +104,12 @@ func checkSession(ctx context.Context, conn *pgx.Conn, role string) error {
 // to open or reconnect a runtime pool.
 type Store struct {
 	pool   *pgxpool.Pool
+	owner  *ownership
 	once   sync.Once
 	closed chan struct{}
 }
 
-func Open(ctx context.Context, s config.Storage) (*Store, error) {
+func openPool(ctx context.Context, s config.Storage) (*Store, error) {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 	c, err := poolConfig(s, runtimeRole)
@@ -136,8 +137,15 @@ func Open(ctx context.Context, s config.Storage) (*Store, error) {
 
 func (s *Store) Close(ctx context.Context) error {
 	s.once.Do(func() {
+		if s.owner != nil {
+			s.owner.cancel()
+		}
 		go func() {
 			s.pool.Close()
+			if s.owner != nil {
+				<-s.owner.stopped
+				s.owner.release()
+			}
 			close(s.closed)
 		}()
 	})

@@ -52,8 +52,9 @@ func TestPostgresStoreLifecycle(t *testing.T) {
 		if err := postgres.Migrate(t.Context(), s); err != nil {
 			t.Fatal(err)
 		}
+		dir := t.TempDir()
 		check(t, func(ctx context.Context) (closer, error) {
-			db, err := postgres.Open(ctx, s)
+			db, err := postgres.Open(ctx, s, dir)
 			if err != nil {
 				return nil, err
 			}

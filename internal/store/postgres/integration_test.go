@@ -28,7 +28,7 @@ func TestPostgresBootstrap(t *testing.T) {
 	ctx := t.Context()
 	rejected := func(want error) {
 		t.Helper()
-		if db, err := Open(ctx, s); db != nil || !errors.Is(err, want) {
+		if db, err := openPool(ctx, s); db != nil || !errors.Is(err, want) {
 			t.Fatalf("invalid open returned store=%t, error=%v", db != nil, err)
 		}
 	}
@@ -99,7 +99,7 @@ func TestPostgresBootstrap(t *testing.T) {
 		}
 	})
 	t.Run("runtime privileges and timeouts", func(t *testing.T) {
-		db, err := Open(ctx, s)
+		db, err := openPool(ctx, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +147,7 @@ func TestPostgresBootstrap(t *testing.T) {
 		remote.RootCA = read("ca.crt")
 		remote.Password = strings.TrimSpace(string(read("password")))
 		tlsSettings := config.Storage{Backend: "postgresql", Postgres: &remote}
-		db, err := Open(ctx, tlsSettings)
+		db, err := openPool(ctx, tlsSettings)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestPostgresBootstrap(t *testing.T) {
 			{"127.0.0.1", remote.Password}, {"localhost", "invalid-secret-marker"},
 		} {
 			remote.Host, remote.Password = tc.host, tc.password
-			db, err := Open(ctx, tlsSettings)
+			db, err := openPool(ctx, tlsSettings)
 			if db != nil || !errors.Is(err, errConnection) {
 				t.Fatal("invalid certificate name or password accepted")
 			}

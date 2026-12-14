@@ -1,6 +1,8 @@
 package postgres
 
 import (
+	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -30,5 +32,30 @@ func TestPostgresExplicitConfiguration(t *testing.T) {
 	t.Setenv("PGSERVICE", "unexpected")
 	if _, err := poolConfig(s, runtimeRole); err == nil {
 		t.Fatal("accepted service override")
+	}
+}
+
+func TestPostgresLostOwnerRejectsWrites(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	db := &Store{owner: &ownership{ctx: ctx}}
+	if err := db.write(t.Context(), nil); !errors.Is(err, ErrOwnerLost) {
+		t.Fatal(err)
+	}
+}
+
+func TestPostgresIdentityBinding(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		id     string
+		epoch  int64
+		accept bool
+	}{
+		{"abc", 1, false}, {"abc", 0, true}, {"abc", 0, true}, {"abc", 1, true}, {"xyz", 1, false}, {"xyz", 0, false},
+	} {
+		err := bindDirectory(dir, tc.id, tc.epoch)
+		if (err == nil) != tc.accept {
+			t.Errorf("bind %s at epoch %d: %v", tc.id, tc.epoch, err)
+		}
 	}
 }

@@ -21988,3 +21988,29 @@ transaction and the target stays offline until all pages pass.
     runtime pool to 1–64 connections, with 5s connect and close budgets,
     a 10s statement timeout and 15s startup budget. No background application
     retries, corpus reads, shard changes or PostgreSQL child in the adapter.
+
+- **2026-12-13 — PHEBS-78, fence a single PostgreSQL owner.** Reuse the
+  existing kernel lock, including predecessor descriptor checks. Keep the
+  directory locked until the runtime pool and separate session have drained.
+  The dedicated session excludes other owners and offline migrations through
+  the same advisory key. Recheck the schema under the lock. Schema version 3
+  assigns the UUID in PostgreSQL and revokes runtime identity changes.
+  Publish and sync that UUID locally before the first epoch commits. A retry
+  can reuse the file. A bound database refuses a missing or mismatched marker.
+  - **Transactions.** Check the session on admission and before commit.
+    Hold a shared row lock on the matching installation and epoch for each
+    write. The next owner takes the conflicting lock to advance the epoch.
+    If the session fails, cancel work, fail readiness and require a fresh
+    open. Worker shutdown must drain local file activity before releasing
+    the directory. No pool reconnect can reacquire authority.
+  - **Cost.** One extra connection and one monitoring goroutine per open
+    store. One ping each second while idle, one per readiness check and two
+    per successful write. The session serializes those pings. Each write
+    checks one singleton row inside its transaction. Startup reads one
+    36-byte marker or creates and syncs it, and updates one row. No scans
+    of repositories, history or shards. No background retries or new child
+    processes. Existing SurrealDB server behavior and costs are unchanged.
+  - **Verification.** Run `make ci-postgres`. A second process contends for
+    ownership, a killed process leaves recoverable state, and a replacement
+    waits on an interrupted writer before publishing. The suite also restarts
+    its disposable cluster. Server readiness wiring remains with PHEBS-93.

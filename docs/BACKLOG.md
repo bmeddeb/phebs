@@ -20864,6 +20864,13 @@ factories. Prove fresh and repeat setup, concurrent upgrade, rollback after
 session termination and refusal of partial or newer schemas. Missing tools
 must fail this job. PHEBS-78 owns the long-lived owner session and epoch.
 
+**PHEBS-78 · Exclusive ownership.** Share the directory lock, reject a
+second owner before it changes state, bind the installation identity and
+advance the epoch on takeover. Exercise shutdown, crash, connection loss
+during publication and database restart with real processes. Verify that
+only the replacement commits, the old owner fails readiness and the local
+engine retains its supervision and locking behavior.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
