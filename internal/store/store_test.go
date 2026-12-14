@@ -430,10 +430,27 @@ func TestRawChildShutdownIgnoringChildIsKilled(t *testing.T) {
 }
 
 func TestRepoCRUD(t *testing.T) {
-	runStoreContract(t, checkRepoCRUD)
+	runStoreContract(t, func(t *testing.T, s contractStore) { checkRepoCRUD(t, s) })
 }
 
-func checkRepoCRUD(t *testing.T, s contractStore) {
+type repoContract interface {
+	GetRepo(context.Context, string) (*store.Repo, error)
+	ListRepos(context.Context) ([]store.Repo, error)
+	UpsertRepo(context.Context, store.Repo) error
+	DeleteRepo(context.Context, string) error
+	SetRepoDeleting(context.Context, string, bool) error
+	SetRepoIndexed(context.Context, string, string, time.Time) error
+	SetRepoIndexedRevisions(context.Context, string, string, []store.IndexedRevision, time.Time) error
+	SetRepoIndexedState(context.Context, string, string, []store.IndexedRevision, *analysisunit.State, time.Time) error
+	ClearRepoIndexState(context.Context, string) error
+	RepoStatuses(context.Context) ([]store.RepoStatus, error)
+	SetRepoConnections(context.Context, string, []string) error
+	GetRepoConnections(context.Context, string) ([]string, error)
+	PruneConnections(context.Context, []string) error
+	Close(context.Context) error
+}
+
+func checkRepoCRUD(t *testing.T, s repoContract) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
@@ -1001,10 +1018,10 @@ func checkRepoStatusesAndOrphans(t *testing.T, s contractStore) {
 }
 
 func TestSetRepoConnectionsRollsBackFailedReplacement(t *testing.T) {
-	runStoreContract(t, checkSetRepoConnectionsRollsBackFailedReplacement)
+	runStoreContract(t, func(t *testing.T, s contractStore) { checkSetRepoConnectionsRollsBackFailedReplacement(t, s) })
 }
 
-func checkSetRepoConnectionsRollsBackFailedReplacement(t *testing.T, s contractStore) {
+func checkSetRepoConnectionsRollsBackFailedReplacement(t *testing.T, s repoContract) {
 	ctx := context.Background()
 	if err := s.SetRepoConnections(ctx, "conn", []string{"h/original"}); err != nil {
 		t.Fatal(err)

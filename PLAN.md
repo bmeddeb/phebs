@@ -22014,3 +22014,27 @@ transaction and the target stays offline until all pages pass.
     ownership, a killed process leaves recoverable state, and a replacement
     waits on an interrupted writer before publishing. The suite also restarts
     its disposable cluster. Server readiness wiring remains with PHEBS-93.
+
+- **2026-12-13 — PHEBS-79, separate repository writers.** Schema version
+  4 stores sync metadata, source identity, revision lists and validated
+  analysis scope in a single PostgreSQL row per repository. Sync upserts
+  only its own columns. Indexing updates existing rows only, advancing the
+  source epoch and evidence revision together on HEAD or scope change.
+  Queue projections stay explicitly unavailable until their writers land.
+  The later analysis tickets own retirement of derived records as their
+  tables are introduced. Store connection pairs separately because discovery
+  may precede creation of the repository record.
+  - **Verification.** Run `make ci-postgres` for the shared repository tests,
+    rollback on a duplicate membership, reopen, pruning, concurrent updates
+    and delayed publication after deletion. On Dave, PostgreSQL 18.7 kept
+    123456789 nanoseconds in the push and index timestamps. The SurrealDB
+    3.2.0 adapter returned whole seconds for that fixture. Require stable
+    values after reopen on both, and exact input precision on PostgreSQL.
+    Revisit this difference at PHEBS-82 before claiming parity.
+  - **Cost.** Single-row reads and updates use the name primary key.
+    Listing and status each issue one query, proportional in output to the
+    requested repository set and its metadata. Status uses the reverse
+    membership index without a job-history scan. One transaction advisory
+    lock serializes membership replacement, deletion and pruning. Replacement
+    writes one set, and prune can examine all memberships. No polling,
+    additional background tasks, cache invalidation or server-path changes.

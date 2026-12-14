@@ -20871,6 +20871,13 @@ during publication and database restart with real processes. Verify that
 only the replacement commits, the old owner fails readiness and the local
 engine retains its supervision and locking behavior.
 
+**PHEBS-79 · Repositories and membership.** Verify repository create,
+update, list, delete, status and missing rows on both stores. Reopen with
+the same incarnation, revisions and analysis unit. Race sync against
+indexing and preserve both writes. Reject invalid units, prove rollback
+on duplicate membership and keep a shared repository available after
+pruning one connection. Job projections follow with the queue.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

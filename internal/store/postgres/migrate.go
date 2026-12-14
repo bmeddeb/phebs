@@ -29,6 +29,7 @@ var migrations = []string{
 	`UPDATE phebs.installation SET identity=gen_random_uuid() WHERE identity IS NULL AND epoch=0;
  ALTER TABLE phebs.installation ALTER COLUMN identity SET NOT NULL;
  REVOKE UPDATE(identity) ON phebs.installation FROM phebs_runtime`,
+	repositorySchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -103,6 +104,8 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_column_privilege('phebs_runtime','phebs.installation','epoch','UPDATE')
    AND NOT has_table_privilege('phebs_runtime','phebs.schema_version','INSERT,UPDATE,DELETE,TRUNCATE')
    AND NOT has_table_privilege('phebs_runtime','phebs.installation','INSERT,DELETE,TRUNCATE')
+   AND has_table_privilege('phebs_runtime','phebs.repo','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.repo_connection','SELECT')
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i
    WHERE v.singleton AND i.singleton`, len(migrations)).Scan(&ok)
