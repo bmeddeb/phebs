@@ -22111,6 +22111,40 @@ transaction and the target stays offline until all pages pass.
     cache. Review the cost of owner pings and empty claims before offering
     a remote database profile.
 
+- **2026-12-14 — PHEBS-83, persist authentication in the isolated adapter.**
+  Schema 7 adds the setup marker, user, key and session tables. Keep server
+  startup on SurrealDB. Repository grants, audit and analytics have separate
+  tickets. Authentication alone does not establish repository access.
+  - **Identity.** All account creation takes the setup row lock inside the
+    ownership fence, then checks for existing users in a fresh statement.
+    The initial administrator and setup marker commit together. Unique
+    indexes enforce a single administrator, normalized email and exact
+    issuer/subject pairs. Local identities have null OIDC fields. A verified
+    browser login may refresh the bound display name. An email match cannot
+    create a binding. MCP resolves a provisioned subject by indexed read.
+  - **Credentials.** Keep Argon2id and bearer digests from the service and
+    opaque SCS bytes keyed by the SHA-256 cookie digest. Store UTC seconds
+    and nanoseconds for exact expiration. Only the empty capability set is
+    valid. Revocation survives reimport of an unchanged legacy key. Return
+    classified errors without driver details. The test cluster suppresses
+    error detail and bind values and checks its log for fixture secrets.
+    Keep payload and parameter logging disabled on any future serving host.
+  - **Cost.** One owner check per store read plus the indexed lookup. A
+    browser request can read a session and user, then renew the session.
+    A named key reads the key and owner, with one optional legacy lookup.
+    The service throttles last-use updates to once per five minutes per key
+    in steady state. Writes use the bounded pool, epoch lock and owner
+    recheck. Browser OIDC upserts serialize on setup. Status and startup
+    count users. Key listing materializes one owner's unrevoked keys.
+    Startup reconciles the legacy key and probes the expiry index. Hourly
+    cleanup skips idle writes and deletes matching rows in one transaction
+    without returning payloads. No credential cache, automatic retry,
+    sync, index publication or new background worker.
+  - **Verification.** Run `make ci-postgres` for the upgrade, concurrent
+    setup, reopen and shared HTTP tests under the race detector. Check
+    cookie renewal and deletion, API key lifecycle, OIDC login and MCP
+    token refusals. A closed store must deny valid credentials.
+
 #### PHEBS-82 integration observations
 
 One serial comparison on Dave (Linux amd64, Go 1.26.5, SurrealDB 3.2.0

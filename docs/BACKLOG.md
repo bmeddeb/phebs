@@ -20895,6 +20895,14 @@ forced rebuild, reopen and no redundant build. Compare the results and
 costs in the [integration observations](../PLAN.md#phebs-82-integration-observations).
 Keep broader work blocked on any unresolved correctness difference.
 
+**PHEBS-83 · Authentication.** Run `make ci-postgres` and the existing
+auth regressions. Require a single initial admin under contention, unique
+normalized email, exact OIDC bindings and no email-based linking. Verify
+browser login and cookie rotation, renewal, expiry, deletion and cleanup
+across reopen. Check digest storage, capabilities, last use, legacy rotation
+and revocation. Reject invalid or unbound MCP tokens and fail closed on
+storage errors. Keep credentials and session data out of diagnostics.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

@@ -14,7 +14,10 @@ import (
 )
 
 func TestAuthUsersAndOIDCIdentity(t *testing.T) {
-	s := newTestStore(t)
+	checkAuthUsersAndOIDCIdentity(t, newTestStore(t))
+}
+
+func checkAuthUsersAndOIDCIdentity(t *testing.T, s store.AuthStore) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
@@ -69,13 +72,24 @@ func TestAuthUsersAndOIDCIdentity(t *testing.T) {
 	}
 	repeated, err := s.UpsertOIDCUser(ctx, "https://idp.example", "subject-3",
 		"new@example.com", "new@example.com", "Updated Name", true)
-	if err != nil || repeated.ID != newUser.ID {
-		t.Fatalf("repeat OIDC identity = %+v, %v; want user %q", repeated, err, newUser.ID)
+	if err != nil || repeated.ID != newUser.ID || repeated.DisplayName != "Updated Name" {
+		t.Fatal("repeat OIDC login did not refresh the same account")
+	}
+	for _, identity := range [][2]string{{"https://IDP.example", "subject-3"}, {"https://idp.example", "Subject-3"}} {
+		if _, err := s.GetUserByOIDCIdentity(ctx, identity[0], identity[1]); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal("inexact issuer or subject resolved")
+		}
+		if _, err := s.UpsertOIDCUser(ctx, identity[0], identity[1], "new@example.com", "new@example.com", "Other", true); !errors.Is(err, store.ErrConflict) {
+			t.Fatal("OIDC email collision did not fail closed")
+		}
 	}
 }
 
 func TestAuthMultipleLocalUsersDoNotCollideOnEmptyOIDCIdentity(t *testing.T) {
-	s := newTestStore(t)
+	checkAuthMultipleLocalUsersDoNotCollideOnEmptyOIDCIdentity(t, newTestStore(t))
+}
+
+func checkAuthMultipleLocalUsersDoNotCollideOnEmptyOIDCIdentity(t *testing.T, s store.AuthStore) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	if _, err := s.CreateFirstUser(ctx, store.User{
@@ -103,7 +117,10 @@ func TestAuthMultipleLocalUsersDoNotCollideOnEmptyOIDCIdentity(t *testing.T) {
 }
 
 func TestAuthCreateFirstUserIsAtomic(t *testing.T) {
-	s := newTestStore(t)
+	checkAuthCreateFirstUserIsAtomic(t, newTestStore(t))
+}
+
+func checkAuthCreateFirstUserIsAtomic(t *testing.T, s store.AuthStore) {
 	ctx := context.Background()
 	const contenders = 16
 	var wg sync.WaitGroup
@@ -141,7 +158,10 @@ func TestAuthCreateFirstUserIsAtomic(t *testing.T) {
 }
 
 func TestAuthOIDCFirstAdminIsAtomic(t *testing.T) {
-	s := newTestStore(t)
+	checkAuthOIDCFirstAdminIsAtomic(t, newTestStore(t))
+}
+
+func checkAuthOIDCFirstAdminIsAtomic(t *testing.T, s store.AuthStore) {
 	ctx := context.Background()
 	const contenders = 16
 	var wg sync.WaitGroup
@@ -176,7 +196,10 @@ func TestAuthOIDCFirstAdminIsAtomic(t *testing.T) {
 }
 
 func TestAuthAPIKeysAndSessions(t *testing.T) {
-	s := newTestStore(t)
+	checkAuthAPIKeysAndSessions(t, newTestStore(t))
+}
+
+func checkAuthAPIKeysAndSessions(t *testing.T, s store.AuthStore) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	key, err := s.CreateAPIKey(ctx, store.APIKey{

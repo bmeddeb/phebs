@@ -32,6 +32,7 @@ var migrations = []string{
 	repositorySchema,
 	queueSchema,
 	projectionSchema,
+	authSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -111,6 +112,11 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_table_privilege('phebs_runtime','phebs.job','SELECT')
    AND to_regclass('phebs.pending_target') IS NOT NULL
    AND has_table_privilege('phebs_runtime','phebs.current_job','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.auth_user','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.api_key','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.auth_session','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.auth_setup','SELECT')
+   AND EXISTS(SELECT FROM phebs.auth_setup WHERE singleton)
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i
    WHERE v.singleton AND i.singleton`, len(migrations)).Scan(&ok)

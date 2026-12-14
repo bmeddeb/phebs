@@ -30,7 +30,7 @@ local all all peer
 hostssl phebs_boot phebs_runtime 127.0.0.1/32 scram-sha-256
 HBA
 printf 'fixture %s phebs_runtime\nfixture %s phebs_migrator\n' "$(id -un)" "$(id -un)" > "$root/db/pg_ident.conf"
-pg_ctl -D "$root/db" -l "$root/server.log" -o "-k $root -p $PGPORT -h 127.0.0.1 -c ssl=on" -w start
+pg_ctl -D "$root/db" -l "$root/server.log" -o "-k $root -p $PGPORT -h 127.0.0.1 -c ssl=on -c log_error_verbosity=terse -c log_parameter_max_length_on_error=0" -w start
 openssl rand -hex 24 > "$root/password"
 psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL
 CREATE ROLE phebs_migrator LOGIN;
@@ -39,6 +39,7 @@ SQL
 databases=(
   phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
   phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake
+  phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
   phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )
 for db in "${databases[@]}"; do
@@ -51,4 +52,11 @@ GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
 SQL
 done
 go test -race -p 1 -tags postgresintegration -count=1 -timeout=2m -v \
-  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store
+  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store ./internal/auth
+# Keep authentication canaries out of server diagnostics, including the
+# deliberately rejected setup and duplicate-key fixture transactions.
+if grep -Fq -e 'private-marker' -e 'private-test-value' -e 'correct horse battery staple' \
+    -e 'client-secret' -e 'phebs_legacy-shaped.token' -e 'rotated-legacy-key' "$root/server.log"; then
+  echo "authentication fixture leaked to PostgreSQL diagnostics" >&2
+  exit 1
+fi
