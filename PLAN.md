@@ -22111,6 +22111,51 @@ transaction and the target stays offline until all pages pass.
     cache. Review the cost of owner pings and empty claims before offering
     a remote database profile.
 
+- **2026-12-14 — PHEBS-83, persist authentication in the isolated adapter.**
+  Schema 7 adds the setup marker, user, key and session tables. Keep server
+  startup on SurrealDB. Repository grants, audit and analytics have separate
+  tickets. Authentication alone does not establish repository access.
+  - **Identity.** Pin PostgreSQL sessions to `READ COMMITTED`. All account
+    creation locks the setup row inside the ownership fence. After waiting,
+    setup and OIDC login see the previous commit in a fresh statement.
+    The initial administrator and setup marker commit together. Unique
+    indexes enforce a single administrator, normalized email and exact
+    issuer/subject pairs. Local identities have null OIDC fields. A verified
+    browser login may refresh the bound display name. An email match cannot
+    create a binding. MCP resolves a provisioned subject by indexed read.
+  - **Credentials.** Keep Argon2id and bearer digests from the service and
+    opaque SCS bytes keyed by the SHA-256 cookie digest. Store UTC seconds
+    and nanoseconds for exact expiration. Only the empty capability set is
+    valid. Revocation survives reimport of an unchanged legacy key. Return
+    classified errors without driver details. Reject incomplete OIDC pairs
+    before SQL. Use `ON CONFLICT DO NOTHING RETURNING` so duplicate accounts
+    return a conflict without logging the conflicting identifiers. Test for
+    sensitive values at PostgreSQL's default log verbosity. On serving hosts
+    the operator should set `log_error_verbosity=terse` and disable parameter
+    logging. The runtime role cannot enforce this server logging policy.
+  - **Cost.** Each store read pings the single owner connection before its
+    indexed lookup. Reading the session and user takes two serialized pings.
+    Session renewal adds two more, before the transaction and before commit.
+    At 1 ms per ping, four pings per request imply an upper bound of about
+    250 such requests per second across the server, excluding other work.
+    This is an estimate. Before PHEBS-93, evaluate batching waiting checks
+    so each caller observes a successful ping started after its request.
+    A named key reads the key and owner, with one optional legacy lookup.
+    The service throttles last-use updates to once per five minutes per key
+    in steady state. Writes use the bounded pool, epoch lock and owner
+    recheck. Browser OIDC upserts serialize on setup. Status and startup
+    count users. Key listing materializes one owner's unrevoked keys.
+    Startup reconciles the legacy key and probes the expiry index. Hourly
+    cleanup skips idle writes and deletes matching rows in one transaction
+    without returning payloads. No credential cache, automatic retry,
+    sync, index publication or new background worker.
+  - **Verification.** Run `make ci-postgres` for the upgrade, concurrent
+    setup, reopen and shared HTTP tests under the race detector. With a
+    database default of `SERIALIZABLE`, expect one local setup and 15
+    conflicts, or 16 distinct OIDC accounts and one administrator. Check
+    cookie renewal and deletion, API key lifecycle, OIDC login and MCP
+    token refusals. A closed store must deny valid credentials.
+
 #### PHEBS-82 integration observations
 
 One serial comparison on Dave (Linux amd64, Go 1.26.5, SurrealDB 3.2.0

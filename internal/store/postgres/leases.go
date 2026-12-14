@@ -203,7 +203,7 @@ func (s *Store) returnJob(ctx context.Context, j store.Job, p *pendingReturn) er
 
 func (s *Store) ReapStale(ctx context.Context, kind store.JobKind, staleAfter time.Duration, maxAttempts int) (int, error) {
 	cutoff := time.Now().UTC().Add(-staleAfter)
-	read, cancel := context.WithTimeout(ctx, startupTimeout)
+	read, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := s.Ready(read); err != nil {
 		return 0, err

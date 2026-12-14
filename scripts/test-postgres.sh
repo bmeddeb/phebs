@@ -39,6 +39,7 @@ SQL
 databases=(
   phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
   phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake
+  phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
   phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )
 for db in "${databases[@]}"; do
@@ -50,5 +51,24 @@ CREATE SCHEMA phebs AUTHORIZATION phebs_migrator;
 GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
 SQL
 done
+# Exercise both paths that serialize on the setup row against a stricter
+# database default. The adapter needs a fresh snapshot after the lock wait.
+psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL
+ALTER DATABASE phebs_first SET default_transaction_isolation = 'serializable';
+ALTER DATABASE phebs_oidc SET default_transaction_isolation = 'serializable';
+SQL
 go test -race -p 1 -tags postgresintegration -count=1 -timeout=2m -v \
-  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store
+  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store ./internal/auth
+# The deliberately duplicated, synthetic key digest must appear in DETAIL.
+# An empty log or a switch back to terse logging would mask real regressions.
+if ! grep -Fq 'duplicate-fixture-digest' "$root/server.log"; then
+  echo "missing PostgreSQL constraint detail for the log control" >&2
+  exit 1
+fi
+# Keep authentication canaries out of server diagnostics, including the
+# malformed identity and expected email collisions at default log verbosity.
+if grep -Fiq -e 'collision-canary@example.org' -e 'private-marker' -e 'private-test-value' -e 'correct horse battery staple' \
+    -e 'client-secret' -e 'phebs_legacy-shaped.token' -e 'rotated-legacy-key' "$root/server.log"; then
+  echo "authentication fixture leaked to PostgreSQL diagnostics" >&2
+  exit 1
+fi

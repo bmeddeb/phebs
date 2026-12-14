@@ -17,7 +17,7 @@ func (s *Store) ListJobsPage(ctx context.Context, q store.JobPageQuery) (*store.
 	if err := store.ValidateJobPageQuery(q); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := s.Ready(ctx); err != nil {
 		return nil, err

@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	migrator       = "phebs_migrator"
-	runtimeRole    = "phebs_runtime"
-	connectTimeout = 5 * time.Second
-	startupTimeout = 15 * time.Second
+	migrator         = "phebs_migrator"
+	runtimeRole      = "phebs_runtime"
+	connectTimeout   = 5 * time.Second
+	startupTimeout   = 15 * time.Second
+	operationTimeout = 15 * time.Second
 )
 
 var (
@@ -62,7 +63,15 @@ func poolConfig(s config.Storage, role string) (*pgxpool.Config, error) {
 	cc.Host, cc.Port, cc.Database, cc.User, cc.Password = p.Host, p.Port, p.Database, role, p.Password
 	cc.ConnectTimeout = connectTimeout
 	cc.Fallbacks = nil
-	cc.RuntimeParams = map[string]string{"search_path": "pg_catalog", "statement_timeout": "10000", "idle_in_transaction_session_timeout": "15000", "timezone": "UTC"}
+	// Setup and queue transactions re-read state after waiting for a lock.
+	// Each statement must see changes committed by the previous lock holder.
+	cc.RuntimeParams = map[string]string{
+		"search_path":                         "pg_catalog",
+		"statement_timeout":                   "10000",
+		"idle_in_transaction_session_timeout": "15000",
+		"timezone":                            "UTC",
+		"default_transaction_isolation":       "read committed",
+	}
 	if filepath.IsAbs(p.Host) {
 		info, err := os.Lstat(p.Host)
 		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {

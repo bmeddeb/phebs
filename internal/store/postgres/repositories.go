@@ -127,7 +127,7 @@ func (s *Store) GetRepo(ctx context.Context, name string) (*store.Repo, error) {
 	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
@@ -148,7 +148,7 @@ func (s *Store) ListRepos(ctx context.Context) ([]store.Repo, error) {
 }
 
 func readRows[T any](ctx context.Context, s *Store, query string, scan pgx.RowToFunc[T], args ...any) ([]T, error) {
-	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
