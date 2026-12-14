@@ -45,6 +45,7 @@ type storeSDKSender interface {
 }
 
 func storeQuery[T any, S storeSDKSender](ctx context.Context, owner *storeCallOwner, sender S, sql string, vars map[string]any, recipe storeQueryRecipe) (*[]surrealdb.QueryResult[T], error) {
+	observeStoreQuery()
 	return storeaccounting.SDKQuery[T](ctx, sourceSDKOwner(owner), sender, sql, vars, recipe)
 }
 func storeBegin(ctx context.Context, owner *storeCallOwner, db *surrealdb.DB) (*surrealdb.Transaction, error) {

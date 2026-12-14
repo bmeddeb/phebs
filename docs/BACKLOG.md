@@ -20888,6 +20888,13 @@ retries, deferral, exhaustion and crash recovery. Protect fresh work during
 ambiguous commits, reject every stale mutation and preserve bounded history
 and current status projections. Show exact attempts and final queue state.
 
+**PHEBS-82 · First sync and search checkpoint.** Run `make ci-postgres`
+with both persisted engines and the pinned indexer. Require correct Git
+revisions, marker replacement and rollback, stale-worker rejection,
+forced rebuild, reopen and no redundant build. Compare the results and
+costs in the [integration observations](../PLAN.md#phebs-82-integration-observations).
+Keep broader work blocked on any unresolved correctness difference.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

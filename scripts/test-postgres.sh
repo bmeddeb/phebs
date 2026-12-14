@@ -2,7 +2,7 @@
 # Integration-only cluster. Never run SQL against a database from the caller's environment.
 set -euo pipefail
 umask 077
-for tool in postgres initdb pg_ctl psql openssl surreal; do
+for tool in postgres initdb pg_ctl psql openssl surreal git; do
   command -v "$tool" >/dev/null || { echo "missing integration dependency: $tool" >&2; exit 1; }
 done
 postgres --version
@@ -35,25 +35,14 @@ openssl rand -hex 24 > "$root/password"
 psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL
 CREATE ROLE phebs_migrator LOGIN;
 CREATE ROLE phebs_runtime LOGIN PASSWORD '$(cat "$root/password")';
-CREATE DATABASE phebs_boot;
-CREATE DATABASE phebs_contract;
-CREATE DATABASE phebs_owner;
-CREATE DATABASE phebs_other;
-CREATE DATABASE phebs_repos;
-CREATE DATABASE phebs_queue;
-CREATE DATABASE phebs_plan;
-CREATE DATABASE phebs_recovery;
-CREATE DATABASE phebs_jobs;
-CREATE DATABASE phebs_history;
-CREATE DATABASE phebs_retry;
-CREATE DATABASE phebs_stale;
-CREATE DATABASE phebs_wake;
-CREATE DATABASE phebs_status;
-CREATE DATABASE phebs_enum;
-CREATE DATABASE phebs_lease;
-CREATE DATABASE phebs_commit;
 SQL
-for db in phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake phebs_status phebs_enum phebs_lease phebs_commit; do
+databases=(
+  phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
+  phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake
+  phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
+)
+for db in "${databases[@]}"; do
+  psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres -c "CREATE DATABASE $db"
   psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d "$db" <<SQL
 REVOKE ALL ON DATABASE $db FROM PUBLIC;
 GRANT CONNECT ON DATABASE $db TO phebs_migrator, phebs_runtime;

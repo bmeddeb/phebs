@@ -269,8 +269,8 @@ ci-static: verify-go verify-golangci-lint verify-glossary
 	golangci-lint run
 	go test ./... -run '^$$'
 
-ci-postgres: verify-go verify-surreal
-	bash scripts/test-postgres.sh
+ci-postgres: verify-go verify-surreal bin/zoekt-git-index
+	PHEBS_ZOEKT_GIT_INDEX=$(abspath bin/zoekt-git-index) bash scripts/test-postgres.sh
 
 ci-go: verify-go verify-surreal
 	# Populate module metadata used by the hermetic offline graph test.

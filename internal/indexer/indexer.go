@@ -333,6 +333,20 @@ const (
 
 // Handle adapts Index to the store.Runner: the job target is the repo name.
 func (ix *Indexer) Handle(ctx context.Context, job store.Job) error {
+	// A store which can fence publication must revalidate this lease inside
+	// the same transaction as its repository update.
+	if st, ok := ix.Store.(interface {
+		IndexJobContext(context.Context, store.Job) (context.Context, error)
+	}); ok {
+		worker, err := st.IndexJobContext(ctx, job)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ctx = worker
+	}
 	return ix.Index(ctx, store.Repo{Name: job.Target}, job.Force)
 }
 

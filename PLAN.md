@@ -22081,3 +22081,63 @@ transaction and the target stays offline until all pages pass.
     attempt accounting, stale publication and repository recreation. Seed
     10,000 terminal rows and 257 stale workers. Expect batches of 256, 1
     and 0 and exactly 257 failed jobs over bounded cursor pages.
+
+- **2026-12-13 — PHEBS-82, continue isolated PostgreSQL development.**
+  The first single-node checkpoint passed. Allow further adapter work
+  after review of this stack. Keep the production switch closed. No
+  horizontal scaling, backup, auth or full application parity is implied.
+  - **Path.** `make ci-postgres` builds the pinned Zoekt child and runs
+    `TestPostgresSearchCheckpoint` under the race detector. One worker
+    drives the sync handler, claims the resulting job and runs the real
+    index handler. If the store offers a lease context, bind it before
+    indexing and recheck during publication. The PostgreSQL path has only
+    Git on PATH and uses the builder by absolute path. Reopen the store
+    and search from disk before the unchanged sync.
+  - **Result.** Both engines selected only `search.go` and the exact Git
+    commit for A, B and the distinct return commit with A's tree. No stale
+    marker hit. A forced build ran and unchanged work reused the current
+    index. Both rejected old completion after reclaim. PostgreSQL also
+    refused the late index handler. Five jobs finished on each, including
+    one reclaim with the same ID and a fresh lease. No queue state or search
+    mismatch was observed. New opaque IDs differ. Sorting by ID yielded
+    unchanged, A, B, return, forced on SurrealDB in this run and A, B,
+    return, forced, unchanged on PostgreSQL. History promises key order,
+    not chronology. Preserve imported IDs. The PHEBS-79 timestamp precision
+    difference did not change fixture results.
+  - **Cost.** In normal builds the query observers compile away. The
+    existing local handler adds one interface check. PostgreSQL adds a
+    fenced lease and incarnation read before indexing, plus a lease check
+    inside publication. No new server poller, startup work, shard scan or
+    cache. Review the cost of owner pings and empty claims before offering
+    a remote database profile.
+
+#### PHEBS-82 integration observations
+
+One serial comparison on Dave (Linux amd64, Go 1.26.5, SurrealDB 3.2.0
+on local SurrealKV, PostgreSQL 18.7 over a private socket with a six-slot
+pool plus owner). Fresh data directories, existing OS caches, PostgreSQL
+already running and migrated. Open includes child launch for SurrealDB.
+The fixture commits were `d6350a8b54112cefcbf67aa334e371fdf652fbed`,
+`fb1c1bfcd90c3821a046971cf15859553b855a7e` and
+`d961ea8657e0b10d047c0aeb749cc39ecad0f00e`.
+
+| Observation | SurrealDB | PostgreSQL |
+| --- | ---: | ---: |
+| Open (ms) | 1600.03 | 10.54 |
+| Five consecutive empty claims (ms) | 2.65 | 3.76 |
+| Empty claim calls, total | 5 SDK batches | 20 pgx queries + 5 owner pings |
+| B queue to running (ms) | 3.02 | 1.07 |
+| B index handler (ms) | 94.89 | 93.00 |
+| A sync through search, including reclaim (ms) | 143.53 | 114.35 |
+| B sync through search (ms) | 145.42 | 131.91 |
+| Return sync through search (ms) | 149.66 | 118.10 |
+| Forced sync through search (ms) | 134.30 | 98.69 |
+| Reopen through search (ms) | 326.27 | 26.61 |
+| Unchanged sync through search (ms) | 48.87 | 31.94 |
+| Unchanged calls | 20 SDK batches | 46 pgx queries + 25 owner pings |
+| Go bytes allocated during path | 22,984,104 | 14,423,584 |
+
+Each timing covers one sample except the five idle polls. Counts include
+failed attempts at the indicated client boundary. An SDK batch can contain
+several statements. Go allocation deltas exclude database and child memory.
+This fixture does not establish throughput, latency targets or total memory.

@@ -58,6 +58,7 @@ func poolConfig(s config.Storage, role string) (*pgxpool.Config, error) {
 	}
 	c.MaxConns = p.MaxConns
 	cc := c.ConnConfig
+	cc.Tracer = integrationTracer()
 	cc.Host, cc.Port, cc.Database, cc.User, cc.Password = p.Host, p.Port, p.Database, role, p.Password
 	cc.ConnectTimeout = connectTimeout
 	cc.Fallbacks = nil
