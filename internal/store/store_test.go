@@ -1050,10 +1050,16 @@ func checkSetRepoConnectionsRollsBackFailedReplacement(t *testing.T, s repoContr
 // TestClaimJobConcurrent is the T1.3 AC: N concurrent pollers drain the
 // queue through the shipped ClaimJob with zero double-claims.
 func TestClaimJobConcurrent(t *testing.T) {
-	runStoreContract(t, checkClaimJobConcurrent)
+	runStoreContract(t, func(t *testing.T, s contractStore) { checkClaimJobConcurrent(t, s) })
 }
 
-func checkClaimJobConcurrent(t *testing.T, s contractStore) {
+type claimContract interface {
+	CreateJob(context.Context, store.JobKind, string) (*store.Job, error)
+	ClaimJob(context.Context, store.JobKind, string) (*store.Job, error)
+	ListJobs(context.Context, store.JobKind, store.JobStatus) ([]store.Job, error)
+}
+
+func checkClaimJobConcurrent(t *testing.T, s claimContract) {
 	ctx := context.Background()
 	const jobs, workers = 100, 5
 

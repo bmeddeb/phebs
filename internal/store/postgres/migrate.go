@@ -30,6 +30,7 @@ var migrations = []string{
  ALTER TABLE phebs.installation ALTER COLUMN identity SET NOT NULL;
  REVOKE UPDATE(identity) ON phebs.installation FROM phebs_runtime`,
 	repositorySchema,
+	queueSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -106,6 +107,8 @@ func checkSchema(ctx context.Context, q querier) error {
    AND NOT has_table_privilege('phebs_runtime','phebs.installation','INSERT,DELETE,TRUNCATE')
    AND has_table_privilege('phebs_runtime','phebs.repo','SELECT')
    AND has_table_privilege('phebs_runtime','phebs.repo_connection','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.job','SELECT')
+   AND to_regclass('phebs.pending_target') IS NOT NULL
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i
    WHERE v.singleton AND i.singleton`, len(migrations)).Scan(&ok)

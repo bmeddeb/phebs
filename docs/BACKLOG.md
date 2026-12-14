@@ -20878,6 +20878,11 @@ indexing and preserve both writes. Reject invalid units, prove rollback
 on duplicate membership and keep a shared repository available after
 pruning one connection. Job projections follow with the queue.
 
+**PHEBS-80 · Job claims.** Race five workers over 100 jobs without
+duplicates or leftovers. Verify force propagation through two 32-way
+enqueue races, target and kind isolation, cancellation, empty claims and
+waking a delayed retry. Inspect candidate plans against terminal history.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

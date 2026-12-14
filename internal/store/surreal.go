@@ -3789,7 +3789,32 @@ func (s *Surreal) EnsureJobSuccessor(
 	}
 }
 
-const jobHistoryScanRows = 256
+// JobHistoryScanRows caps a physical page before applying a status filter.
+const JobHistoryScanRows = 256
+const jobHistoryScanRows = JobHistoryScanRows
+
+// ValidateJobPageQuery enforces the same cursor scope on every backend.
+func ValidateJobPageQuery(query JobPageQuery) error {
+	if !validJobKind(query.Kind) {
+		return fmt.Errorf("list jobs: invalid kind %q", query.Kind)
+	}
+	if !validJobStatus(query.Status, true) {
+		return fmt.Errorf("list jobs: invalid status %q", query.Status)
+	}
+	if query.Limit < 1 || query.Limit > MaxJobHistoryPageRows {
+		return fmt.Errorf(
+			"list jobs: limit must be from 1 through %d",
+			MaxJobHistoryPageRows,
+		)
+	}
+	if query.After != nil {
+		if query.After.Kind != query.Kind || query.After.Status != query.Status ||
+			!validJobCursorID(query.After.ID) {
+			return errors.New("list jobs: cursor does not match query scope")
+		}
+	}
+	return nil
+}
 
 const boundedJobHistoryFields = `id,
 	IF type::is_string(target)
@@ -3824,17 +3849,8 @@ var _ JobHistoryStore = (*Surreal)(nil)
 // filtering a table scan from its first key; LIMIT bounds the forward scan and
 // no server-side sort is required.
 func (s *Surreal) ListJobsPage(ctx context.Context, query JobPageQuery) (*JobPage, error) {
-	if !validJobKind(query.Kind) {
-		return nil, fmt.Errorf("list jobs: invalid kind %q", query.Kind)
-	}
-	if !validJobStatus(query.Status, true) {
-		return nil, fmt.Errorf("list jobs: invalid status %q", query.Status)
-	}
-	if query.Limit < 1 || query.Limit > MaxJobHistoryPageRows {
-		return nil, fmt.Errorf(
-			"list jobs: limit must be from 1 through %d",
-			MaxJobHistoryPageRows,
-		)
+	if err := ValidateJobPageQuery(query); err != nil {
+		return nil, err
 	}
 	vars := map[string]any{
 		"table": string(query.Kind), "scan_limit": jobHistoryScanRows + 1,
@@ -3845,10 +3861,6 @@ func (s *Surreal) ListJobsPage(ctx context.Context, query JobPageQuery) (*JobPag
 	statement := `SELECT ` + boundedJobHistoryFields + `
 		FROM type::table($table) ORDER BY id LIMIT $scan_limit`
 	if query.After != nil {
-		if query.After.Kind != query.Kind || query.After.Status != query.Status ||
-			!validJobCursorID(query.After.ID) {
-			return nil, errors.New("list jobs: cursor does not match query scope")
-		}
 		cursorRecord := models.NewRecordID(string(query.Kind), query.After.ID)
 		statement = `SELECT ` + boundedJobHistoryFields + `
 			FROM ` + cursorRecord.String() + `>..

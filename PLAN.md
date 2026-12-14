@@ -22038,3 +22038,24 @@ transaction and the target stays offline until all pages pass.
     lock serializes membership replacement, deletion and pruning. Replacement
     writes one set, and prune can examine all memberships. No polling,
     additional background tasks, cache invalidation or server-path changes.
+
+- **2026-12-13 — PHEBS-80, claim work in PostgreSQL.** Schema version 5
+  stores eight job kinds with table-qualified IDs. A unique partial index
+  permits one pending row per kind and target. Fresh input clears backoff
+  and recovery provenance and preserves any force request. An active row
+  leaves room for a new successor. Use one locking candidate and UPDATE
+  statement for a claim, with an independent lease each time. Enforce
+  worker, target, status and token on transitions.
+  - **Cost.** Every attempt pays the ownership checks. A ready claim locks
+    at most one job. The ordered pending index excludes terminal history.
+    Locked and delayed rows can still increase the number of pending
+    entries examined. No background poller, retry loop or new child.
+    History seeks by kind and raw ID, fetching at most 257 rows with
+    bounded text and returning at most 100 jobs. No lease in history.
+  - **Verification.** Run `make ci-postgres` for the five-worker drain,
+    two 32-way enqueue races, cancellation and wake-up. With 10,000 done
+    rows and a single delayed row, PostgreSQL 18.7 on Dave used the
+    pending index and filtered one row at idle. After a fresh event it
+    returned one row with the same index. No terminal rows were scanned
+    by candidate selection in these two plans. PHEBS-81 covers recovery,
+    retries, history continuations and status projections.
