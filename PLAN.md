@@ -21959,3 +21959,32 @@ transaction and the target stays offline until all pages pass.
     reads, writes, retries, scans, locks, child processes or cache changes
     on any production path. Persistent test fixtures pay disk setup and
     teardown per case instead of using a memory engine.
+
+- **2026-12-13 — PHEBS-77, bootstrap PostgreSQL behind integration tests.**
+  Keep the typed storage selection separate from server YAML. Require one
+  private peer socket or one verified TLS endpoint with a trust root and
+  SCRAM password. Reject service indirection and replace ambient defaults.
+  Keep secrets out of formatting, structured logs and returned errors.
+  Use a dedicated PostgreSQL 18 database and schema `phebs`, owned by
+  `phebs_migrator`. The separate `phebs_runtime` login gets CONNECT, schema
+  USAGE, SELECT on both singleton tables and UPDATE on the installation
+  identity and epoch only. No login needs elevated privileges.
+  - **Migration.** Serialize offline changes with a transaction advisory
+    lock before reading the version. Commit DDL and version advances together.
+    Version 1 tracks the schema. Version 2 reserves an unbound installation
+    record for PHEBS-78. Runtime validates both records without running DDL.
+    The migration lock protects only bootstrap. Serving remains disabled
+    until ownership, fencing and the remaining store methods are complete.
+  - **Verification.** Run `make ci-postgres` as an unprivileged user with
+    the pinned Go and SurrealDB, PostgreSQL 18 server and client tools, and
+    OpenSSL on PATH. The job creates a disposable cluster with a private
+    socket and loopback TLS, tests both real factories under the race
+    detector, then stops the cluster and removes its files. The ordinary
+    server and default CI do not require a PostgreSQL installation.
+  - **Cost.** No server-path work on startup, reads, sync, retries or
+    publication. The experimental adapter checks one role per connection
+    and two singleton rows at open. One dedicated migration session holds
+    the lock through commit or rollback. A repeat applies no DDL. Limit the
+    runtime pool to 1–64 connections, with 5s connect and close budgets,
+    a 10s statement timeout and 15s startup budget. No background application
+    retries, corpus reads, shard changes or PostgreSQL child in the adapter.

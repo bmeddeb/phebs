@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Integration-only cluster. Never run SQL against a database from the caller's environment.
+set -euo pipefail
+umask 077
+for tool in postgres initdb pg_ctl psql openssl surreal; do
+  command -v "$tool" >/dev/null || { echo "missing integration dependency: $tool" >&2; exit 1; }
+done
+postgres --version
+[[ $(postgres --version) == *" 18."* ]] || { echo "PostgreSQL 18 required" >&2; exit 1; }
+unset PGSERVICE PGSERVICEFILE PGOPTIONS PGHOSTADDR PGDATABASE PGUSER PGPASSWORD PGSSLMODE
+root=$(mktemp -d /tmp/phebs-pg.XXXXXXXX)
+cleanup() {
+  if [[ -f "$root/db/postmaster.pid" ]]; then
+    pg_ctl -D "$root/db" -m immediate -w stop || return 1
+  fi
+  rm -rf -- "$root"
+}
+trap cleanup EXIT
+export PGHOST="$root" PGPORT=$((49152 + RANDOM % 15000))
+export PHEBS_TEST_SOCKET="$root" PHEBS_TEST_PORT="$PGPORT"
+initdb -D "$root/db" --no-locale -E UTF8 --auth-local=peer --auth-host=scram-sha-256 >/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+  -addext 'subjectAltName=DNS:localhost' -keyout "$root/db/server.key" \
+  -out "$root/db/server.crt" 2>"$root/openssl.log"
+cp "$root/db/server.crt" "$root/ca.crt"
+cat > "$root/db/pg_hba.conf" <<'HBA'
+local all phebs_migrator,phebs_runtime peer map=fixture
+local all all peer
+hostssl phebs_boot phebs_runtime 127.0.0.1/32 scram-sha-256
+HBA
+printf 'fixture %s phebs_runtime\nfixture %s phebs_migrator\n' "$(id -un)" "$(id -un)" > "$root/db/pg_ident.conf"
+pg_ctl -D "$root/db" -l "$root/server.log" -o "-k $root -p $PGPORT -h 127.0.0.1 -c ssl=on" -w start
+openssl rand -hex 24 > "$root/password"
+psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL
+CREATE ROLE phebs_migrator LOGIN;
+CREATE ROLE phebs_runtime LOGIN PASSWORD '$(cat "$root/password")';
+CREATE DATABASE phebs_boot;
+CREATE DATABASE phebs_contract;
+SQL
+for db in phebs_boot phebs_contract; do
+  psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d "$db" <<SQL
+REVOKE ALL ON DATABASE $db FROM PUBLIC;
+GRANT CONNECT ON DATABASE $db TO phebs_migrator, phebs_runtime;
+CREATE SCHEMA phebs AUTHORIZATION phebs_migrator;
+GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
+SQL
+done
+go test -race -tags postgresintegration -count=1 -timeout=2m -v \
+  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store

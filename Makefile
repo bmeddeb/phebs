@@ -34,7 +34,7 @@ endif
 .PHONY: dev dev-api build release-binary clean validate-version validate-release-version validate-release-target \
 	release verify-release smoke-release release-package smoke-release-package test ui-test ui-receipts ui-receipts-update lint ui db-server \
 	verify-go verify-node verify-golangci-lint verify-surreal verify-test-surreal verify-glossary t20-closure \
-	docs-check ci ci-static ci-go ci-race ci-ui
+	docs-check ci ci-static ci-go ci-race ci-ui ci-postgres
 
 bin:
 	mkdir -p $@
@@ -268,6 +268,9 @@ ci-static: verify-go verify-golangci-lint verify-glossary
 	go vet ./...
 	golangci-lint run
 	go test ./... -run '^$$'
+
+ci-postgres: verify-go verify-surreal
+	bash scripts/test-postgres.sh
 
 ci-go: verify-go verify-surreal
 	# Populate module metadata used by the hermetic offline graph test.

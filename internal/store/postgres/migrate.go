@@ -1,0 +1,111 @@
+package postgres
+
+import (
+	"context"
+
+	"github.com/bmeddeb/phebs/internal/config"
+	"github.com/jackc/pgx/v5"
+)
+
+// Append only. The first migration creates the version record. The second
+// reserves the installation identity and fencing counter used by PHEBS-78.
+var migrations = []string{
+	`CREATE TABLE phebs.schema_version (
+   singleton boolean PRIMARY KEY CHECK (singleton),
+   version integer NOT NULL CHECK (version >= 0)
+ );
+ INSERT INTO phebs.schema_version VALUES (true, 0);
+ GRANT SELECT ON phebs.schema_version TO phebs_runtime`,
+	`CREATE TABLE phebs.installation (
+   singleton boolean PRIMARY KEY CHECK (singleton),
+   identity uuid,
+   epoch bigint NOT NULL CHECK (epoch >= 0)
+ );
+ INSERT INTO phebs.installation VALUES (true, NULL, 0);
+ GRANT SELECT, UPDATE (identity,epoch) ON phebs.installation TO phebs_runtime`,
+}
+
+// Migrate runs offline on its own connection. The migration and version
+// advance commit together. A new invocation reads the committed version even
+// if the previous client lost its connection while committing.
+func Migrate(ctx context.Context, s config.Storage) error {
+	return migrate(ctx, s, migrations)
+}
+
+func migrate(ctx context.Context, s config.Storage, steps []string) error {
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	c, err := poolConfig(s, migrator)
+	if err != nil {
+		return err
+	}
+	conn, err := pgx.ConnectConfig(ctx, c.ConnConfig)
+	if err != nil {
+		return failure(ctx, errConnection)
+	}
+	defer func() {
+		closeCtx, stop := context.WithTimeout(context.Background(), connectTimeout)
+		defer stop()
+		_ = conn.Close(closeCtx)
+	}()
+	if err := c.AfterConnect(ctx, conn); err != nil {
+		return failure(ctx, errConnection)
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return failure(ctx, errMigration)
+	}
+	// Closing this dedicated connection also rolls back any failed attempt.
+	// Acquire before inspecting the catalog, including on simultaneous first use.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(72844077)"); err != nil {
+		return failure(ctx, errMigration)
+	}
+	var exists bool
+	if err = tx.QueryRow(ctx, "SELECT to_regclass('phebs.schema_version') IS NOT NULL").Scan(&exists); err != nil {
+		return failure(ctx, errMigration)
+	}
+	var version int
+	if exists {
+		if err = tx.QueryRow(ctx, "SELECT version FROM phebs.schema_version WHERE singleton").Scan(&version); err != nil || version < 1 || version > len(steps) {
+			return failure(ctx, errSchema)
+		}
+	}
+	for i := version; i < len(steps); i++ {
+		if _, err = tx.Exec(ctx, steps[i]); err != nil {
+			return failure(ctx, errMigration)
+		}
+		tag, err := tx.Exec(ctx, "UPDATE phebs.schema_version SET version=$1 WHERE singleton AND version=$2", i+1, i)
+		if err != nil || tag.RowsAffected() != 1 {
+			return failure(ctx, errMigration)
+		}
+	}
+	if len(steps) == len(migrations) {
+		if err := checkSchema(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return failure(ctx, errMigration)
+	}
+	return nil
+}
+
+type querier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func checkSchema(ctx context.Context, q querier) error {
+	var ok bool
+	err := q.QueryRow(ctx, `SELECT v.version=$1 AND i.epoch>=0 AND (i.identity IS NOT NULL OR i.epoch=0)
+   AND has_column_privilege('phebs_runtime','phebs.installation','identity','UPDATE')
+   AND has_column_privilege('phebs_runtime','phebs.installation','epoch','UPDATE')
+   AND NOT has_table_privilege('phebs_runtime','phebs.schema_version','INSERT,UPDATE,DELETE,TRUNCATE')
+   AND NOT has_table_privilege('phebs_runtime','phebs.installation','INSERT,DELETE,TRUNCATE')
+   AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
+   FROM phebs.schema_version v CROSS JOIN phebs.installation i
+   WHERE v.singleton AND i.singleton`, len(migrations)).Scan(&ok)
+	if err != nil || !ok {
+		return failure(ctx, errSchema)
+	}
+	return nil
+}

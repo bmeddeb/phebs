@@ -20857,6 +20857,13 @@ storage with cancellation and reopen coverage. PHEBS-77 owns the PostgreSQL
 connection and migration fixture. PHEBS-79–81 supply its repository and queue
 implementations. PHEBS-93 wires the complete server.
 
+**PHEBS-77 · Bootstrap.** Keep PostgreSQL out of server YAML. Run
+`make ci-postgres` to verify explicit configuration, role separation, TLS,
+redaction, bounded connections, cancellation, shutdown and both persistent
+factories. Prove fresh and repeat setup, concurrent upgrade, rollback after
+session termination and refusal of partial or newer schemas. Missing tools
+must fail this job. PHEBS-78 owns the long-lived owner session and epoch.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
