@@ -42,8 +42,18 @@ CREATE DATABASE phebs_other;
 CREATE DATABASE phebs_repos;
 CREATE DATABASE phebs_queue;
 CREATE DATABASE phebs_plan;
+CREATE DATABASE phebs_recovery;
+CREATE DATABASE phebs_jobs;
+CREATE DATABASE phebs_history;
+CREATE DATABASE phebs_retry;
+CREATE DATABASE phebs_stale;
+CREATE DATABASE phebs_wake;
+CREATE DATABASE phebs_status;
+CREATE DATABASE phebs_enum;
+CREATE DATABASE phebs_lease;
+CREATE DATABASE phebs_commit;
 SQL
-for db in phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan; do
+for db in phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake phebs_status phebs_enum phebs_lease phebs_commit; do
   psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d "$db" <<SQL
 REVOKE ALL ON DATABASE $db FROM PUBLIC;
 GRANT CONNECT ON DATABASE $db TO phebs_migrator, phebs_runtime;

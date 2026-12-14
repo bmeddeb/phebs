@@ -31,6 +31,7 @@ var migrations = []string{
  REVOKE UPDATE(identity) ON phebs.installation FROM phebs_runtime`,
 	repositorySchema,
 	queueSchema,
+	projectionSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -109,6 +110,7 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_table_privilege('phebs_runtime','phebs.repo_connection','SELECT')
    AND has_table_privilege('phebs_runtime','phebs.job','SELECT')
    AND to_regclass('phebs.pending_target') IS NOT NULL
+   AND has_table_privilege('phebs_runtime','phebs.current_job','SELECT')
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i
    WHERE v.singleton AND i.singleton`, len(migrations)).Scan(&ok)

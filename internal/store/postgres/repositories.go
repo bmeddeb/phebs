@@ -167,16 +167,20 @@ func readRows[T any](ctx context.Context, s *Store, query string, scan pgx.RowTo
 func (s *Store) RepoStatuses(ctx context.Context) ([]store.RepoStatus, error) {
 	return readRows(ctx, s, "SELECT "+repoColumns+`,ARRAY(
   SELECT connection FROM phebs.repo_connection WHERE repo=r.name ORDER BY connection
-  ) FROM phebs.repo r ORDER BY r.name`, func(row pgx.CollectableRow) (store.RepoStatus, error) {
+  ),`+currentJobs+` FROM phebs.repo r ORDER BY r.name`, func(row pgx.CollectableRow) (store.RepoStatus, error) {
 		st := store.RepoStatus{LastIndexJobState: store.JobProjectionUnavailable,
 			LastExtractionJobState: store.JobProjectionUnavailable, LastCallerJobState: store.JobProjectionUnavailable,
 			LastResolverJobState: store.JobProjectionUnavailable}
-		r, err := scanRepo(row, &st.Connections)
+		var jobs []byte
+		r, err := scanRepo(row, &st.Connections, &jobs)
+		if err != nil {
+			return st, err
+		}
 		st.Repo = r
 		st.AnalysisUnit = analysisunit.CloneState(r.IndexedAnalysisUnit)
 		st.Orphaned = len(st.Connections) == 0
-		return st, err
-	})
+		return st, applyJobs(&st, jobs)
+	}, store.MaxJobHistoryErrorCharacters, store.MaxJobHistoryClaimedByCharacters, store.MaxJobHistoryTargetCharacters)
 }
 
 func (s *Store) SetRepoDeleting(ctx context.Context, name string, deleting bool) error {
@@ -226,15 +230,66 @@ func (s *Store) ClearRepoIndexState(ctx context.Context, name string) error {
 	return s.setIndex(ctx, name, "", nil, nil, nil)
 }
 
-// Only HEAD or the indexed analysis scope changes source identity. A delayed
-// index result cannot insert a deleted row or overwrite sync-owned fields.
+type indexClaim struct {
+	job         store.Job
+	incarnation string
+}
+type indexClaimKey struct{}
+
+// IndexJobContext binds an index worker to its original repository and
+// lease. Recheck both under row locks before publishing or clearing state.
+func (s *Store) IndexJobContext(ctx context.Context, job store.Job) (context.Context, error) {
+	if job.Kind != store.JobIndex {
+		return nil, store.ErrLeaseLost
+	}
+	var incarnation string
+	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := lockLease(ctx, tx, job, true); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, "SELECT incarnation FROM phebs.repo WHERE name=$1 AND NOT deleting", job.Target).Scan(&incarnation)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return failure(ctx, errRepository)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return context.WithValue(ctx, indexClaimKey{}, indexClaim{job, incarnation}), nil
+}
+
 func (s *Store) setIndex(ctx context.Context, name, head string, revisions, state []byte, at *time.Time) error {
-	return s.updateRepo(ctx, `UPDATE phebs.repo SET
+	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		claim, bound := ctx.Value(indexClaimKey{}).(indexClaim)
+		if bound {
+			if claim.job.Target != name {
+				return store.ErrLeaseLost
+			}
+			if _, err := lockLease(ctx, tx, claim.job, true); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(ctx, `UPDATE phebs.repo SET
   source_epoch=source_epoch+(head<>$2 OR analysis_unit IS DISTINCT FROM $3)::int,
   evidence_revision=evidence_revision+(head<>$2 OR analysis_unit IS DISTINCT FROM $3)::int,
   head=$2,analysis_unit=$3,revisions=$4,indexed_at=$5,
   latest_status=CASE WHEN $5::bigint[] IS NULL THEN latest_status ELSE 'done' END
-  WHERE name=$1`, name, head, state, revisions, instant(at))
+  WHERE name=$1 AND (NOT $6 OR (incarnation=$7 AND NOT deleting))`, name, head, state, revisions, instant(at), bound, claim.incarnation)
+		if err != nil {
+			return failure(ctx, errRepository)
+		}
+		if tag.RowsAffected() != 1 {
+			if bound {
+				return store.ErrLeaseLost
+			}
+			return store.ErrNotFound
+		}
+		return nil
+	})
 }
 
 // Membership replacement can precede creation of a repository. Serialize

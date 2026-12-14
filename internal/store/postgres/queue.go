@@ -80,10 +80,16 @@ func (s *Store) enqueue(ctx context.Context, kind store.JobKind, target string, 
 	}
 	var job *store.Job
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockTarget(ctx, tx, kind, target); err != nil {
+			return err
+		}
 		now := time.Now()
 		var err error
 		job, err = scanJob(tx.QueryRow(ctx, sql+" RETURNING "+jobFields, kind, target, force, instant(&now)))
-		return err
+		if err != nil {
+			return err
+		}
+		return project(ctx, tx, job)
 	})
 	if err != nil {
 		return nil, err

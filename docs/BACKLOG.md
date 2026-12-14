@@ -20883,6 +20883,11 @@ duplicates or leftovers. Verify force propagation through two 32-way
 enqueue races, target and kind isolation, cancellation, empty claims and
 waking a delayed retry. Inspect candidate plans against terminal history.
 
+**PHEBS-81 · Worker recovery.** Exercise heartbeats, all lease transitions,
+retries, deferral, exhaustion and crash recovery. Protect fresh work during
+ambiguous commits, reject every stale mutation and preserve bounded history
+and current status projections. Show exact attempts and final queue state.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

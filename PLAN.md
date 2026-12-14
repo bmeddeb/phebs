@@ -22059,3 +22059,25 @@ transaction and the target stays offline until all pages pass.
     returned one row with the same index. No terminal rows were scanned
     by candidate selection in these two plans. PHEBS-81 covers recovery,
     retries, history continuations and status projections.
+
+- **2026-12-13 — PHEBS-81, recover work and fence late index writers.**
+  Lock a kind and target before its active and pending rows so replacement
+  and retry cannot both create successors. Verify job ID, owner, token,
+  status and target in each transition. Recheck the observed heartbeat
+  during stale recovery. Only the exact recovery token can consume a
+  successor on final failure. A fresh enqueue clears that provenance.
+  Bind leased index writes to the live token and original repository
+  incarnation via IndexJobContext. Keep direct writes for the unleased
+  repository contract. Version 6 links current jobs to repository rows.
+  - **Cost.** Heartbeat and completion update one matching row. A return
+    or recovery operation holds one transaction advisory lock and visits
+    at most one successor. Hash collisions serialize unrelated targets.
+    Reap at most 256 active candidates per invocation, each in a separate
+    fenced transaction. Read up to four current pointers per repository
+    with bounded text. No implicit history traversal, retry loop, child
+    process or change to server startup.
+  - **Verification.** Run `make ci-postgres` for the shared lifecycle cases,
+    reopen after worker loss, lost commit acknowledgement, deferral and
+    attempt accounting, stale publication and repository recreation. Seed
+    10,000 terminal rows and 257 stale workers. Expect batches of 256, 1
+    and 0 and exactly 257 failed jobs over bounded cursor pages.
