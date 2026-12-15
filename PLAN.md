@@ -22198,10 +22198,13 @@ This fixture does not establish throughput, latency targets or total memory.
     list. Both sides must have passed `Parse`, so the diff compares the values
     the process would actually use: validated, defaulted, and secret-expanded.
     Connections join on `Name`; membership lists (`orgs`, `groups`, `users`,
-    `repos`, `exclude.repos`) compare order-insensitively. A modified
-    connection reports the changed yaml field paths (e.g. `[token]`,
-    `[watch]`), never any value — a rotated credential appears as a field
-    name only. Revisions compare per repository and per selector as added,
+    `repos`, `exclude.repos`) compare order-insensitively, while a changed
+    relative order of the connections themselves is its own change
+    (`Changes.ConnectionOrder`): claiming picks the first configured
+    connection that claims a repository, so a swap alone changes which
+    credentials a sync uses. A modified connection reports the changed yaml
+    field paths, sorted (e.g. `[token]`, `[watch]`), never any value — a
+    rotated credential appears as a field name only. Revisions compare per repository and per selector as added,
     removed, or changed refs.
   - **Decision.** Every section outside `connections` and `revisions` compares
     syntactically into `Restart`. An operator explicitly writing a default
@@ -22210,11 +22213,16 @@ This fixture does not establish throughput, latency targets or total memory.
     effective-value comparison stays a later refinement. Lax defaults are not
     materialized into `Config` fields. `TestDiffCoversEveryConfigSection`
     keeps the restart-section table complete when `Config` grows.
-  - **Decision.** `Diff().Empty()` is the semantic no-op signal: only comments
-    or formatting changed. A later reload uses it to keep the previous
-    configuration — and with it the raw-byte `ConfigSHA256` that online
-    backup and restore bind to — untouched, preserving the backup guarantee
-    for formatting-only edits.
+  - **Decision.** `Diff().Empty()` means no reconciliation work: nothing
+    reloadable changed and no restart is required. It does not mean the
+    file's bytes are unchanged. Online backup and restore bind to the
+    sha256 of the raw configuration file (`recovery.ConfigDigest`), so an
+    accepted reload must publish the digest of the accepted bytes in
+    coordination with backup — including a reload accepted as a
+    formatting-only change — and a rejected reload must preserve the prior
+    identity. The runtime publication and its integration test follow in
+    the activation PR (adjusted on Ben's #223 review, which reproduced a
+    comment-only edit refused by backup).
   - **Decision.** `cmd/phebs` extracts `applyServeConfigOverrides`
     (environment-driven fixture bindings plus the `-addr` override) and wraps
     the ordinary file-backed load in `serveConfigSource`, so startup and a
