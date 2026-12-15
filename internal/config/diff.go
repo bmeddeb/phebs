@@ -39,13 +39,21 @@ type RevisionChange struct {
 }
 
 // Changes is the complete difference between the active configuration and a
-// candidate loaded from the same file. Empty reports a semantic no-op: only
-// comments or formatting changed, and a reload may keep the previous
-// configuration — and with it the raw-byte digest online backup and restore
-// bind to — untouched.
+// candidate loaded from the same file. Empty reports that no reconciliation
+// work is needed; it does not report whether the file's raw bytes changed.
+// Online backup and restore bind to the sha256 of the raw file, so an
+// accepted reload must publish the digest of the accepted bytes in
+// coordination with backup — including a formatting-only one — while a
+// rejected reload preserves the prior identity.
 type Changes struct {
 	Connections []ConnectionChange // sorted by Name
-	Revisions   []RevisionChange   // sorted by Repo
+	// ConnectionOrder holds the candidate's connection names in file order,
+	// present only when the relative order of the names shared by both
+	// configurations changed. Claiming picks the first configured
+	// connection that claims a repository, so an order swap alone changes
+	// which credentials a sync uses.
+	ConnectionOrder []string
+	Revisions       []RevisionChange // sorted by Repo
 	// Restart names top-level sections that changed outside the reloadable
 	// connections and revisions, sorted. A candidate whose Restart is
 	// non-empty must be rejected: those sections need a process restart.
@@ -55,19 +63,23 @@ type Changes struct {
 // Diff compares an active configuration with a candidate. Both must have
 // passed Parse — validation, defaults and secret expansion — so the diff
 // compares the values the process would actually use. It is pure: nothing is
-// mutated, and no configuration value is copied into the result.
+// mutated, and the result holds only names, selectors and field paths, never
+// configuration values.
 func Diff(active, candidate *Config) Changes {
 	return Changes{
-		Connections: diffConnections(active.Connections, candidate.Connections),
-		Revisions:   diffRevisions(active.Revisions, candidate.Revisions),
-		Restart:     diffRestartSections(active, candidate),
+		Connections:     diffConnections(active.Connections, candidate.Connections),
+		ConnectionOrder: diffConnectionOrder(active.Connections, candidate.Connections),
+		Revisions:       diffRevisions(active.Revisions, candidate.Revisions),
+		Restart:         diffRestartSections(active, candidate),
 	}
 }
 
-// Empty reports whether nothing reloadable changed and nothing requires a
-// restart. Only comments or whitespace differ in that case.
+// Empty reports whether no reconciliation work is needed: no connection
+// changed, no connection precedence change, no revision mapping change, and
+// no restart-required section change. It does not report whether the file's
+// raw bytes — the digest online backup and restore bind to — changed.
 func (c Changes) Empty() bool {
-	return len(c.Connections) == 0 && len(c.Revisions) == 0 && len(c.Restart) == 0
+	return len(c.Connections) == 0 && len(c.ConnectionOrder) == 0 && len(c.Revisions) == 0 && len(c.Restart) == 0
 }
 
 // String renders the change set for reload reporting. It contains only
@@ -77,7 +89,7 @@ func (c Changes) String() string {
 		return "no changes"
 	}
 	var sections []string
-	if len(c.Connections) > 0 {
+	if len(c.Connections) > 0 || len(c.ConnectionOrder) > 0 {
 		var added, removed, modified []string
 		for _, ch := range c.Connections {
 			switch ch.Kind {
@@ -90,6 +102,9 @@ func (c Changes) String() string {
 			}
 		}
 		sections = append(sections, renderChangeSection("connections", added, removed, modified))
+	}
+	if len(c.ConnectionOrder) > 0 {
+		sections = append(sections, fmt.Sprintf("connections order: %s", strings.Join(c.ConnectionOrder, ", ")))
 	}
 	if len(c.Revisions) > 0 {
 		var added, removed, modified []string
@@ -193,7 +208,44 @@ func changedConnectionFields(active, candidate Connection) []string {
 			fields = append(fields, tag)
 		}
 	}
+	sort.Strings(fields)
 	return fields
+}
+
+// diffConnectionOrder returns the candidate's connection names in file order
+// when the relative order of the names present in both configurations
+// changed. Claiming picks the first configured connection that claims a
+// repository, so an order swap alone changes which credentials a sync uses.
+// Pure additions and removals already carry their own change entries, so a
+// filtered-order comparison keeps them from forcing an order entry.
+func diffConnectionOrder(active, candidate []Connection) []string {
+	candidateNames := make(map[string]bool, len(candidate))
+	for _, conn := range candidate {
+		candidateNames[conn.Name] = true
+	}
+	activeNames := make(map[string]bool, len(active))
+	for _, conn := range active {
+		activeNames[conn.Name] = true
+	}
+	if reflect.DeepEqual(sharedNames(active, candidateNames), sharedNames(candidate, activeNames)) {
+		return nil
+	}
+	names := make([]string, 0, len(candidate))
+	for _, conn := range candidate {
+		names = append(names, conn.Name)
+	}
+	return names
+}
+
+// sharedNames filters conns to the names in set, preserving order.
+func sharedNames(conns []Connection, set map[string]bool) []string {
+	var names []string
+	for _, conn := range conns {
+		if set[conn.Name] {
+			names = append(names, conn.Name)
+		}
+	}
+	return names
 }
 
 // canonicalConnection returns a copy of c whose membership lists are sorted:

@@ -83,7 +83,7 @@ revisions:
 			want: Changes{},
 		},
 		{
-			name:   "connection list order carries no meaning",
+			name:   "connection precedence changes with the list order",
 			before: diffBase,
 			after: `
 connections:
@@ -100,7 +100,33 @@ revisions:
     release-1: refs/heads/release/1
     v1.4.0: refs/tags/v1.4.0
 `,
-			want: Changes{},
+			want: Changes{ConnectionOrder: []string{"infra", "org"}},
+		},
+		{
+			name: "overlapping owners swap claiming credentials",
+			before: `
+connections:
+  - name: primary
+    type: github
+    token: primary-token
+    orgs: [acme]
+  - name: secondary
+    type: github
+    token: secondary-token
+    orgs: [acme]
+`,
+			after: `
+connections:
+  - name: secondary
+    type: github
+    token: secondary-token
+    orgs: [acme]
+  - name: primary
+    type: github
+    token: primary-token
+    orgs: [acme]
+`,
+			want: Changes{ConnectionOrder: []string{"secondary", "primary"}},
 		},
 		{
 			name:   "membership order carries no meaning",
@@ -241,7 +267,7 @@ connections:
     orgs: [acme]
 ` + diffRevisionsBlock,
 			want: Changes{Connections: []ConnectionChange{
-				{Name: "infra", Kind: ChangeModified, Fields: []string{"type", "orgs", "url", "watch"}},
+				{Name: "infra", Kind: ChangeModified, Fields: []string{"orgs", "type", "url", "watch"}},
 			}},
 		},
 		{
@@ -329,7 +355,7 @@ connections:
       private_key: fake-pem-bytes
 `,
 			want: Changes{Connections: []ConnectionChange{
-				{Name: "org", Kind: ChangeModified, Fields: []string{"token", "app"}},
+				{Name: "org", Kind: ChangeModified, Fields: []string{"app", "token"}},
 			}},
 		},
 		{
@@ -589,6 +615,38 @@ connections:
 	}
 	if !strings.Contains(got, "modified org [token]") {
 		t.Errorf("String() = %q, want the name-and-field form", got)
+	}
+}
+
+func TestChangesStringRendersConnectionOrder(t *testing.T) {
+	before := mustParse(t, `
+connections:
+  - name: primary
+    type: github
+    token: primary-token
+    orgs: [acme]
+  - name: secondary
+    type: github
+    token: secondary-token
+    orgs: [acme]
+`)
+	after := mustParse(t, `
+connections:
+  - name: secondary
+    type: github
+    token: secondary-token
+    orgs: [acme]
+  - name: primary
+    type: github
+    token: primary-token
+    orgs: [acme]
+`)
+	changes := Diff(before, after)
+	if changes.Empty() {
+		t.Fatal("Diff() reported no changes for a precedence swap")
+	}
+	if got := changes.String(); !strings.Contains(got, "connections order: secondary, primary") {
+		t.Errorf("String() = %q, want the precedence line", got)
 	}
 }
 
