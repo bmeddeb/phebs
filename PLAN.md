@@ -22186,3 +22186,45 @@ Each timing covers one sample except the five idle polls. Counts include
 failed attempts at the indicated client boundary. An SDK batch can contain
 several statements. Go allocation deltas exclude database and child memory.
 This fixture does not establish throughput, latency targets or total memory.
+
+- **2026-12-15 — Issue #220 PR 1: configuration loading and diffing (contributor
+  PR on Ben's 2026-12-14 phased plan; ticket pending).** Ben's #220 reply sets
+  Phase 1 as a validated `SIGHUP` reload of the `connections` and `revisions`
+  sections only, and names PR 1 — reusable config loading and a configuration
+  diff — as the foundation. This entry records the contributor's PR 1 design
+  decisions; runtime behavior is unchanged.
+  - **Decision.** `internal/config` gains `Diff(active, candidate)` returning
+    `Changes` with per-connection and per-repository detail plus a `Restart`
+    list. Both sides must have passed `Parse`, so the diff compares the values
+    the process would actually use: validated, defaulted, and secret-expanded.
+    Connections join on `Name`; membership lists (`orgs`, `groups`, `users`,
+    `repos`, `exclude.repos`) compare order-insensitively. A modified
+    connection reports the changed yaml field paths (e.g. `[token]`,
+    `[watch]`), never any value — a rotated credential appears as a field
+    name only. Revisions compare per repository and per selector as added,
+    removed, or changed refs.
+  - **Decision.** Every section outside `connections` and `revisions` compares
+    syntactically into `Restart`. An operator explicitly writing a default
+    value (e.g. `poll_interval: 15s` where the key was absent) therefore
+    counts as a restart-required change: conservative and safe, while
+    effective-value comparison stays a later refinement. Lax defaults are not
+    materialized into `Config` fields. `TestDiffCoversEveryConfigSection`
+    keeps the restart-section table complete when `Config` grows.
+  - **Decision.** `Diff().Empty()` is the semantic no-op signal: only comments
+    or formatting changed. A later reload uses it to keep the previous
+    configuration — and with it the raw-byte `ConfigSHA256` that online
+    backup and restore bind to — untouched, preserving the backup guarantee
+    for formatting-only edits.
+  - **Decision.** `cmd/phebs` extracts `applyServeConfigOverrides`
+    (environment-driven fixture bindings plus the `-addr` override) and wraps
+    the ordinary file-backed load in `serveConfigSource`, so startup and a
+    future reload construct the running configuration through the same
+    post-processing. Without it, a `-addr` override or a demo fixture binding
+    would make every reload candidate differ in `server` and be refused.
+    Exact-mode semantic launch is not file-backed and stays outside.
+  - **Scope.** No runtime behavior change: `Diff` is exercised by tests only;
+    the loader extraction is behavior-preserving. Verification: table-driven
+    diff tests (unchanged, connection and revision deltas, restart sections),
+    the section-coverage guard, a secrets-never-in-output guard, committed
+    configs diffing empty against themselves, and loader tests equivalent to
+    the startup path.

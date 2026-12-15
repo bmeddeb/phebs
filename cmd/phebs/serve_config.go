@@ -53,19 +53,67 @@ func readServeSemanticLaunch(flags *serveFlags, exactReads, exactReports bool) (
 // loadServeConfig loads the server config for the admitted launch and binds
 // the synthetic demo fixtures selected by environment.
 func loadServeConfig(semanticLaunch *t422SemanticLaunch, flags *serveFlags) (*config.Config, []byte, error) {
+	if semanticLaunch == nil {
+		cfg, rawConfig, err := newServeConfigSource(flags).load()
+		if err == nil {
+			reportT4013Startup("config_loaded")
+		}
+		return cfg, rawConfig, err
+	}
 	cfg, rawConfig, err := semanticLaunch.loadConfig(flags.configPath, flags.allowInsecurePerms)
 	if err != nil {
 		return nil, nil, err
 	}
 	reportT4013Startup("config_loaded")
-	cohortValue, cohortPresent := os.LookupEnv("PHEBS_DEV_COHORT")
-	cohort, err := parseDevCohort(cohortValue, cohortPresent)
+	if err := applyServeConfigOverrides(cfg, flags.addr); err != nil {
+		return nil, nil, err
+	}
+	return cfg, rawConfig, nil
+}
+
+// serveConfigSource produces the running serve configuration from its
+// original file: the same permission policy, strict parse and the same
+// environment-driven fixture bindings and -addr override as startup. A
+// candidate loaded this way is comparable with the running configuration.
+// Exact-mode semantic launch is not file-backed and stays outside.
+type serveConfigSource struct {
+	path               string
+	allowInsecurePerms bool
+	addr               string
+}
+
+func newServeConfigSource(flags *serveFlags) serveConfigSource {
+	return serveConfigSource{
+		path:               flags.configPath,
+		allowInsecurePerms: flags.allowInsecurePerms,
+		addr:               flags.addr,
+	}
+}
+
+func (s serveConfigSource) load() (*config.Config, []byte, error) {
+	cfg, rawConfig, err := loadServerConfig(s.path, s.allowInsecurePerms)
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := applyServeConfigOverrides(cfg, s.addr); err != nil {
+		return nil, nil, err
+	}
+	return cfg, rawConfig, nil
+}
+
+// applyServeConfigOverrides applies the environment-driven fixture bindings
+// and the -addr override to a freshly loaded configuration. Startup and a
+// future file reload must run the same post-processing, so the running
+// configuration and a candidate stay comparable.
+func applyServeConfigOverrides(cfg *config.Config, addr string) error {
+	cohortValue, cohortPresent := os.LookupEnv("PHEBS_DEV_COHORT")
+	cohort, err := parseDevCohort(cohortValue, cohortPresent)
+	if err != nil {
+		return err
+	}
 	if fixture := os.Getenv("PHEBS_T307_NEUTRAL_SERVICE_REPO"); fixture != "" {
 		if err := bindT307NeutralServiceDemo(cfg, fixture, cohort); err != nil {
-			return nil, nil, err
+			return err
 		}
 		log.Printf(
 			"WARNING: neutral T30.7 %s demo enabled from %s; provisional evidence remains validation-gated",
@@ -75,7 +123,7 @@ func loadServeConfig(semanticLaunch *t422SemanticLaunch, flags *serveFlags) (*co
 	if catalog := os.Getenv("PHEBS_T335_SERVICE_CATALOG"); catalog != "" {
 		fixture := os.Getenv("PHEBS_T307_NEUTRAL_SERVICE_REPO")
 		if err := bindT335ServiceDirectoryDemo(cfg, fixture, catalog, cohort); err != nil {
-			return nil, nil, err
+			return err
 		}
 		log.Printf(
 			"WARNING: neutral T33.5 multi-service directory enabled from %s; catalog metadata establishes no relationship or accuracy claim",
@@ -85,7 +133,7 @@ func loadServeConfig(semanticLaunch *t422SemanticLaunch, flags *serveFlags) (*co
 	if fixture, catalog := os.Getenv("PHEBS_T344_SERVICE_SEARCH_REPO"),
 		os.Getenv("PHEBS_T344_SERVICE_SEARCH_CATALOG"); fixture != "" || catalog != "" {
 		if err := bindT344ServiceSearchDemo(cfg, fixture, catalog); err != nil {
-			return nil, nil, err
+			return err
 		}
 		log.Printf(
 			"WARNING: neutral T34.4 whole-repository service-search demo enabled; scope receipts establish no evidence, accuracy, or release claim",
@@ -93,17 +141,17 @@ func loadServeConfig(semanticLaunch *t422SemanticLaunch, flags *serveFlags) (*co
 	}
 	if fixture := os.Getenv("PHEBS_THRIFT_FIELD_DEMO_REPO"); fixture != "" {
 		if err := bindSyntheticThriftFieldDemo(cfg, fixture); err != nil {
-			return nil, nil, err
+			return err
 		}
 		log.Printf(
 			"WARNING: synthetic Thrift field-zero repository enabled from %s; not production evidence",
 			fixture,
 		)
 	}
-	if flags.addr != "" {
-		cfg.Server.Addr = flags.addr
+	if addr != "" {
+		cfg.Server.Addr = addr
 	}
-	return cfg, rawConfig, nil
+	return nil
 }
 
 // newServeExtractionRegistries wires the extractor set and the resolver,
