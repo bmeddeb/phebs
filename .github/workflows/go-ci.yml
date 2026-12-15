@@ -1,0 +1,349 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: Go static and compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: go.sum
+      - name: Install pinned golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version-file: .golangci-lint-version
+          install-only: true
+      - name: Run receipt fixture staging regression tests
+        run: sh scripts/test-stage-receipt-fixtures.sh
+      - name: Verify exact tools and run static gate
+        env:
+          GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
+        run: make ci-static
+
+  go-test:
+    name: Go full test
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: go.sum
+      - name: Install pinned SurrealDB
+        run: sh scripts/install-surreal-ci.sh "$RUNNER_TEMP"
+      - name: Run full Go suite
+        run: make ci-go
+
+  race:
+    name: Go concurrency race
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: go.sum
+      - name: Install pinned SurrealDB
+        run: sh scripts/install-surreal-ci.sh "$RUNNER_TEMP"
+      - name: Run concurrency-sensitive race suite
+        run: make ci-race
+
+  postgres:
+    name: PostgreSQL 18 integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: go.sum
+      - name: Install pinned SurrealDB
+        run: sh scripts/install-surreal-ci.sh "$RUNNER_TEMP"
+      - name: Install PostgreSQL 18 server and client tools
+        run: |
+          set -euo pipefail
+          if [[ ! -x /usr/lib/postgresql/18/bin/initdb || ! -x /usr/lib/postgresql/18/bin/psql ]]; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-common
+            if ! apt-cache show postgresql-18 >/dev/null 2>&1; then
+              sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+              sudo apt-get update
+            fi
+            sudo apt-get install -y postgresql-18 postgresql-client-18
+          fi
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      - name: Run disposable database tests
+        run: make ci-postgres
+
+  docs:
+    name: Documentation checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: go.sum
+      - name: Check documentation
+        run: make docs-check
+
+  ui:
+    name: UI test, lint, and embedded build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+          package-manager-cache: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: go.sum
+      - name: Run UI and embedded-build gate
+        run: make ci-ui
+
+  screenshots:
+    name: Playwright screenshot receipts
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+          package-manager-cache: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: go.sum
+      - name: Install GNU make
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends make
+      - name: Install pinned SurrealDB
+        run: sh scripts/install-surreal-ci.sh "$RUNNER_TEMP"
+      - name: Boot dev instance and run screenshot receipts
+        env:
+          PHEBS_RECEIPT_EMAIL: ci-receipts@localhost.test
+          PHEBS_RECEIPTS_BROWSER: chromium
+        run: |
+          set -euo pipefail
+          set -m
+          # Ephemeral bootstrap operator: the receipt setup project needs one
+          # real login. The harness pins the neutral presentation identity on
+          # every captured page (ui/receipts/fixture.ts), so this address
+          # never reaches the pixels. Neutral-demo repository identities are
+          # receipt-environment-bound: the staging step below copies the
+          # bundles to the fixed fixture root (ui/receipts/fixtureRoot.ts)
+          # and make dev honors those paths, so the booted instance derives
+          # the same `local/...` names the routes address and the reviewed
+          # baselines pin — on any checkout path, on any machine.
+          PHEBS_RECEIPT_PASSWORD="$(openssl rand -hex 16)"
+          export PHEBS_RECEIPT_PASSWORD
+          printf '::add-mask::%s\n' "$PHEBS_RECEIPT_PASSWORD"
+          # Credential-bearing config: create it owner-only. The default
+          # umask 022 would leave it 0644, and the config-permissions guard
+          # refuses group/world-readable configs, which would fail the
+          # readiness loop below.
+          umask 077
+          receipts_config="$RUNNER_TEMP/phebs-ci-receipts.yaml"
+          cat > "$receipts_config" <<EOF
+          # CI copy of phebs-ux-dev.yaml: the two retained local bundles are
+          # the complete receipt cohort. No mutable remote source is cloned.
+          server:
+            addr: "127.0.0.1:3073"
+            data_dir: "$RUNNER_TEMP/phebs-ci-receipts-data"
+          auth:
+            bootstrap_user:
+              email: ci-receipts@localhost.test
+              display_name: CI Receipts
+              password: "$PHEBS_RECEIPT_PASSWORD"
+          EOF
+          # Deterministic receipt fixture identities: stage the neutral-demo
+          # bundles and operator catalogs at the fixed fixture root, pinning
+          # both repository names and catalog SourcePath generation authority.
+          # Capture the staging output and CHECK it before eval: a failed
+          # staging run must fail the step here, before make dev starts
+          # (eval of a failed command substitution's empty output would
+          # otherwise succeed silently). Invoked via `sh` so the step does
+          # not depend on the script's executable bit surviving the push.
+          receipt_env="$(sh scripts/stage-receipt-fixtures.sh --env)" || exit 1
+          eval "$receipt_env"
+          # Explicit whole-repository receipt cohort; make dev injects a focused
+          # analysis unit whose separate pipeline is not this visual gate.
+          cat >> "$receipts_config" <<EOF
+          connections:
+            - name: t30-service-scope-demo
+              type: git
+              url: "$PHEBS_T307_NEUTRAL_SERVICE_REPO"
+            - name: t34-service-search-demo
+              type: git
+              url: "$PHEBS_T344_SERVICE_SEARCH_REPO"
+          service_catalogs:
+            "local$PHEBS_T307_NEUTRAL_SERVICE_REPO":
+              kind: operator
+              id: t335-demo
+              version: v1
+              path: "$PHEBS_T335_SERVICE_CATALOG"
+            "local$PHEBS_T344_SERVICE_SEARCH_REPO":
+              kind: operator
+              id: t344-demo
+              version: v1
+              path: "$PHEBS_T344_SERVICE_SEARCH_CATALOG"
+          experimental:
+            provisional_proto_extraction: true
+            provisional_kafka_extraction: true
+          EOF
+          make bin/zoekt-git-index bin/phebs-focused-index bin/buf ui
+          PHEBS_ZOEKT_GIT_INDEX="$(pwd)/bin/zoekt-git-index" \
+            PHEBS_FOCUSED_INDEX="$(pwd)/bin/phebs-focused-index" \
+            PHEBS_BUF="$(pwd)/bin/buf" \
+            PHEBS_T307_NEUTRAL_SERVICE_REPO= PHEBS_T335_SERVICE_CATALOG= \
+            PHEBS_T344_SERVICE_SEARCH_REPO= PHEBS_T344_SERVICE_SEARCH_CATALOG= \
+            PHEBS_CONTRACT_ATLAS_FIXTURE= PHEBS_THRIFT_FIELD_DEMO_REPO= \
+            go run -tags ui ./cmd/phebs serve -config "$receipts_config" >"$RUNNER_TEMP/phebs-dev.log" 2>&1 &
+          server_pid=$!
+          cleanup_server() {
+            [ -n "${server_pid:-}" ] || return
+            kill -TERM -- "-$server_pid" 2>/dev/null || true
+            for _ in $(seq 1 20); do
+              if ! kill -0 -- "-$server_pid" 2>/dev/null; then
+                wait "$server_pid" 2>/dev/null || true
+                return
+              fi
+              sleep 0.25
+            done
+            kill -KILL -- "-$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup_server EXIT
+          ready_deadline=$((SECONDS + 600))
+          while (( SECONDS < ready_deadline )); do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              if wait "$server_pid"; then server_status=0; else server_status=$?; fi
+              [ "$server_status" -ne 0 ] || server_status=1
+              printf 'receipt dev instance exited before readiness (status %s)\n' "$server_status" >&2
+              exit "$server_status"
+            fi
+            if curl -fsS --connect-timeout 2 --max-time 5 http://127.0.0.1:3073/api/version >/dev/null 2>&1; then
+              break
+            fi
+            sleep 5
+          done
+          curl -fsS --connect-timeout 2 --max-time 5 http://127.0.0.1:3073/api/version >/dev/null
+          make ui-receipts
+      - name: Retain dev log and screenshot diffs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-receipts
+          path: |
+            ${{ runner.temp }}/phebs-dev.log
+            ui/receipts/.artifacts
+          # Playwright writes screenshot output under the hidden
+          # ui/receipts/.artifacts directory; without this the pinned
+          # upload action's default hidden-file exclusion would upload the
+          # dev log while silently omitting every expected/actual/diff PNG.
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 0
+
+  release:
+    name: Release bundle and fresh-data smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+          package-manager-cache: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache-dependency-path: go.sum
+      - name: Install pinned SurrealDB
+        run: sh scripts/install-surreal-ci.sh "$RUNNER_TEMP"
+      - name: Build twice, compare, smoke, and package
+        run: |
+          set -euo pipefail
+          first="$RUNNER_TEMP/release-a"
+          second="$RUNNER_TEMP/release-b"
+          bundle="phebs-v0.2.1-linux-amd64"
+          make release VERSION=v0.2.1 RELEASE_ROOT="$first"
+          make release VERSION=v0.2.1 RELEASE_ROOT="$second"
+          cmp "$first/$bundle/release-manifest.json" "$second/$bundle/release-manifest.json"
+          make smoke-release VERSION=v0.2.1 RELEASE_BUNDLE="$first/$bundle"
+          mkdir -p dist/release
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -C "$first" -cf - "$bundle" |
+            gzip -n > "dist/release/$bundle.tar.gz"
+          (
+            cd dist/release
+            sha256sum "$bundle.tar.gz" > "$bundle.tar.gz.sha256"
+          )
+      - name: Retain verified release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: phebs-v0.2.1-linux-amd64
+          path: |
+            dist/release/phebs-v0.2.1-linux-amd64.tar.gz
+            dist/release/phebs-v0.2.1-linux-amd64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
