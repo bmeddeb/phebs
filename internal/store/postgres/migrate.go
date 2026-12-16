@@ -33,6 +33,7 @@ var migrations = []string{
 	queueSchema,
 	projectionSchema,
 	authSchema,
+	permissionSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -117,6 +118,9 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_table_privilege('phebs_runtime','phebs.auth_session','SELECT')
    AND has_table_privilege('phebs_runtime','phebs.auth_setup','SELECT')
    AND EXISTS(SELECT FROM phebs.auth_setup WHERE singleton)
+   AND has_table_privilege('phebs_runtime','phebs.repo_permission','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.repo_permission','INSERT')
+   AND has_table_privilege('phebs_runtime','phebs.repo_permission','DELETE')
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i
    WHERE v.singleton AND i.singleton`, len(migrations)).Scan(&ok)

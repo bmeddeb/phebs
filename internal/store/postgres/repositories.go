@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"time"
 
@@ -133,6 +134,10 @@ func (s *Store) GetRepo(ctx context.Context, name string) (*store.Repo, error) {
 		return nil, err
 	}
 	r, err := scanRepo(s.pool.QueryRow(ctx, "SELECT "+repoColumns+" FROM phebs.repo r WHERE r.name=$1", name))
+	// HTTP uses the same error shape for a missing and a forbidden repo.
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, failure(ctx, fmt.Errorf("repo %q: %w", name, store.ErrNotFound))
+	}
 	if err != nil {
 		return nil, failure(ctx, err)
 	}

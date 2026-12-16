@@ -20903,6 +20903,15 @@ across reopen. Check digest storage, capabilities, last use, legacy rotation
 and revocation. Reject invalid or unbound MCP tokens and fail closed on
 storage errors. Keep credentials and session data out of diagnostics.
 
+**PHEBS-84 · Repository permissions.** Race readers with shrinking and
+concurrent grant replacements. Verify rollback after a failed insert and
+no stale grants after deletion and recreation. Run `make ci-postgres` on
+two private repositories with overlapping content and disjoint identities.
+Require the same counts, snippets, source and navigation results through
+HTTP and MCP on both stores. Recheck an active session and API key after
+revocation and discard partial results on authorization failure. See the
+[access matrix](../PLAN.md#phebs-84-repository-grants).
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

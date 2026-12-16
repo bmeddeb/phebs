@@ -14,12 +14,9 @@ type repoPermissionRec struct {
 	Identity string `json:"identity"`
 }
 
-// SetRepoPermissions replaces repo's edge set in one transaction
-// (the SetRepoConnections replace-set shape).
-func (s *Surreal) SetRepoPermissions(ctx context.Context, repo string, identities []string) error {
-	if repo == "" {
-		return fmt.Errorf("set repo permissions: empty repo name")
-	}
+// NormalizePermissionIdentities returns a sorted, unique copy of a host ACL.
+// Both stores use the same normalization before replacing a repository's grants.
+func NormalizePermissionIdentities(identities []string) []string {
 	cleaned := make([]string, 0, len(identities))
 	for _, id := range identities {
 		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
@@ -28,6 +25,16 @@ func (s *Surreal) SetRepoPermissions(ctx context.Context, repo string, identitie
 	}
 	slices.Sort(cleaned)
 	cleaned = slices.Compact(cleaned) // the unique pair index rejects duplicates
+	return cleaned
+}
+
+// SetRepoPermissions replaces repo's edge set in one transaction
+// (the SetRepoConnections replace-set shape).
+func (s *Surreal) SetRepoPermissions(ctx context.Context, repo string, identities []string) error {
+	if repo == "" {
+		return fmt.Errorf("set repo permissions: empty repo name")
+	}
+	cleaned := NormalizePermissionIdentities(identities)
 	_, err := storeQuery[any](ctx, s.accounting, s.db,
 		`BEGIN;
 DELETE repo_permission WHERE repo = $repo;
