@@ -3178,6 +3178,12 @@ not exist. Enable the block, then re-sync (or wait for the resync cadence)
 so edges exist before relying on them. MCP sessions run stateless so each
 request is evaluated as its own authenticated caller.
 
+Once a sync commits a revocation, the next permission check uses the new
+grants, including for existing sessions and API keys. If the local grant
+lookup fails, only public repositories and `always_visible` matches remain
+visible to non-administrators. Check the server log for `resolve permitted
+repos` if private results unexpectedly disappear.
+
 ### Audit log
 
 Every mutating action is appended to an audit trail in the local database

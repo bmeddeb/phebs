@@ -38,56 +38,57 @@ import (
 // newServeVisibility builds the permission-aware repository visibility
 // predicate (T10.3).
 func newServeVisibility(d *serveDeps) {
-	cfg := d.cfg
-	st := d.st
+	d.visibleFor = repositoryVisibility(d.cfg.Permissions, d.st)
+}
+
+func repositoryVisibility(perms *config.Permissions, st store.PermissionStore) func(context.Context) func(store.Repo) bool {
 	// T10.3: permission-aware visibility. Presence of the permissions block
 	// enables enforcement; the closure resolves one request's predicate (nil
 	// for administrators). Non-admins see public repos, repos their mapped
 	// code-host identities grant, and always_visible matches — resolution
 	// fails closed to public+always_visible on any error.
-	var visibleFor func(ctx context.Context) func(store.Repo) bool
-	if cfg.Permissions != nil {
-		perms := cfg.Permissions
-		idsByEmail := make(map[string][]string, len(perms.Users))
-		for email, ids := range perms.Users {
-			// same normalization pipeline as auth's NormalizedEmail, or a
-			// non-NFC Unicode config key would silently never match
-			key := strings.ToLower(norm.NFC.String(email))
-			for _, id := range ids {
-				idsByEmail[key] = append(idsByEmail[key], strings.ToLower(id))
+	if perms == nil {
+		return nil
+	}
+	idsByEmail := make(map[string][]string, len(perms.Users))
+	for email, ids := range perms.Users {
+		// same normalization pipeline as auth's NormalizedEmail, or a
+		// non-NFC Unicode config key would silently never match
+		key := strings.ToLower(norm.NFC.String(email))
+		for _, id := range ids {
+			idsByEmail[key] = append(idsByEmail[key], strings.ToLower(id))
+		}
+	}
+	alwaysVisible := func(name string) bool {
+		for _, pat := range perms.AlwaysVisible {
+			if ok, _ := path.Match(pat, name); ok {
+				return true
 			}
 		}
-		alwaysVisible := func(name string) bool {
-			for _, pat := range perms.AlwaysVisible {
-				if ok, _ := path.Match(pat, name); ok {
-					return true
-				}
-			}
-			return false
+		return false
+	}
+	return func(ctx context.Context) func(store.Repo) bool {
+		principal, ok := auth.PrincipalFromContext(ctx)
+		if ok && principal.IsAdmin {
+			return nil // administrators see everything
 		}
-		visibleFor = func(ctx context.Context) func(store.Repo) bool {
-			principal, ok := auth.PrincipalFromContext(ctx)
-			if ok && principal.IsAdmin {
-				return nil // administrators see everything
-			}
-			granted := map[string]bool{}
-			if ok && principal.User != nil {
-				if ids := idsByEmail[principal.User.NormalizedEmail]; len(ids) > 0 {
-					names, err := st.ListPermittedRepos(ctx, ids)
-					if err != nil {
-						log.Printf("resolve permitted repos: %v (failing closed)", err)
-					}
+		granted := map[string]bool{}
+		if ok && principal.User != nil && st != nil {
+			if ids := idsByEmail[principal.User.NormalizedEmail]; len(ids) > 0 {
+				names, err := st.ListPermittedRepos(ctx, ids)
+				if err != nil {
+					log.Printf("resolve permitted repos: %v (failing closed)", err)
+				} else {
 					for _, name := range names {
 						granted[name] = true
 					}
 				}
 			}
-			return func(r store.Repo) bool {
-				return r.IsPublic || granted[r.Name] || alwaysVisible(r.Name)
-			}
+		}
+		return func(r store.Repo) bool {
+			return r.IsPublic || granted[r.Name] || alwaysVisible(r.Name)
 		}
 	}
-	d.visibleFor = visibleFor
 }
 
 // openServeSearcher opens the zoekt searcher with generation pins and wires
