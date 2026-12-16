@@ -11,6 +11,7 @@ type evidenceContract interface {
 	store.EvidenceStore
 	ListJobs(context.Context, store.JobKind, store.JobStatus) ([]store.Job, error)
 	store.CandidateManifestPublicationStore
+	store.ResolverCatalogPublicationStore
 	store.CandidateControlOutcomeStore
 	store.EvidenceChunkAccountingStore
 	store.PartitionedEvidenceStore

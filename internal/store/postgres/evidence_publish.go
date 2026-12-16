@@ -60,16 +60,17 @@ func publicationRun(ctx context.Context, tx pgx.Tx, id string) (stagedRun, error
 	if r.Repo != repo || r.Commit != head || r.UnitDigest != unit {
 		return r, store.ErrConflict
 	}
-	if !r.PartitionSealed {
-		var current []byte
-		err = tx.QueryRow(ctx, `SELECT (SELECT payload FROM phebs.candidate_manifest WHERE repo=$1)
- FROM phebs.evidence_attempt WHERE run_id=$2 AND status='staged'`, repo, id).Scan(&current)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !bytes.Equal(current, r.binding)) {
-			return r, store.ErrConflict
-		}
-		if err != nil {
-			return r, evidenceError(ctx, err)
-		}
+	// A retained seal permits replay after the attempt is replaced, but
+	// republication still requires the exact original candidate bytes.
+	var current []byte
+	err = tx.QueryRow(ctx, `SELECT (SELECT payload FROM phebs.candidate_manifest WHERE repo=$1)
+ WHERE $3 OR EXISTS (SELECT FROM phebs.evidence_attempt WHERE run_id=$2 AND status='staged')`,
+		repo, id, r.PartitionSealed).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !bytes.Equal(current, r.binding)) {
+		return r, store.ErrConflict
+	}
+	if err != nil {
+		return r, evidenceError(ctx, err)
 	}
 	return r, nil
 }
@@ -142,7 +143,7 @@ func (s *Store) publishEvidence(ctx context.Context, id string, c store.Coverage
 		if err := evidenceExec(ctx, tx, "UPDATE phebs.evidence_attempt SET status='published' WHERE run_id=$1", id); err != nil {
 			return err
 		}
-		return evidenceChanged(ctx, tx, r.Repo, r.Domain, decl)
+		return evidenceChanged(ctx, tx, r.Repo, r.Domain, decl, o != nil)
 	})
 }
 
@@ -217,7 +218,7 @@ func (s *Store) RecordExtractionDomainOutcome(ctx context.Context, outcome store
 		if err := saveOutcome(ctx, tx, o); err != nil {
 			return err
 		}
-		return evidenceChanged(ctx, tx, scope.Repository, scope.Domain, store.ResolverCatalogDeclarationPublication{})
+		return evidenceChanged(ctx, tx, scope.Repository, scope.Domain, store.ResolverCatalogDeclarationPublication{}, false)
 	})
 }
 
@@ -253,7 +254,7 @@ func (s *Store) CandidateControlRepairNeeded(ctx context.Context, p store.Candid
 
 // Declaration authority changes in the same transaction as the run pointer.
 // An old catalog must never authenticate a new declaration under the same key.
-func evidenceChanged(ctx context.Context, tx pgx.Tx, repo, domain string, d store.ResolverCatalogDeclarationPublication) error {
+func evidenceChanged(ctx context.Context, tx pgx.Tx, repo, domain string, d store.ResolverCatalogDeclarationPublication, publishedOutcome bool) error {
 	if err := advanceEvidence(ctx, tx, repo); err != nil {
 		return err
 	}
@@ -273,7 +274,7 @@ func evidenceChanged(ctx context.Context, tx pgx.Tx, repo, domain string, d stor
 	if err != nil {
 		return err
 	}
-	changed := domain == "proto-contract" || domain == "thrift-contract"
+	changed := publishedOutcome && store.IsContractDomain(domain)
 	if catalog != nil {
 		for _, prev := range catalog.Declarations {
 			if prev.Domain == domain {
@@ -281,7 +282,7 @@ func evidenceChanged(ctx context.Context, tx pgx.Tx, repo, domain string, d stor
 			}
 		}
 	}
-	if changed && (d.RunID != "" || catalog != nil) {
+	if changed {
 		if _, err := catalogs.remove(ctx, tx, repo); err != nil {
 			return err
 		}
