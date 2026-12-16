@@ -222,8 +222,12 @@ func (s *Store) PublishCandidateManifest(ctx context.Context, p store.CandidateM
 			if err := retireEvidence(ctx, tx, p.Repository, false); err != nil {
 				return err
 			}
-			if err := evidenceExec(ctx, tx, `UPDATE phebs.evidence_run SET status='superseded'
- WHERE repo=$1 AND head=$2 AND unit=$3 AND status='published' AND candidate<>'' AND candidate<>$4`, p.Repository, p.HeadCommit, p.UnitDigest, p.ManifestDigest); err != nil {
+			if err := evidenceExec(ctx, tx, `WITH retired AS (
+ UPDATE phebs.evidence_run SET status='superseded'
+ WHERE repo=$1 AND head=$2 AND unit=$3 AND status='published' AND candidate<>'' AND candidate<>$4
+ RETURNING id
+ )
+ DELETE FROM phebs.evidence_attempt a USING retired r WHERE a.run_id=r.id`, p.Repository, p.HeadCommit, p.UnitDigest, p.ManifestDigest); err != nil {
 				return err
 			}
 			if revision == ^uint64(0) || (p.ControlRevision != 0 && p.ControlRevision != revision+1) {
