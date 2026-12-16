@@ -11,6 +11,16 @@ import (
 
 var _ AuditStore = (*Surreal)(nil)
 
+// The SDK encodes ordinary times as whole-second RFC3339. Use its binary
+// datetime for both event writes and cutoffs to preserve nanoseconds.
+// A zero CustomDateTime encodes as NONE, so keep the ordinary zero instant.
+func eventTime(t time.Time) any {
+	if t.IsZero() {
+		return t
+	}
+	return &models.CustomDateTime{Time: t.UTC()}
+}
+
 func auditEventID(id string) models.RecordID { return models.NewRecordID("audit_event", id) }
 
 type auditEventRec struct {
@@ -63,7 +73,7 @@ func (s *Surreal) AppendAuditEvent(ctx context.Context, event AuditEvent) error 
 			"rid": auditEventID(id), "action": event.Action, "target": event.Target,
 			"actor_id": event.ActorID, "actor_email": event.ActorEmail,
 			"api_key_id": event.APIKeyID, "auth_method": event.AuthMethod,
-			"source_ip": event.SourceIP, "status": event.Status, "created_at": createdAt,
+			"source_ip": event.SourceIP, "status": event.Status, "created_at": eventTime(createdAt),
 		}, storeWrite(1))
 	if err != nil {
 		return fmt.Errorf("append audit event: %w", err)
@@ -81,7 +91,7 @@ func (s *Surreal) ListAuditEvents(ctx context.Context, offset, limit int) ([]Aud
 		return nil, errors.New("audit listing needs offset >= 0 and limit > 0")
 	}
 	results, err := storeQuery[[]auditEventRec](ctx, s.accounting, s.db,
-		"SELECT * FROM audit_event ORDER BY created_at DESC LIMIT $limit START $offset",
+		"SELECT * FROM audit_event ORDER BY created_at DESC, id DESC LIMIT $limit START $offset",
 		map[string]any{"limit": limit, "offset": offset}, storeRead())
 	if err != nil {
 		return nil, fmt.Errorf("list audit events: %w", err)
@@ -113,7 +123,7 @@ func (s *Surreal) pruneByCreatedAt(ctx context.Context, table string, cutoff tim
 	}
 	results, err := storeQuery[[]counts](ctx, s.accounting, s.db,
 		"SELECT count() AS n FROM type::table($table) WHERE created_at <= $cutoff GROUP ALL",
-		map[string]any{"table": table, "cutoff": cutoff}, storeRead())
+		map[string]any{"table": table, "cutoff": eventTime(cutoff)}, storeRead())
 	if err != nil {
 		return 0, err
 	}
@@ -129,7 +139,7 @@ func (s *Surreal) pruneByCreatedAt(ctx context.Context, table string, cutoff tim
 	}
 	if _, err := storeQuery[any](ctx, s.accounting, s.db,
 		"DELETE type::table($table) WHERE created_at <= $cutoff RETURN NONE",
-		map[string]any{"table": table, "cutoff": cutoff}, storeUnsupported()); err != nil {
+		map[string]any{"table": table, "cutoff": eventTime(cutoff)}, storeUnsupported()); err != nil {
 		return 0, err
 	}
 	return n, nil

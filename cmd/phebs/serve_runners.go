@@ -58,23 +58,7 @@ func newServeAuth(d *serveDeps) error {
 	// T10.1: one audit recorder feeds the auth surface and the huma middleware.
 	// The actor comes from the request principal when the caller did not
 	// already resolve it; recording failures never fail the request.
-	auditRecord := func(ctx context.Context, event store.AuditEvent) {
-		if principal, ok := auth.PrincipalFromContext(ctx); ok {
-			if event.ActorID == "" && principal.User != nil {
-				event.ActorID, event.ActorEmail = principal.User.ID, principal.User.Email
-			}
-			if event.APIKeyID == "" {
-				event.APIKeyID = principal.APIKeyID
-			}
-			if event.AuthMethod == "" {
-				event.AuthMethod = principal.AuthMethod
-			}
-		}
-		// The action already completed; a client disconnect must not lose it.
-		if err := st.AppendAuditEvent(context.WithoutCancel(ctx), event); err != nil {
-			log.Printf("audit: %v", err)
-		}
-	}
+	auditRecord := auth.AuditRecorder(st)
 	d.auditRecord = auditRecord
 
 	authService, err := auth.New(ctx, auth.Options{Config: cfg.Auth, Store: st, Audit: auditRecord, Owners: owners})

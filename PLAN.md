@@ -22282,3 +22282,55 @@ uses that key for search, file reads and definitions.
 
 The matrix covers the isolated adapter and request handlers. Full PostgreSQL
 server startup remains PHEBS-93. SurrealDB remains the shipped default.
+
+### PHEBS-85 audit and usage history
+
+**2026-12-16.** Schema 9 stores the audit and usage fields independently
+of the current user, key and repository rows. Deletion of a parent must
+leave historical attribution intact. Grant the runtime role select, insert
+and delete for retention. Reject update and truncate privileges. A completed
+operation records one event synchronously when the existing handler calls
+its recorder. Failure is logged and does not change the response. Search
+records contain counts, duration, actor and key IDs and at most the first
+20 distinct repositories in result delivery order. They omit query text.
+
+Use a UTC second and nanosecond pair in PostgreSQL and the SDK's binary
+datetime in SurrealDB. Plain SDK time encoding lost fractional seconds.
+Previously stored whole seconds stay unchanged. Index each PostgreSQL
+table by timestamp and ID. Audit pages read both descending, so ties are
+stable on a fixed history. Concurrent inserts or pruning can still shift
+offsets. Deep pages may scan the offset plus the page size. Analytics reads
+both ascending, strictly after the lower bound. The dashboard includes
+midnight by subtracting one nanosecond and holds the selected events in
+memory for aggregation.
+
+Each PostgreSQL prune transaction verifies ownership and removes up to
+512 oldest rows at or before the cutoff. Release locks between batches.
+Only acknowledged commits count toward the result. After an interruption,
+repeat the same predicate against the remaining rows. No new worker, startup
+scan or persistent cursor is required.
+
+Redacted comparison from `make ci-postgres` on persisted stores. The HTTP
+fixture uses real sessions and named keys. The bearer fixture explicitly
+calls the shared recorders after MCP verification. Production read-only
+MCP calls still have no per-call audit action.
+
+| Fixture | SurrealKV | PostgreSQL |
+| --- | --- | --- |
+| Two users log in and create keys | Two 200 logins and two 201 creations | Same |
+| Admin session reindexes a missing repo | 404 with actor and target | Same |
+| Member key attempts reindex | 403 with actor and key ID, empty target | Same |
+| Member session and key search | Two events, only the latter has a key ID | Same |
+| Verified and invalid OIDC bearer | 200 with bound user, 401 without another event | Same |
+| Audit and analytics reads | Admin 200, member 403, anonymous 401 | Same |
+| Six rows after reopen, four tied | Each ID once at page sizes 1 through 4 | Same |
+| Two UTC days | One search each, mean 10 ms, b twice and a once | Same |
+| Both streams at cutoff ±1 ns | Five removed, one newer survivor, zero on retry | Same |
+
+`TestPostgresEventHTTP` and `TestPostgresEventBearer` check stored fields
+for credential and query leaks. `TestPostgresEventContract` checks ordering,
+windows and the repository cap. `TestPostgresEventRetention` upgrades schema
+8, prunes 512 of 1,025 rows per table and closes the store. After reopen it
+prunes the remaining 513 while a writer appends 12 fresh rows to each table.
+All 12 survive in each. These checks exercise the adapter and handlers.
+SurrealDB stays the default until the separate server integration work.

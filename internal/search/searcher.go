@@ -65,7 +65,7 @@ type wholeRepairRequest struct {
 const (
 	// usageRepoCap bounds the distinct repo names recorded per search, in
 	// result (relevance) order.
-	usageRepoCap = 20
+	usageRepoCap = store.UsageRepoLimit
 	// maxSearchWallTime is one query-wide budget, beginning before query
 	// compilation and focused publication validation/materialization.
 	maxSearchWallTime = 10 * time.Second

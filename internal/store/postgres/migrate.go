@@ -34,6 +34,7 @@ var migrations = []string{
 	projectionSchema,
 	authSchema,
 	permissionSchema,
+	eventSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -121,6 +122,14 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_table_privilege('phebs_runtime','phebs.repo_permission','SELECT')
    AND has_table_privilege('phebs_runtime','phebs.repo_permission','INSERT')
    AND has_table_privilege('phebs_runtime','phebs.repo_permission','DELETE')
+   AND has_table_privilege('phebs_runtime','phebs.audit_event','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.audit_event','INSERT')
+   AND has_table_privilege('phebs_runtime','phebs.audit_event','DELETE')
+   AND NOT has_table_privilege('phebs_runtime','phebs.audit_event','UPDATE,TRUNCATE')
+   AND has_table_privilege('phebs_runtime','phebs.usage_event','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.usage_event','INSERT')
+   AND has_table_privilege('phebs_runtime','phebs.usage_event','DELETE')
+   AND NOT has_table_privilege('phebs_runtime','phebs.usage_event','UPDATE,TRUNCATE')
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i
    WHERE v.singleton AND i.singleton`, len(migrations)).Scan(&ok)

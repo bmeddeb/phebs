@@ -3199,7 +3199,9 @@ prunes old events at boot and twice a day; `"0"` disables pruning. Webhook
 deliveries are not audited — they are machine traffic with no principal, and
 their effects are visible as jobs.
 
-The UI requests 50 events at a time. **Load more** advances by the raw received
+The UI requests 50 events at a time, newest first. Events with identical
+timestamps appear in descending ID order. Retention removes events at or
+before the cutoff. **Load more** advances by the raw received
 page length even when new arrivals shift a previously seen event into a later
 page. Overlaps are deduplicated; offset pagination can still skip rows deleted
 by retention during browsing. Reopen the page for a fresh first page.
@@ -3212,10 +3214,11 @@ repeated IDs within a page refuse with an alert rather than partial new rows.
 
 Every completed search (UI, API, SSE, and MCP alike — they share one search
 path) records a local `usage_event`: who searched, how long it took, and the
-repositories that appeared in results (capped at the 20 most relevant). The
-query text is deliberately **not** stored. Events never leave the machine and
-nothing phones home — a deliberate divergence from upstream's telemetry.
-The `#/analytics` dashboard and `GET /api/analytics` aggregate them on demand;
+first 20 distinct repositories in result delivery order. Streaming searches
+use arrival order. Phebs omits query text and sends no usage telemetry.
+Only administrators can read the `#/analytics` dashboard and
+`GET /api/analytics`. Both aggregate events on demand by UTC day.
+Retention removes events at or before the cutoff.
 `analytics.retention` (default 365 days, `"0"` forever) bounds growth.
 If the dashboard request fails, it shows an alert rather than zero or empty
 usage. One synthetic leading `Error:` prefix is removed, displayed detail is

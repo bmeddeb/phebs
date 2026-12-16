@@ -307,7 +307,7 @@ type AuditEvent struct {
 // not exposing update or single-row delete methods.
 type AuditStore interface {
 	AppendAuditEvent(ctx context.Context, event AuditEvent) error
-	// ListAuditEvents returns events newest-first.
+	// ListAuditEvents returns newest first, breaking timestamp ties by descending ID.
 	ListAuditEvents(ctx context.Context, offset, limit int) ([]AuditEvent, error)
 	// PruneAuditEvents deletes events created at or before cutoff (retention).
 	PruneAuditEvents(ctx context.Context, cutoff time.Time) (int, error)
@@ -331,7 +331,7 @@ type UsageEvent struct {
 // in the caller (single-node scale, see api.registerAnalytics).
 type AnalyticsStore interface {
 	RecordUsageEvent(ctx context.Context, event UsageEvent) error
-	// ListUsageEvents returns events created after since, oldest first.
+	// ListUsageEvents returns events after since, oldest first, then ascending ID.
 	ListUsageEvents(ctx context.Context, since time.Time) ([]UsageEvent, error)
 	PruneUsageEvents(ctx context.Context, cutoff time.Time) (int, error)
 }

@@ -133,17 +133,7 @@ func openServeSearcher(d *serveDeps) error {
 	d.runtimeScopedSearch = runtimeScopedSearch
 	// T10.2: one usage event per completed search (REST, SSE, and MCP all
 	// funnel through the searcher). Local only — phebs never phones home.
-	searcher.Usage = func(ctx context.Context, event store.UsageEvent) {
-		if principal, ok := auth.PrincipalFromContext(ctx); ok {
-			if principal.User != nil {
-				event.ActorID = principal.User.ID
-			}
-			event.APIKeyID = principal.APIKeyID
-		}
-		if err := st.RecordUsageEvent(context.WithoutCancel(ctx), event); err != nil {
-			log.Printf("usage event: %v", err)
-		}
-	}
+	searcher.Usage = auth.UsageRecorder(st)
 	searcher.Visible = d.visibleFor // T10.3: the per-user RepoSet pre-pass
 	codeNavigationOptions := codenav.Options{
 		DataDir: cfg.Server.DataDir,
