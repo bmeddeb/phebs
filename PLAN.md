@@ -22430,3 +22430,51 @@ one, candidate selection three, the claim statement four, the settlement
 lock and stale selection two each, and idle selection zero. No sequential
 scan appeared. These are per-statement fixture observations. They exclude
 index pages, network latency and separate owner and counter statements.
+
+### PHEBS-87 candidate manifests and resolver catalogs
+
+**2026-12-16.** Schema 11 keeps one candidate pointer per repository and
+one resolver pointer per candidate. The files stay under the existing
+artifact roots. Both stores use the same validators. PostgreSQL stores the
+canonical Go JSON bytes in `bytea` and verifies the key, fields and exact
+encoding on read. Reformatting, duplicate fields and unknown fields fail
+validation. The database pointer alone never authorizes a filesystem read.
+
+- Publish under the installation fence and a repository row lock. Check
+  deletion, head and unit before changing either pointer. A search-only
+  revision change preserves both. A new head, unit or typed-index designation
+  retires both in the index transaction. Deletion also cancels pending
+  candidate, extraction, resolver and caller jobs.
+- An exact retry preserves the timestamp and revision and repairs missing
+  jobs. Conflicting manifests for one scope or resolver generation fail.
+  Explicit candidate control repair advances once, even if content is
+  identical. Candidate replacement retires the resolver and its declaration
+  inputs. The replacement, evidence revision when content changes, pending
+  jobs and current job projections commit together.
+- The resolver checks the requested domains against independently published
+  declaration rows. The evidence writer in PHEBS-88 must replace them under
+  the same repository lock and invalidate dependent results. Until then,
+  only the integration fixture supplies nonempty declaration authority.
+  Caller publication follows in PHEBS-89 and server selection in PHEBS-93.
+- A marker remains until validation and database commit succeed. On either
+  store a recovered candidate matching the durable pointer replays its
+  revision unless a recorded outcome requires repair. PostgreSQL resolver
+  recovery compares the observed pointer including its timestamp before
+  queuing a forced job and clearing it in one transaction. A newer pointer
+  suppresses both operations and cleanup of its files.
+
+Steady-state resolver authority uses one snapshot of one repository, two
+pointers and at most 16 requested declarations. It opens no files. Writes
+serialize per repository and reuse the existing pending job keys. A retry
+may update those jobs and their projections. Startup lists current pointers
+in repository order. Offline restore clears at most 256 parent pointers per
+transaction without scheduling work.
+
+Run `make ci-postgres` to exercise the shared contract and recovery fixtures.
+`TestPostgresPublicationContract` covers lifecycle, stale inputs, projection
+successors and restore. `TestPostgresPublicationRecovery` uses a real Git
+mirror, interrupts the manifest rename and both sides of publication, then
+checks restart, missing files, corrupt bytes and stale work on both stores.
+`TestPostgresPublicationCommit` drops both PostgreSQL commit responses,
+compares canonical bytes, denies a downstream job insert to prove rollback,
+and races an old repair observation against a recreated catalog.

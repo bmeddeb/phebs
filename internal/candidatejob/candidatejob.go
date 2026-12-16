@@ -394,9 +394,16 @@ func (worker *Worker) handle(
 			); err == nil {
 				operation.report.FingerprintMS += candidateDurationMS(operation.timestamp().Sub(fingerprintStarted))
 				operation.report.Decision = "marker_recovery"
+				// A lost commit response can leave a marker over an already
+				// committed pointer. Strict validation above proved byte equality.
+				// Replay that revision unless a durable outcome still needs repair.
+				revision := persistedControlRevision
+				if repairNeeded {
+					revision = nextControlRevision(revision)
+				}
 				return worker.commitPublication(
 					ctx, repository, published.State(),
-					nextControlRevision(persistedControlRevision),
+					revision,
 					operation,
 				)
 			}

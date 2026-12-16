@@ -42,6 +42,7 @@ databases=(
   phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
   phebs_acl phebs_visibility
   phebs_events phebs_event_http phebs_event_prune phebs_event_bearer
+  phebs_publication phebs_pub_commit phebs_pub_recovery
   phebs_generation phebs_gen_runner phebs_gen_recovery
   phebs_gen_delete phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )

@@ -5041,6 +5041,18 @@ emitted citations rather than corpus completeness. The walkthrough adds no
 evidence pack, relationship/runtime-use claim, extraction accuracy, supported
 scale, migration/decommission conclusion, or release authority.
 
+### Candidate and resolver recovery
+
+A publication marker keeps candidate or resolver files unavailable until
+recovery verifies them and commits the matching database pointer. Leave
+the marker in place during restart. If a candidate commit succeeded before
+shutdown, recovery can reuse its revision. A damaged resolver manifest
+requires a forced replacement for that repository.
+
+The [PostgreSQL recovery tests](../../PLAN.md#phebs-87-candidate-manifests-and-resolver-catalogs)
+run on a disposable cluster through `make ci-postgres`. Server storage
+selection is unchanged.
+
 ### Generation scheduler boundary
 
 The PostgreSQL scheduler is available in the local integration fixture

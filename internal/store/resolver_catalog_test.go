@@ -169,7 +169,7 @@ func testResolverCatalogAcceptsExactPartitionedDeclarationSet(
 }
 
 func testResolverCatalogCandidateFirstPublicationFanout(
-	t *testing.T, s *store.Surreal,
+	t *testing.T, s publicationStore,
 ) {
 	ctx := context.Background()
 	repository := "github.com/acme/resolver-first-candidate"
@@ -543,7 +543,7 @@ func candidateCoverage(candidateManifestDigest string) store.CoverageManifest {
 func assertPendingResolverSuccessor(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s publicationStore,
 	repository string,
 	want bool,
 ) {
@@ -567,7 +567,7 @@ func assertPendingResolverSuccessor(
 func assertPendingResolverSuccessorForce(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s publicationStore,
 	repository string,
 	wantForce bool,
 ) {
@@ -586,7 +586,7 @@ func assertPendingResolverSuccessorForce(
 }
 
 func testResolverCatalogGuardedPublicationLifecycle(
-	t *testing.T, s *store.Surreal,
+	t *testing.T, s publicationStore,
 ) {
 	ctx := context.Background()
 	repository := "github.com/acme/resolver-store"
@@ -686,10 +686,16 @@ func testResolverCatalogGuardedPublicationLifecycle(
 	if err != nil || replaced.ControlRevision != 2 {
 		t.Fatalf("replacement = %+v, %v; want revision 2", replaced, err)
 	}
+	if err := s.PublishResolverCatalog(ctx, *first); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("obsolete resolver control = %v, want ErrConflict", err)
+	}
+	if current, err := s.ResolverCatalogPublicationCurrent(ctx, *replaced); err != nil || !current {
+		t.Fatalf("rejected retry disturbed the replacement: %v, %v", current, err)
+	}
 }
 
 func testResolverCatalogRetiredByCandidateAndRepoTransitions(
-	t *testing.T, s *store.Surreal,
+	t *testing.T, s publicationStore,
 ) {
 	ctx := context.Background()
 	repository := "github.com/acme/resolver-retire"
@@ -1021,7 +1027,7 @@ func testResolverCatalogAcceptsExactPublishedDeclarationSet(
 }
 
 func testResolverCatalogRestoreClearAndQueueKind(
-	t *testing.T, s *store.Surreal,
+	t *testing.T, s publicationStore,
 ) {
 	ctx := context.Background()
 	repository := "github.com/acme/resolver-clear"

@@ -135,21 +135,7 @@ func Reconcile(
 				return report, openErr
 			}
 		}
-		if !authorityCurrent {
-			if err := queueReplacement(ctx, st, pointer.Repository); err != nil {
-				return report, err
-			}
-			report.ReplacementsQueued++
-			if err := st.ClearResolverCatalogPublication(
-				ctx, pointer.Repository,
-			); err != nil {
-				return report, err
-			}
-			report.PointersCleared++
-			cleanup.remove(pointer.Repository)
-			continue
-		}
-		if !publishing && slices.Equal(
+		if authorityCurrent && !publishing && slices.Equal(
 			state.ResolverPacks, expectedPacks,
 		) {
 			if publication, openErr := Open(
@@ -162,13 +148,14 @@ func Reconcile(
 				return report, openErr
 			}
 		}
-		if err := queueReplacement(ctx, st, pointer.Repository); err != nil {
+		repaired, err := repairPublication(ctx, st, pointer)
+		if err != nil {
 			return report, err
+		}
+		if !repaired {
+			continue
 		}
 		report.ReplacementsQueued++
-		if err := st.ClearResolverCatalogPublication(ctx, pointer.Repository); err != nil {
-			return report, err
-		}
 		report.PointersCleared++
 		cleanup.remove(pointer.Repository)
 	}
@@ -343,6 +330,23 @@ func validateResolverPacks(packs []ResolverPack) error {
 		}
 	}
 	return nil
+}
+
+// When the store can compare and retire atomically, a stale filesystem
+// observation must neither queue work nor schedule deletion of newer files.
+func repairPublication(ctx context.Context, st ReconcileStore, pointer store.ResolverCatalogPublication) (bool, error) {
+	if atomic, ok := st.(interface {
+		RepairResolverCatalogPublication(context.Context, store.ResolverCatalogPublication) (bool, error)
+	}); ok {
+		return atomic.RepairResolverCatalogPublication(ctx, pointer)
+	}
+	if err := queueReplacement(ctx, st, pointer.Repository); err != nil {
+		return false, err
+	}
+	if err := st.ClearResolverCatalogPublication(ctx, pointer.Repository); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func queueReplacement(ctx context.Context, st ReconcileStore, repository string) error {

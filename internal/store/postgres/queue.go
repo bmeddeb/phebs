@@ -74,27 +74,33 @@ const mergePending = ` ON CONFLICT(kind,target) WHERE status='pending'
  DO UPDATE SET force=j.force OR excluded.force,not_before=NULL,recovery=''`
 
 func (s *Store) enqueue(ctx context.Context, kind store.JobKind, target string, force, merge bool) (*store.Job, error) {
-	sql := insertJob
-	if merge {
-		sql += mergePending
-	}
 	var job *store.Job
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockTarget(ctx, tx, kind, target); err != nil {
-			return err
-		}
-		now := time.Now()
 		var err error
-		job, err = scanJob(tx.QueryRow(ctx, sql+" RETURNING "+jobFields, kind, target, force, instant(&now)))
-		if err != nil {
-			return err
-		}
-		return project(ctx, tx, job)
+		job, err = enqueueTx(ctx, tx, kind, target, force, merge)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return job, nil
+}
+
+// Publication and its downstream jobs must share the same commit.
+func enqueueTx(ctx context.Context, tx pgx.Tx, kind store.JobKind, target string, force, merge bool) (*store.Job, error) {
+	sql := insertJob
+	if merge {
+		sql += mergePending
+	}
+	if err := lockTarget(ctx, tx, kind, target); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	job, err := scanJob(tx.QueryRow(ctx, sql+" RETURNING "+jobFields, kind, target, force, instant(&now)))
+	if err != nil {
+		return nil, err
+	}
+	return job, project(ctx, tx, job)
 }
 
 const readyCandidate = `SELECT id FROM phebs.job WHERE kind=$1 AND status='pending'

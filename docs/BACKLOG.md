@@ -20931,6 +20931,15 @@ writes and commit responses. Compare current generation, attempts, final
 counts, peak work and rows read against a long archive in the
 [scheduler results](../PLAN.md#phebs-86-generation-scheduling-and-recovery).
 
+**PHEBS-87 · Candidate manifests and resolver catalogs.** Compare exact
+canonical pointers across restart. Replay each publication and reject
+obsolete heads, analysis units and controls. Prove failed job writes roll
+back pointer replacement and invalidation together. Interrupt installation
+and database commit separately. Recover validated files, refuse stale or
+damaged artifacts and preserve newer results. Run the
+[publication fixtures](../PLAN.md#phebs-87-candidate-manifests-and-resolver-catalogs)
+with `make ci-postgres`.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
