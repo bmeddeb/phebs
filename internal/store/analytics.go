@@ -4,12 +4,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/surrealdb/surrealdb.go/pkg/models"
 )
 
 var _ AnalyticsStore = (*Surreal)(nil)
+
+// UsageRepoLimit is the maximum number of distinct repositories in one sample.
+const UsageRepoLimit = 20
+
+// BoundedRepos preserves delivery order and never edits the caller's slice.
+// Search already caps its collector. Enforce the same bound for direct writes.
+func (e UsageEvent) BoundedRepos() []string {
+	repos := make([]string, 0, min(len(e.Repos), UsageRepoLimit))
+	for _, name := range e.Repos {
+		if !slices.Contains(repos, name) {
+			repos = append(repos, name)
+			if len(repos) == UsageRepoLimit {
+				break
+			}
+		}
+	}
+	return repos
+}
 
 func usageEventID(id string) models.RecordID { return models.NewRecordID("usage_event", id) }
 
@@ -52,10 +71,7 @@ func (s *Surreal) RecordUsageEvent(ctx context.Context, event UsageEvent) error 
 	if createdAt.IsZero() {
 		createdAt = time.Now().UTC()
 	}
-	repos := event.Repos
-	if repos == nil {
-		repos = []string{}
-	}
+	repos := event.BoundedRepos()
 	results, err := storeQuery[[]usageEventRec](ctx, s.accounting, s.db,
 		`CREATE $rid SET kind = $kind, actor_id = $actor_id, api_key_id = $api_key_id,
             repos = $repos, match_count = $match_count, file_count = $file_count,
@@ -64,7 +80,7 @@ func (s *Surreal) RecordUsageEvent(ctx context.Context, event UsageEvent) error 
 			"rid": usageEventID(id), "kind": event.Kind, "actor_id": event.ActorID,
 			"api_key_id": event.APIKeyID, "repos": repos,
 			"match_count": event.MatchCount, "file_count": event.FileCount,
-			"duration_ms": event.DurationMS, "created_at": createdAt,
+			"duration_ms": event.DurationMS, "created_at": eventTime(createdAt),
 		}, storeWrite(1))
 	if err != nil {
 		return fmt.Errorf("record usage event: %w", err)
@@ -82,8 +98,8 @@ func (s *Surreal) RecordUsageEvent(ctx context.Context, event UsageEvent) error 
 // dashboard gets slow at real volume.
 func (s *Surreal) ListUsageEvents(ctx context.Context, since time.Time) ([]UsageEvent, error) {
 	results, err := storeQuery[[]usageEventRec](ctx, s.accounting, s.db,
-		"SELECT * FROM usage_event WHERE created_at > $since ORDER BY created_at ASC",
-		map[string]any{"since": since}, storeRead())
+		"SELECT * FROM usage_event WHERE created_at > $since ORDER BY created_at ASC, id ASC",
+		map[string]any{"since": eventTime(since)}, storeRead())
 	if err != nil {
 		return nil, fmt.Errorf("list usage events: %w", err)
 	}

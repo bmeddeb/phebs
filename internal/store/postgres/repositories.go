@@ -148,11 +148,11 @@ func (s *Store) ListRepos(ctx context.Context) ([]store.Repo, error) {
 	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
 		return nil, err
 	}
-	return readRows(ctx, s, "SELECT "+repoColumns+" FROM phebs.repo r ORDER BY r.name",
+	return readRows(ctx, s, errRepository, "SELECT "+repoColumns+" FROM phebs.repo r ORDER BY r.name",
 		func(row pgx.CollectableRow) (store.Repo, error) { return scanRepo(row) })
 }
 
-func readRows[T any](ctx context.Context, s *Store, query string, scan pgx.RowToFunc[T], args ...any) ([]T, error) {
+func readRows[T any](ctx context.Context, s *Store, operationErr error, query string, scan pgx.RowToFunc[T], args ...any) ([]T, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := s.Ready(ctx); err != nil {
@@ -160,11 +160,11 @@ func readRows[T any](ctx context.Context, s *Store, query string, scan pgx.RowTo
 	}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, failure(ctx, errRepository)
+		return nil, failure(ctx, operationErr)
 	}
 	out, err := pgx.CollectRows(rows, scan)
 	if err != nil {
-		return nil, failure(ctx, errRepository)
+		return nil, failure(ctx, operationErr)
 	}
 	// As in authRead, discard the entire result if ownership or the
 	// caller's context ended while the rows were being collected.
@@ -178,7 +178,7 @@ func readRows[T any](ctx context.Context, s *Store, query string, scan pgx.RowTo
 }
 
 func (s *Store) RepoStatuses(ctx context.Context) ([]store.RepoStatus, error) {
-	return readRows(ctx, s, "SELECT "+repoColumns+`,ARRAY(
+	return readRows(ctx, s, errRepository, "SELECT "+repoColumns+`,ARRAY(
   SELECT connection FROM phebs.repo_connection WHERE repo=r.name ORDER BY connection
   ),`+currentJobs+` FROM phebs.repo r ORDER BY r.name`, func(row pgx.CollectableRow) (store.RepoStatus, error) {
 		st := store.RepoStatus{LastIndexJobState: store.JobProjectionUnavailable,
@@ -347,5 +347,5 @@ func (s *Store) PruneConnections(ctx context.Context, keep []string) error {
 }
 
 func (s *Store) GetRepoConnections(ctx context.Context, repo string) ([]string, error) {
-	return readRows(ctx, s, "SELECT connection FROM phebs.repo_connection WHERE repo=$1 ORDER BY connection", pgx.RowTo[string], repo)
+	return readRows(ctx, s, errRepository, "SELECT connection FROM phebs.repo_connection WHERE repo=$1 ORDER BY connection", pgx.RowTo[string], repo)
 }

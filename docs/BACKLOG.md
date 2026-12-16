@@ -20912,6 +20912,14 @@ HTTP and MCP on both stores. Recheck an active session and API key after
 revocation and discard partial results on authorization failure. See the
 [access matrix](../PLAN.md#phebs-84-repository-grants).
 
+**PHEBS-85 · Audit and usage history.** Run `make ci-postgres` and compare
+session, API key and verified bearer attribution on both stores. Require
+admin-only reads, stable pages at tied times, exact UTC windows, aggregate
+parity and a 20-repository limit. Check that credentials and search text
+stay out of recorded events. Verify inclusive pruning, reopen after a
+committed batch and survival of concurrent fresh writes. See the
+[redacted comparison](../PLAN.md#phebs-85-audit-and-usage-history).
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

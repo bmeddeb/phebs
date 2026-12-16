@@ -41,6 +41,7 @@ databases=(
   phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake
   phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
   phebs_acl phebs_visibility
+  phebs_events phebs_event_http phebs_event_prune phebs_event_bearer
   phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )
 for db in "${databases[@]}"; do
@@ -69,7 +70,7 @@ fi
 # Keep authentication canaries out of server diagnostics, including the
 # malformed identity and expected email collisions at default log verbosity.
 if grep -Fiq -e 'collision-canary@example.org' -e 'private-marker' -e 'private-test-value' -e 'correct horse battery staple' \
-    -e 'client-secret' -e 'phebs_legacy-shaped.token' -e 'rotated-legacy-key' "$root/server.log"; then
+    -e 'NeverPersistThisSearch' -e 'integration-password' -e 'client-secret' -e 'phebs_legacy-shaped.token' -e 'rotated-legacy-key' "$root/server.log"; then
   echo "authentication fixture leaked to PostgreSQL diagnostics" >&2
   exit 1
 fi

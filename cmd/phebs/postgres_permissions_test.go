@@ -38,9 +38,11 @@ import (
 	reposync "github.com/bmeddeb/phebs/internal/sync"
 )
 
-type permissionBackend interface {
+type requestBackend interface {
 	store.Store
 	store.AuthStore
+	store.AuditStore
+	store.AnalyticsStore
 	store.PermissionStore
 }
 
@@ -51,7 +53,7 @@ func requireACL(t *testing.T, err error) {
 	}
 }
 
-func permissionDB(t *testing.T, backend, dir string) permissionBackend {
+func requestDB(t *testing.T, backend, dir, database string) requestBackend {
 	t.Helper()
 	ctx := t.Context()
 	if backend == "surrealkv" {
@@ -62,7 +64,7 @@ func permissionDB(t *testing.T, backend, dir string) permissionBackend {
 	port, err := strconv.ParseUint(os.Getenv("PHEBS_TEST_PORT"), 10, 16)
 	requireACL(t, err)
 	cfg := config.Storage{Backend: backend, Postgres: &config.Postgres{
-		Host: os.Getenv("PHEBS_TEST_SOCKET"), Database: "phebs_visibility", Port: uint16(port), MaxConns: 4,
+		Host: os.Getenv("PHEBS_TEST_SOCKET"), Database: database, Port: uint16(port), MaxConns: 4,
 	}}
 	requireACL(t, postgres.Migrate(ctx, cfg))
 	db, err := postgres.Open(ctx, cfg, dir)
@@ -99,7 +101,7 @@ func permissionOrigin(t *testing.T, marker string) string {
 	return "file://" + dir
 }
 
-func indexPermissionRepo(t *testing.T, db permissionBackend, dir, name, origin string) {
+func indexPermissionRepo(t *testing.T, db requestBackend, dir, name, origin string) {
 	t.Helper()
 	ctx := t.Context()
 	requireACL(t, reposync.Mirror(ctx, origin, reposync.RepoDir(dir, name)))
@@ -136,7 +138,7 @@ type permissionClient struct {
 	mcp     *sdk.ClientSession
 }
 
-func loginPermissionClient(t *testing.T, base, email string) permissionClient {
+func loginWithKey(t *testing.T, base, email string) (browserClient, keyClient *http.Client, csrf string) {
 	t.Helper()
 	jar, err := cookiejar.New(nil)
 	requireACL(t, err)
@@ -155,6 +157,12 @@ func loginPermissionClient(t *testing.T, base, email string) permissionClient {
 		t.Fatal("missing key")
 	}
 	client := &http.Client{Transport: mcpBearerTransport{token: key.Token}}
+	return browser, client, session.CSRF
+}
+
+func loginPermissionClient(t *testing.T, base, email string) permissionClient {
+	t.Helper()
+	browser, client, _ := loginWithKey(t, base, email)
 	mcpClient := sdk.NewClient(&sdk.Implementation{Name: "permissions", Version: "1"}, nil)
 	conn, err := mcpClient.Connect(t.Context(), &sdk.StreamableClientTransport{
 		Endpoint: base + "/api/mcp", HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true,
@@ -272,7 +280,7 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			dir := t.TempDir()
 			ctx := t.Context()
-			db := permissionDB(t, backend, dir)
+			db := requestDB(t, backend, dir, "phebs_visibility")
 			t.Cleanup(func() { requireACL(t, db.Close(context.Background())) })
 			indexPermissionRepo(t, db, dir, alpha, originA)
 			indexPermissionRepo(t, db, dir, beta, originB)

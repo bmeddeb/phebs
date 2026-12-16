@@ -79,6 +79,6 @@ func (s *Store) ListPermittedRepos(ctx context.Context, identities []string) ([]
 	for i, id := range identities {
 		keys[i] = strings.ToLower(id)
 	}
-	return readRows(ctx, s, `SELECT DISTINCT repo FROM phebs.repo_permission
+	return readRows(ctx, s, errRepository, `SELECT DISTINCT repo FROM phebs.repo_permission
 		WHERE identity = ANY($1::text[]) ORDER BY repo`, pgx.RowTo[string], keys)
 }
