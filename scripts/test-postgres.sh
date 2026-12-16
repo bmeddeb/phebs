@@ -42,6 +42,12 @@ databases=(
   phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
   phebs_acl phebs_visibility
   phebs_events phebs_event_http phebs_event_prune phebs_event_bearer
+  phebs_evidence phebs_replay phebs_ev_reverse
+  phebs_ev_merge phebs_ev_atom phebs_ev_staged phebs_ev_pin
+  phebs_ev_batch phebs_ev_guard phebs_ev_race phebs_ev_delete
+  phebs_ev_sweep phebs_ev_replacement phebs_ev_stale phebs_ev_occurrence
+  phebs_ev_lifecycle phebs_ev_downgrade phebs_ev_retired phebs_ev_repair
+
   phebs_publication phebs_pub_commit phebs_pub_recovery
   phebs_generation phebs_gen_runner phebs_gen_recovery
   phebs_gen_delete phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
@@ -62,7 +68,7 @@ ALTER DATABASE phebs_first SET default_transaction_isolation = 'serializable';
 ALTER DATABASE phebs_oidc SET default_transaction_isolation = 'serializable';
 SQL
 go test -race -p 1 -tags postgresintegration -count=1 -timeout=2m -v \
-  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store ./internal/auth ./cmd/phebs
+  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store ./internal/extractionpublication ./internal/auth ./cmd/phebs
 # The deliberately duplicated, synthetic key digest must appear in DETAIL.
 # An empty log or a switch back to terse logging would mask real regressions.
 if ! grep -Fq 'duplicate-fixture-digest' "$root/server.log"; then

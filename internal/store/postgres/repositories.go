@@ -339,6 +339,9 @@ func (s *Store) DeleteRepo(ctx context.Context, name string) error {
 		if _, err := tx.Exec(ctx, "SELECT name FROM phebs.repo WHERE name=$1 FOR NO KEY UPDATE", name); err != nil {
 			return err
 		}
+		if err := retireEvidence(ctx, tx, name, true); err != nil {
+			return err
+		}
 		now := time.Now()
 		if _, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled', error='repository deleting',
  finished_at=$2,not_before=NULL WHERE target=$1 AND status='pending' AND kind IN ($3,$4,$5,$6)`,

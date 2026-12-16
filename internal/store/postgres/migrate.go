@@ -37,6 +37,7 @@ var migrations = []string{
 	eventSchema,
 	generationSchema,
 	publicationSchema,
+	evidenceSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -144,6 +145,16 @@ func checkSchema(ctx context.Context, q querier) error {
         OR NOT has_table_privilege('phebs_runtime',name,'INSERT')
         OR NOT has_table_privilege('phebs_runtime',name,'DELETE')
         OR has_table_privilege('phebs_runtime',name,'UPDATE,TRUNCATE'))
+   AND NOT EXISTS (
+     SELECT FROM (VALUES ('phebs.evidence_run',true),('phebs.evidence_assertion',true),
+       ('phebs.evidence_attempt',true),('phebs.evidence_outcome',true),('phebs.evidence_root',true),
+       ('phebs.evidence_atom',false),('phebs.evidence_occurrence',false),('phebs.evidence_chunk',false),
+       ('phebs.evidence_pin',false)) t(name,mutable)
+     WHERE NOT has_table_privilege('phebs_runtime',name,'SELECT')
+        OR NOT has_table_privilege('phebs_runtime',name,'INSERT')
+        OR NOT has_table_privilege('phebs_runtime',name,'DELETE')
+        OR has_table_privilege('phebs_runtime',name,'UPDATE') <> mutable
+        OR has_table_privilege('phebs_runtime',name,'TRUNCATE'))
    AND to_regclass('phebs.generation_current') IS NOT NULL
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i

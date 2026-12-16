@@ -143,7 +143,12 @@ func (t publicationTable[T]) clearAll(ctx context.Context, s *Store) error {
 	for {
 		var count int64
 		err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			tag, err := tx.Exec(ctx, "DELETE FROM "+t.table+" WHERE repo IN (SELECT repo FROM "+t.table+" ORDER BY repo LIMIT 256)")
+			query := "DELETE FROM " + t.table + " WHERE repo IN (SELECT repo FROM " + t.table + " ORDER BY repo LIMIT 256)"
+			if t.table == candidates.table {
+				// A restored pointer must never inherit a pre-restore outcome.
+				query = "WITH retired AS (" + query + " RETURNING repo), cleared AS (DELETE FROM phebs.evidence_outcome WHERE repo IN (SELECT repo FROM retired)) SELECT repo FROM retired"
+			}
+			tag, err := tx.Exec(ctx, query)
 			if err != nil {
 				return failure(ctx, errPublication)
 			}
@@ -214,6 +219,13 @@ func (s *Store) PublishCandidateManifest(ctx context.Context, p store.CandidateM
 		// next revision repairs the controls of an otherwise identical pointer.
 		replace := !same || (p.ControlRevision != 0 && p.ControlRevision != revision)
 		if replace {
+			if err := retireEvidence(ctx, tx, p.Repository, false); err != nil {
+				return err
+			}
+			if err := evidenceExec(ctx, tx, `UPDATE phebs.evidence_run SET status='superseded'
+ WHERE repo=$1 AND head=$2 AND unit=$3 AND status='published' AND candidate<>'' AND candidate<>$4`, p.Repository, p.HeadCommit, p.UnitDigest, p.ManifestDigest); err != nil {
+				return err
+			}
 			if revision == ^uint64(0) || (p.ControlRevision != 0 && p.ControlRevision != revision+1) {
 				return store.ErrConflict
 			}
@@ -266,6 +278,9 @@ func (s *Store) ClearCandidateManifestPublication(ctx context.Context, repo stri
 // An index transition already advances the evidence revision. A standalone
 // clear advances it only if a candidate actually existed.
 func retireCandidate(ctx context.Context, tx pgx.Tx, repo string, standalone bool) error {
+	if err := retireEvidence(ctx, tx, repo, false); err != nil {
+		return err
+	}
 	retired, err := catalogs.remove(ctx, tx, repo)
 	if err != nil {
 		return err

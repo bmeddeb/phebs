@@ -5053,6 +5053,16 @@ The [PostgreSQL recovery tests](../../PLAN.md#phebs-87-candidate-manifests-and-r
 run on a disposable cluster through `make ci-postgres`. Server storage
 selection is unchanged.
 
+### Evidence replay after an interruption
+
+The [evidence replay fixture](../../PLAN.md#phebs-88-evidence-staging-and-partition-replay)
+in `make ci-postgres` reopens staged and sealed runs. A matching chunk
+receipt allows an exact retry. A mismatched receipt or changed candidate
+requires a fresh extraction. Leave the prior publication and its pins in
+place until replacement succeeds. Missing or corrupt optional replay files
+cause extraction to rebuild affected partitions. A terminal refusal retains
+its diagnostic reason and supplies no Atlas declarations.
+
 ### Generation scheduler boundary
 
 The PostgreSQL scheduler is available in the local integration fixture

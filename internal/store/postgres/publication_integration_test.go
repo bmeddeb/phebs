@@ -30,6 +30,10 @@ func TestPostgresPublicationCommit(t *testing.T) {
 	if db, err := openPool(ctx, cfg); db != nil || !errors.Is(err, errSchema) {
 		t.Fatal("accepted schema without publication tables")
 	}
+	check(migrate(ctx, cfg, migrations[:11]))
+	if db, err := openPool(ctx, cfg); db != nil || !errors.Is(err, errSchema) {
+		t.Fatal("accepted schema without evidence tables")
+	}
 	check(Migrate(ctx, cfg))
 	config, err := poolConfig(cfg, migrator)
 	check(err)
@@ -71,9 +75,12 @@ func TestPostgresPublicationCommit(t *testing.T) {
 		}
 	}
 	assertBytes("candidate_manifest", p)
-	// Independent evidence fixture. The catalog cannot create its own authority.
+	// Only a committed extraction can supply declaration authority.
+	scope := store.ExtractionScope{Repository: repo, Commit: head, Domain: "proto-contract"}
+	run, err := db.BeginPartitionedExtractionRun(ctx, scope, "1", digest("3"), p.ManifestDigest, "", store.PartitionedExtractionRunLimits{Facts: 1, Rows: 2, References: 1})
+	check(err)
 	d := resolvercatalog.DeclarationPublication{
-		Domain: "proto-contract", RunID: "published",
+		Domain: scope.Domain, RunID: run.ID,
 		AuthoritySchema: store.PartitionedExtractionDomainSchema,
 		PlanDigest:      digest("3"), RootDigest: digest("4"), GenerationDigest: digest("4"),
 	}
@@ -91,9 +98,21 @@ func TestPostgresPublicationCommit(t *testing.T) {
 	if err := db.PublishResolverCatalog(ctx, catalog); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("self-authorized declaration: %v", err)
 	}
-	raw, err := json.Marshal(catalog.Declarations[0])
-	check(err)
-	exec("INSERT INTO phebs.resolver_declaration VALUES($1,$2,$3)", repo, d.Domain, raw)
+	root := store.PartitionedExtractionDomain{Schema: d.AuthoritySchema, Repository: repo, Domain: d.Domain, RunID: d.RunID, PlanDigest: d.PlanDigest, RootDigest: d.RootDigest, CandidateDigest: p.ManifestDigest, SourceDigest: digest("7"), ObservationDigest: digest("8"), Plan: "{}", Root: "{}"}
+	// The seal, root and resolver input must all roll back together.
+	exec("REVOKE INSERT ON phebs.resolver_declaration FROM phebs_runtime")
+	if err := db.PublishPartitionedExtractionDomain(ctx, root); err == nil {
+		t.Fatal("published without declaration")
+	}
+	exec("GRANT INSERT ON phebs.resolver_declaration TO phebs_runtime")
+	if _, err := db.GetPartitionedExtractionDomain(ctx, repo, d.Domain); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("root after rollback: %v", err)
+	}
+	if _, _, err := db.GetPartitionedExtractionReplayRoot(ctx, repo, d.Domain, d.RunID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("seal after rollback: %v", err)
+	}
+	check(db.PublishPartitionedExtractionDomain(ctx, root))
+	assertBytes("resolver_declaration", catalog.Declarations[0])
 	armed = interceptCommit(t, db)
 	armed.Store(true)
 	if err := db.PublishResolverCatalog(ctx, catalog); err == nil || armed.Load() {

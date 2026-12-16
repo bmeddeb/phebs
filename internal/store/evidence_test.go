@@ -50,7 +50,11 @@ func testEvidenceBatch(repo, commit, object string) ([]store.EvidenceAtom, []sto
 }
 
 func TestEvidenceMergesMultipleAtomsForOneSemanticAssertion(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidenceMergesMultipleAtomsForOneSemanticAssertion(t, newTestStore(t))
+}
+
+func checkEvidenceMergesMultipleAtomsForOneSemanticAssertion(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	cases := []struct {
 		name          string
@@ -119,7 +123,7 @@ func TestEvidenceMergesMultipleAtomsForOneSemanticAssertion(t *testing.T) {
 	}
 }
 
-func seedEvidenceRepo(t *testing.T, s *store.Surreal, repo, commit string) {
+func seedEvidenceRepo(t *testing.T, s store.Store, repo, commit string) {
 	t.Helper()
 	ctx := context.Background()
 	if err := s.UpsertRepo(ctx, store.Repo{Name: repo, CloneURL: "https://example.com/repo.git"}); err != nil {
@@ -133,7 +137,11 @@ func seedEvidenceRepo(t *testing.T, s *store.Surreal, repo, commit string) {
 // AC: identical blob vendored in two repos yields ONE atom and TWO
 // associations with independent visibility scopes.
 func TestEvidenceAtomDedupAcrossRepos(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidenceAtomDedupAcrossRepos(t, newTestStore(t))
+}
+
+func checkEvidenceAtomDedupAcrossRepos(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 
 	atom := testAtom("sha256:blob1", "proto-rpc-v1", "DECLARES_OPERATION|demo.Svc/Get")
@@ -185,6 +193,11 @@ func TestEvidenceAtomDedupAcrossRepos(t *testing.T) {
 		}
 	}
 
+	for _, pair := range [][2]*store.ExtractionRun{{runA, runB}, {runB, runA}} {
+		if value, err := s.ResolveEvidence(ctx, pair[0].Repo, pair[1].ID, atom.ID); value != nil || !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("shared atom crossed repository: %+v, %v", value, err)
+		}
+	}
 	// One shared atom: sweep neither repo, then supersede repo A's run and
 	// sweep — the atom must survive because repo B still references it.
 	run2, err := beginExtractionRun(s, ctx, "github.com/a/one", "c0ffee", "proto-contract", "0.1.0")
@@ -219,7 +232,11 @@ func TestEvidenceAtomDedupAcrossRepos(t *testing.T) {
 // AC: a staged (or killed-mid-run) extraction never publishes a partial
 // replacement set — readers keep seeing the previous published facts.
 func TestEvidenceStagedRunsInvisibleAndAtomicPublish(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidenceStagedRunsInvisibleAndAtomicPublish(t, newTestStore(t))
+}
+
+func checkEvidenceStagedRunsInvisibleAndAtomicPublish(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo := "github.com/x/y"
 	seedEvidenceRepo(t, s, repo, "aaaa")
@@ -325,7 +342,11 @@ func TestEvidenceStagedRunsInvisibleAndAtomicPublish(t *testing.T) {
 // AC: proof-aware retention — a pinned superseded run survives sweeps with
 // all its evidence; unpinning is not offered (pins are durable by design).
 func TestEvidencePinBlocksSweep(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidencePinBlocksSweep(t, newTestStore(t))
+}
+
+func checkEvidencePinBlocksSweep(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo := "github.com/p/q"
 	seedEvidenceRepo(t, s, repo, "aaaa")
@@ -374,7 +395,11 @@ func TestEvidencePinBlocksSweep(t *testing.T) {
 }
 
 func TestEvidenceBatchValidationIdempotencyAndResolution(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidenceBatchValidationIdempotencyAndResolution(t, newTestStore(t))
+}
+
+func checkEvidenceBatchValidationIdempotencyAndResolution(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo, commit := "github.com/secure/repo", "aaaa"
 	seedEvidenceRepo(t, s, repo, commit)
@@ -573,7 +598,11 @@ func TestEvidenceBatchValidationIdempotencyAndResolution(t *testing.T) {
 }
 
 func TestEvidencePublishGuardsRepositoryRevisionAndDeletion(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidencePublishGuardsRepositoryRevisionAndDeletion(t, newTestStore(t))
+}
+
+func checkEvidencePublishGuardsRepositoryRevisionAndDeletion(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo := "github.com/guarded/repo"
 	seedEvidenceRepo(t, s, repo, "aaaa")
@@ -623,7 +652,11 @@ func TestEvidencePublishGuardsRepositoryRevisionAndDeletion(t *testing.T) {
 }
 
 func TestEvidenceConcurrentPublishLeavesOneVisibleRun(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidenceConcurrentPublishLeavesOneVisibleRun(t, newTestStore(t))
+}
+
+func checkEvidenceConcurrentPublishLeavesOneVisibleRun(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo, commit := "github.com/concurrent/repo", "aaaa"
 	seedEvidenceRepo(t, s, repo, commit)
@@ -676,7 +709,11 @@ func TestEvidenceConcurrentPublishLeavesOneVisibleRun(t *testing.T) {
 }
 
 func TestEvidenceDeleteRetiresRunsAndPreservesPins(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidenceDeleteRetiresRunsAndPreservesPins(t, newTestStore(t))
+}
+
+func checkEvidenceDeleteRetiresRunsAndPreservesPins(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo, commit := "github.com/delete/repo", "aaaa"
 	seedEvidenceRepo(t, s, repo, commit)
@@ -728,7 +765,11 @@ func TestEvidenceDeleteRetiresRunsAndPreservesPins(t *testing.T) {
 }
 
 func TestEvidenceAbortAndSweepAreBounded(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidenceAbortAndSweepAreBounded(t, newTestStore(t))
+}
+
+func checkEvidenceAbortAndSweepAreBounded(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	const runs = 3
 	for i := range runs {
@@ -763,7 +804,11 @@ func TestEvidenceAbortAndSweepAreBounded(t *testing.T) {
 }
 
 func TestExtractionAttemptSurvivesFailedReplacementSweep(t *testing.T) {
-	s := newTestStore(t)
+	checkExtractionAttemptSurvivesFailedReplacementSweep(t, newTestStore(t))
+}
+
+func checkExtractionAttemptSurvivesFailedReplacementSweep(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo, commit, domain := "github.com/attempt/repo", "aaaaaaaa", "proto-contract"
 	seedEvidenceRepo(t, s, repo, commit)
@@ -811,7 +856,11 @@ func TestExtractionAttemptSurvivesFailedReplacementSweep(t *testing.T) {
 }
 
 func TestExtractionAttemptMarksSweptStagedRunAborted(t *testing.T) {
-	s := newTestStore(t)
+	checkExtractionAttemptMarksSweptStagedRunAborted(t, newTestStore(t))
+}
+
+func checkExtractionAttemptMarksSweptStagedRunAborted(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo, commit, domain := "github.com/attempt/killed", "aaaaaaaa", "proto-contract"
 	seedEvidenceRepo(t, s, repo, commit)
@@ -902,7 +951,11 @@ func TestEvidenceSchemaReopenPreservesCurrentPublication(t *testing.T) {
 }
 
 func TestEvidenceOccurrenceResolutionBoundary(t *testing.T) {
-	s := newTestStore(t)
+	checkEvidenceOccurrenceResolutionBoundary(t, newTestStore(t))
+}
+
+func checkEvidenceOccurrenceResolutionBoundary(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo, commit := "github.com/occurrences/repo", "aaaa"
 	seedEvidenceRepo(t, s, repo, commit)

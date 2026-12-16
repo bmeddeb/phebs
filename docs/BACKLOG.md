@@ -20940,6 +20940,15 @@ damaged artifacts and preserve newer results. Run the
 [publication fixtures](../PLAN.md#phebs-87-candidate-manifests-and-resolver-catalogs)
 with `make ci-postgres`.
 
+**PHEBS-88 · Evidence staging and partition replay.** Check concurrent
+exact retries, conflicting content, incomplete references and physical
+counts before publication. Race publishers and preserve the previous
+result on invalid totals or stale authority. Reopen during staging and
+after partial refusal and replacement. Compare Atlas claims, citations
+and refusal reasons on both stores. Resolve a shared atom only through
+the requested repository and run. Exercise A to B to A reuse with the
+[replay fixture](../PLAN.md#phebs-88-evidence-staging-and-partition-replay).
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

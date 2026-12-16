@@ -163,6 +163,11 @@ func partitionedCatalogSource(
 	if err != nil {
 		return catalogSource{}, err
 	}
+	// A refusal retains attribution and accounting, but its staged facts
+	// are incomplete and must never be served as a declaration set.
+	if root.Disposition == "terminal_refusal" || root.Disposition == "retryable" {
+		return catalogSource{}, store.ErrNotFound
+	}
 	unit := ""
 	if repo.IndexedAnalysisUnit != nil {
 		unit = repo.IndexedAnalysisUnit.Digest

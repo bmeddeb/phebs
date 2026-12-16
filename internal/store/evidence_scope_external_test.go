@@ -6,8 +6,20 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
+type evidenceContract interface {
+	store.Store
+	store.EvidenceStore
+	ListJobs(context.Context, store.JobKind, store.JobStatus) ([]store.Job, error)
+	store.CandidateManifestPublicationStore
+	store.CandidateControlOutcomeStore
+	store.EvidenceChunkAccountingStore
+	store.PartitionedEvidenceStore
+	store.PartitionedExtractionRunStore
+	ReleaseOneUnrootedPartitionRun(context.Context) (bool, error)
+}
+
 func beginExtractionRun(
-	s *store.Surreal,
+	s evidenceContract,
 	ctx context.Context,
 	repo, commit, domain, extractor string,
 ) (*store.ExtractionRun, error) {
@@ -20,7 +32,7 @@ func beginExtractionRun(
 
 func currentExtractionScope(
 	ctx context.Context,
-	s *store.Surreal,
+	s evidenceContract,
 	repo, domain string,
 ) (store.ExtractionScope, error) {
 	stored, err := s.GetRepo(ctx, repo)
@@ -39,7 +51,7 @@ func currentExtractionScope(
 }
 
 func latestPublishedRun(
-	s *store.Surreal,
+	s evidenceContract,
 	ctx context.Context,
 	repo, domain string,
 ) (*store.ExtractionRun, error) {
@@ -51,7 +63,7 @@ func latestPublishedRun(
 }
 
 func latestExtractionAttempt(
-	s *store.Surreal,
+	s evidenceContract,
 	ctx context.Context,
 	repo, domain string,
 ) (*store.ExtractionAttempt, error) {
