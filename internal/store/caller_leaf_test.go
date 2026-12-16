@@ -67,7 +67,11 @@ func callerReceipt(
 }
 
 func TestCallerLeafStoreLifecycle(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerLeafStoreLifecycle(t, newTestStore(t))
+}
+
+func checkCallerLeafStoreLifecycle(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "github.com/acme/caller-leaf-store"
 	commit := candidateCommit('1')
@@ -285,7 +289,11 @@ func TestCallerLeafStoreLifecycle(t *testing.T) {
 }
 
 func TestCompactCallerCoverageStoreAndPublicationLifecycle(t *testing.T) {
-	s := newTestStore(t)
+	checkCompactCallerCoverageStoreAndPublicationLifecycle(t, newTestStore(t))
+}
+
+func checkCompactCallerCoverageStoreAndPublicationLifecycle(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := t.Context()
 	repository := "github.com/acme/caller-compact-coverage"
 	commit := candidateCommit('1')
@@ -415,7 +423,11 @@ func TestCallerLeafIdentityDigestsIgnoreCachedValues(t *testing.T) {
 }
 
 func TestResolverCatalogPublicationCallerLeafFanout(t *testing.T) {
-	s := newTestStore(t)
+	checkResolverCatalogPublicationCallerLeafFanout(t, newTestStore(t))
+}
+
+func checkResolverCatalogPublicationCallerLeafFanout(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "github.com/acme/caller-leaf-fanout"
 	commit := candidateCommit('1')
@@ -478,7 +490,7 @@ func TestResolverCatalogPublicationCallerLeafFanout(t *testing.T) {
 func assertPendingCallerLeafSuccessor(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s callerContract,
 	repository string,
 	wantForce bool,
 ) {

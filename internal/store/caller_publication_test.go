@@ -23,6 +23,15 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
+type callerContract interface {
+	publicationStore
+	store.EvidenceStore
+	store.CallerLeafStore
+	store.CallerGenerationPublicationStore
+	ListCallerPublicationRepositoriesPage(context.Context, string, int) ([]string, error)
+	CallerPublicationRepositoryEligible(context.Context, string) (bool, error)
+}
+
 type callerPublicationFixture struct {
 	repository  string
 	commit      string
@@ -33,7 +42,7 @@ type callerPublicationFixture struct {
 
 func newCallerPublicationFixture(
 	t *testing.T,
-	s *store.Surreal,
+	s callerContract,
 	repository string,
 ) callerPublicationFixture {
 	t.Helper()
@@ -68,7 +77,7 @@ func newCallerPublicationFixture(
 
 func finishCallerPublicationFixture(
 	t *testing.T,
-	s *store.Surreal,
+	s callerContract,
 	repository,
 	commit string,
 	candidate *store.CandidateManifestPublication,
@@ -81,7 +90,7 @@ func finishCallerPublicationFixture(
 
 func finishCallerPublicationFixtureWithUpstream(
 	t *testing.T,
-	s *store.Surreal,
+	s callerContract,
 	repository,
 	commit string,
 	candidate *store.CandidateManifestPublication,
@@ -234,7 +243,7 @@ func callerPublicationV1Upstream(
 
 func newCallerPublicationFixtureWithDeclaration(
 	t *testing.T,
-	s *store.Surreal,
+	s callerContract,
 	repository,
 	domain string,
 ) callerPublicationFixture {
@@ -307,7 +316,11 @@ func newCallerPublicationFixtureWithDeclaration(
 }
 
 func TestCallerGenerationPublicationRevisionLifecycle(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerGenerationPublicationRevisionLifecycle(t, newTestStore(t))
+}
+
+func checkCallerGenerationPublicationRevisionLifecycle(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	fixture := newCallerPublicationFixture(
 		t, s, "github.com/acme/caller-publication-revision",
@@ -430,7 +443,11 @@ func TestCallerGenerationPublicationRevisionLifecycle(t *testing.T) {
 // untouched; and clearing the exact row advances the repository's
 // unavailable-transition revision exactly once.
 func TestClearCallerGenerationPublicationForGenerationIsConditional(t *testing.T) {
-	s := newTestStore(t)
+	checkClearCallerGenerationPublicationForGenerationIsConditional(t, newTestStore(t))
+}
+
+func checkClearCallerGenerationPublicationForGenerationIsConditional(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	fixture := newCallerPublicationFixture(
 		t, s, "github.com/acme/caller-conditional-clear",
@@ -507,24 +524,24 @@ func TestClearCallerGenerationPublicationForGenerationIsConditional(t *testing.T
 }
 
 func TestCallerGenerationPublicationAcceptsCanonicalV2UpstreamAuthority(t *testing.T) {
-	testCallerGenerationPublicationAcceptsUpstreamAuthority(t, authorityvalidate.Schema, false)
+	testCallerGenerationPublicationAcceptsUpstreamAuthority(t, newTestStore(t), authorityvalidate.Schema, false)
 }
 
 func TestCallerGenerationPublicationAcceptsMaximumV2UpstreamAuthority(t *testing.T) {
-	testCallerGenerationPublicationAcceptsUpstreamAuthority(t, authorityvalidate.Schema, true)
+	testCallerGenerationPublicationAcceptsUpstreamAuthority(t, newTestStore(t), authorityvalidate.Schema, true)
 }
 
 func TestCallerGenerationPublicationAcceptsHistoricalV1UpstreamAuthority(t *testing.T) {
-	testCallerGenerationPublicationAcceptsUpstreamAuthority(t, authorityvalidate.SchemaV1, false)
+	testCallerGenerationPublicationAcceptsUpstreamAuthority(t, newTestStore(t), authorityvalidate.SchemaV1, false)
 }
 
 func testCallerGenerationPublicationAcceptsUpstreamAuthority(
 	t *testing.T,
+	s callerContract,
 	schema string,
 	maximum bool,
 ) {
 	t.Helper()
-	s := newTestStore(t)
 	ctx := t.Context()
 	repository := "github.com/acme/caller-publication-v2-upstream"
 	if schema == authorityvalidate.SchemaV1 {
@@ -586,7 +603,11 @@ func testCallerGenerationPublicationAcceptsUpstreamAuthority(
 }
 
 func TestCallerGenerationPublicationSummaryReadAndCurrent(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerGenerationPublicationSummaryReadAndCurrent(t, newTestStore(t))
+}
+
+func checkCallerGenerationPublicationSummaryReadAndCurrent(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	fixture := newCallerPublicationFixture(
 		t, s, "github.com/acme/caller-publication-summary",
@@ -746,7 +767,11 @@ func TestCallerGenerationPublicationSummaryReadAndCurrent(t *testing.T) {
 }
 
 func TestCallerPublicationRepositoryEligibleProjectsOnlyExactLiveRepo(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerPublicationRepositoryEligibleProjectsOnlyExactLiveRepo(t, newTestStore(t))
+}
+
+func checkCallerPublicationRepositoryEligibleProjectsOnlyExactLiveRepo(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	fixture := newCallerPublicationFixture(
 		t, s, "github.com/acme/caller-publication-eligible",
@@ -785,7 +810,11 @@ func TestCallerPublicationRepositoryEligibleProjectsOnlyExactLiveRepo(t *testing
 }
 
 func TestCallerPublicationRepositoryPageIsKeysetBoundedAndFiltered(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerPublicationRepositoryPageIsKeysetBoundedAndFiltered(t, newTestStore(t))
+}
+
+func checkCallerPublicationRepositoryPageIsKeysetBoundedAndFiltered(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	eligible := []string{
 		"github.com/acme/page-a",
@@ -843,7 +872,11 @@ func TestCallerPublicationRepositoryPageIsKeysetBoundedAndFiltered(t *testing.T)
 }
 
 func TestCallerGenerationPublicationRepublishesAfterControlOnlyRepair(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerGenerationPublicationRepublishesAfterControlOnlyRepair(t, newTestStore(t))
+}
+
+func checkCallerGenerationPublicationRepublishesAfterControlOnlyRepair(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "github.com/acme/caller-publication-control-repair"
 	commit := candidateCommit('4')
@@ -979,7 +1012,11 @@ func TestCallerGenerationPublicationRepublishesAfterControlOnlyRepair(t *testing
 }
 
 func TestCallerGenerationPublicationInvalidatedBySameHeadUnitTransition(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerGenerationPublicationInvalidatedBySameHeadUnitTransition(t, newTestStore(t))
+}
+
+func checkCallerGenerationPublicationInvalidatedBySameHeadUnitTransition(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	fixture := newCallerPublicationFixture(
 		t, s, "github.com/acme/caller-publication-unit",
@@ -1014,7 +1051,11 @@ func TestCallerGenerationPublicationInvalidatedBySameHeadUnitTransition(t *testi
 }
 
 func TestCallerGenerationPublicationRejectsStaleAuthority(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerGenerationPublicationRejectsStaleAuthority(t, newTestStore(t))
+}
+
+func checkCallerGenerationPublicationRejectsStaleAuthority(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	fixture := newCallerPublicationFixture(
 		t, s, "github.com/acme/caller-publication-stale",
@@ -1044,7 +1085,11 @@ func TestCallerGenerationPublicationRejectsStaleAuthority(t *testing.T) {
 }
 
 func TestCallerGenerationPublicationRejectsPartialSettledSet(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerGenerationPublicationRejectsPartialSettledSet(t, newTestStore(t))
+}
+
+func checkCallerGenerationPublicationRejectsPartialSettledSet(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	fixture := newCallerPublicationFixture(
 		t, s, "github.com/acme/caller-publication-partial",
@@ -1071,8 +1116,13 @@ func TestCallerGenerationPublicationRejectsPartialSettledSet(t *testing.T) {
 }
 
 func TestCallerGenerationPublicationUpstreamInvalidationsAdvanceRevision(t *testing.T) {
+	checkCallerGenerationPublicationUpstreamInvalidationsAdvanceRevision(t, func(t *testing.T) callerContract { return newTestStore(t) })
+}
+
+func checkCallerGenerationPublicationUpstreamInvalidationsAdvanceRevision(t *testing.T, open func(*testing.T) callerContract) {
+	t.Helper()
 	t.Run("candidate clear", func(t *testing.T) {
-		s := newTestStore(t)
+		s := open(t)
 		ctx := context.Background()
 		fixture := newCallerPublicationFixture(
 			t, s, "github.com/acme/caller-invalidate-candidate",
@@ -1088,7 +1138,7 @@ func TestCallerGenerationPublicationUpstreamInvalidationsAdvanceRevision(t *test
 		assertCallerPublicationUnavailableAtRevision(t, ctx, s, fixture.repository, 2)
 	})
 	t.Run("resolver replacement", func(t *testing.T) {
-		s := newTestStore(t)
+		s := open(t)
 		ctx := context.Background()
 		fixture := newCallerPublicationFixture(
 			t, s, "github.com/acme/caller-invalidate-resolver",
@@ -1124,7 +1174,7 @@ func TestCallerGenerationPublicationUpstreamInvalidationsAdvanceRevision(t *test
 		assertCallerPublicationUnavailableAtRevision(t, ctx, s, fixture.repository, 2)
 	})
 	t.Run("caller state clear", func(t *testing.T) {
-		s := newTestStore(t)
+		s := open(t)
 		ctx := context.Background()
 		fixture := newCallerPublicationFixture(
 			t, s, "github.com/acme/caller-invalidate-state",
@@ -1144,7 +1194,11 @@ func TestCallerGenerationPublicationUpstreamInvalidationsAdvanceRevision(t *test
 }
 
 func TestCallerGenerationPublicationReactivationForcesSuccessor(t *testing.T) {
-	s := newTestStore(t)
+	checkCallerGenerationPublicationReactivationForcesSuccessor(t, newTestStore(t))
+}
+
+func checkCallerGenerationPublicationReactivationForcesSuccessor(t *testing.T, s callerContract) {
+	t.Helper()
 	ctx := context.Background()
 	fixture := newCallerPublicationFixture(
 		t, s, "github.com/acme/caller-reactivation",
@@ -1202,6 +1256,11 @@ func TestCallerGenerationPublicationReactivationForcesSuccessor(t *testing.T) {
 }
 
 func TestCallerGenerationPublicationEvidenceInvalidationsAdvanceRevision(t *testing.T) {
+	checkCallerGenerationPublicationEvidenceInvalidationsAdvanceRevision(t, func(t *testing.T) callerContract { return newTestStore(t) })
+}
+
+func checkCallerGenerationPublicationEvidenceInvalidationsAdvanceRevision(t *testing.T, open func(*testing.T) callerContract) {
+	t.Helper()
 	for _, test := range []struct {
 		name      string
 		published bool
@@ -1210,7 +1269,7 @@ func TestCallerGenerationPublicationEvidenceInvalidationsAdvanceRevision(t *test
 		{name: "nonpublished dependent replacement"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			s := newTestStore(t)
+			s := open(t)
 			ctx := context.Background()
 			repository := "github.com/acme/caller-evidence-" +
 				strings.ReplaceAll(test.name, " ", "-")
@@ -1267,7 +1326,7 @@ func TestCallerGenerationPublicationEvidenceInvalidationsAdvanceRevision(t *test
 func assertCallerPublicationUnavailableAtRevision(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s callerContract,
 	repository string,
 	want int64,
 ) {
