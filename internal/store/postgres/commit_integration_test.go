@@ -37,22 +37,8 @@ func TestPostgresLostCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := openOwner(t, s, t.TempDir())
-	cfg := db.pool.Config()
-	dial := cfg.ConnConfig.DialFunc
-	var armed atomic.Bool
-	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
-		conn, err := dial(ctx, network, address)
-		if err != nil {
-			return nil, err
-		}
-		return &lostCommitConn{Conn: conn, armed: &armed}, nil
-	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.pool.Close()
-	db.pool = pool
+	armed := interceptCommit(t, db)
+	var err error
 	if _, err = db.EnqueuePending(ctx, store.JobIndex, "target", false); err != nil {
 		t.Fatal(err)
 	}
@@ -86,4 +72,26 @@ func TestPostgresLostCommit(t *testing.T) {
 	if err != nil || next.ID != fresh.ID || !next.Force {
 		t.Fatal("fresh event lost after ambiguous commit")
 	}
+}
+
+func interceptCommit(t *testing.T, db *Store) *atomic.Bool {
+	t.Helper()
+	ctx := t.Context()
+	cfg := db.pool.Config()
+	dial := cfg.ConnConfig.DialFunc
+	var armed atomic.Bool
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &lostCommitConn{Conn: conn, armed: &armed}, nil
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.pool.Close()
+	db.pool = pool
+	return &armed
 }

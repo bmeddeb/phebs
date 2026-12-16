@@ -5043,6 +5043,12 @@ scale, migration/decommission conclusion, or release authority.
 
 ### Generation scheduler boundary
 
+The PostgreSQL scheduler is available in the local integration fixture
+through `make ci-postgres`. It uses a disposable database. SurrealDB remains
+the server default. No operator configuration changes are required. The
+[scheduler comparison](../../PLAN.md#phebs-86-generation-scheduling-and-recovery)
+covers restart between pages, lease recovery and lost commit responses.
+
 T35.1 installs a reusable durable generation scheduler but registers no
 production workload. Operators therefore do not configure a new worker or see
 new product/API state yet. T36 and T37 may use the scheduler only by naming an

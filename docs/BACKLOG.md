@@ -20920,6 +20920,15 @@ stay out of recorded events. Verify inclusive pruning, reopen after a
 committed batch and survival of concurrent fresh writes. See the
 [redacted comparison](../PLAN.md#phebs-85-audit-and-usage-history).
 
+**PHEBS-86 · Generation scheduling.** Run the existing scheduler on both
+stores. Check duplicate enqueue, bounded page expansion, concurrency by
+repository and resource class, heartbeat renewal during reaping and stale
+worker rejection. Exercise every settlement path without losing siblings.
+Reopen between pages and with a running lease. Interrupt writes and commit
+responses. Compare current generation, attempts, final counts, peak work and
+rows read against a long archive in the
+[scheduler results](../PLAN.md#phebs-86-generation-scheduling-and-recovery).
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

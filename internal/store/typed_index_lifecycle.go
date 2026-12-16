@@ -436,7 +436,7 @@ func typedChunkStatement(statement string, chunk GenerationChunk) string {
 	// predicate for every class. A caller cannot relabel a typed lease or redirect
 	// its counters/current pointer or retry successor. Values are structured SDK
 	// parameters, never SQL literals. Malformed labels execute no mutation.
-	if chunk.Stage == "" || len(chunk.Stage) > MaxGenerationStageBytes || !validGenerationToken(chunk.Stage) || !validGenerationResourceClass(chunk.ResourceClass) {
+	if chunk.Stage == "" || len(chunk.Stage) > MaxGenerationStageBytes || !validGenerationToken(chunk.Stage) || !chunk.ResourceClass.Valid() {
 		return "THROW 'typed-stale';"
 	}
 	statement = strings.ReplaceAll(statement, "AND lease_token = $lease AND claimed_by = $worker", "AND lease_token = $lease AND claimed_by = $worker"+generationLeaseScopeSQL)

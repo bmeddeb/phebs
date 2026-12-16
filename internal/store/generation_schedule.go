@@ -764,7 +764,7 @@ func normalizeGenerationScheduleSpec(spec GenerationScheduleSpec) (GenerationSch
 	if !validSHA256(spec.Generation) {
 		return GenerationScheduleSpec{}, errors.New("generation schedule identity is invalid")
 	}
-	if !validGenerationResourceClass(spec.ResourceClass) {
+	if !spec.ResourceClass.Valid() {
 		return GenerationScheduleSpec{}, errors.New("generation schedule resource class is invalid")
 	}
 	if spec.TotalItems < 1 || spec.TotalItems > MaxGenerationItems {
@@ -791,7 +791,7 @@ func normalizeGenerationScheduleSpec(spec GenerationScheduleSpec) (GenerationSch
 	return spec, nil
 }
 
-func validGenerationResourceClass(class GenerationResourceClass) bool {
+func (class GenerationResourceClass) Valid() bool {
 	switch class {
 	case GenerationResourceCPU, GenerationResourceIO, GenerationResourceMemory,
 		GenerationResourceExtraction, GenerationResourceTypedIndex:
@@ -919,7 +919,8 @@ func (record generationChunkRec) chunk() (GenerationChunk, error) {
 	return chunk, nil
 }
 
-func boundedGenerationError(message string) string {
+// BoundedGenerationError limits persisted worker messages without splitting a rune.
+func BoundedGenerationError(message string) string {
 	if !utf8.ValidString(message) {
 		return "invalid UTF-8 worker error"
 	}
@@ -1171,12 +1172,16 @@ func queryGenerationSchedule[T any](
 	}
 }
 
+// ValidGenerationScope checks the key used for a current schedule lookup.
+func ValidGenerationScope(repository, stage string) bool {
+	return strings.TrimSpace(repository) == repository && repository != "" && validGenerationToken(stage) && stage != ""
+}
+
 func (s *Surreal) GetGenerationSchedule(
 	ctx context.Context,
 	repository, stage string,
 ) (*GenerationSchedule, error) {
-	if strings.TrimSpace(repository) != repository || repository == "" ||
-		!validGenerationToken(stage) || stage == "" {
+	if !ValidGenerationScope(repository, stage) {
 		return nil, errors.New("get generation schedule: invalid scope")
 	}
 	results, err := queryGenerationSchedule[[]generationScheduleRec](ctx, s.accounting, s.db, "get_schedule", `
@@ -1351,6 +1356,11 @@ func (s *Surreal) ReadGenerationScheduleSettlement(
 	ctx context.Context,
 	request GenerationScheduleSettlementRequest,
 ) (GenerationScheduleSettlement, error) {
+	return ObserveGenerationSettlement(ctx, s, request)
+}
+
+// ObserveGenerationSettlement verifies the exact current row on either backend.
+func ObserveGenerationSettlement(ctx context.Context, s GenerationSchedulerStore, request GenerationScheduleSettlementRequest) (GenerationScheduleSettlement, error) {
 	if ctx == nil {
 		return GenerationScheduleSettlement{}, errors.New(
 			"read generation schedule settlement: context is required",
@@ -1359,7 +1369,7 @@ func (s *Surreal) ReadGenerationScheduleSettlement(
 	if strings.TrimSpace(request.Repository) != request.Repository || request.Repository == "" ||
 		len(request.Repository) > MaxJobHistoryTargetCharacters || !utf8.ValidString(request.Repository) ||
 		!validGenerationToken(request.Stage) || request.Stage == "" ||
-		!validSHA256(request.Generation) || !validGenerationResourceClass(request.ResourceClass) ||
+		!validSHA256(request.Generation) || !request.ResourceClass.Valid() ||
 		!validSHA256(request.ScheduleDigest) {
 		return GenerationScheduleSettlement{}, errors.New(
 			"read generation schedule settlement: request is invalid",
@@ -1402,7 +1412,7 @@ func validateGenerationStaleLeaseTransitionRequest(
 	if strings.TrimSpace(request.Repository) != request.Repository || request.Repository == "" ||
 		len(request.Repository) > MaxJobHistoryTargetCharacters || !utf8.ValidString(request.Repository) ||
 		!validGenerationToken(request.Stage) || request.Stage == "" ||
-		!validSHA256(request.Generation) || !validGenerationResourceClass(request.ResourceClass) ||
+		!validSHA256(request.Generation) || !request.ResourceClass.Valid() ||
 		!validSHA256(request.ScheduleDigest) || !validSHA256(request.ChunkIdentity) ||
 		request.Offset < 0 || request.Length != 1 || request.Attempt != 0 ||
 		request.ChunkIdentity != generationChunkID(
@@ -1700,7 +1710,7 @@ func (s *Surreal) ExpandNextGenerationSchedule(
 	ctx context.Context,
 	class GenerationResourceClass,
 ) (*GenerationSchedule, error) {
-	if !validGenerationResourceClass(class) {
+	if !class.Valid() {
 		return nil, errors.New("expand next generation schedule: invalid resource class")
 	}
 	results, err := queryGenerationSchedule[[]generationScheduleRec](ctx, s.accounting, s.db, "select_expand", `
@@ -1762,7 +1772,7 @@ func (s *Surreal) ClaimGenerationChunk(
 	class GenerationResourceClass,
 	worker string,
 ) (*GenerationChunk, error) {
-	if !validGenerationResourceClass(class) || strings.TrimSpace(worker) != worker ||
+	if !class.Valid() || strings.TrimSpace(worker) != worker ||
 		worker == "" || len(worker) > MaxGenerationWorkerBytes || !utf8.ValidString(worker) {
 		return nil, errors.New("claim generation chunk: invalid class or worker")
 	}
@@ -2115,7 +2125,7 @@ func (s *Surreal) FailGenerationChunk(
 				strings.TrimPrefix(generationRepositoryID(chunk.Repository), "sha256:"),
 			),
 			"digest": chunk.ScheduleDigest, "lease": chunk.LeaseToken,
-			"worker": chunk.ClaimedBy, "error": boundedGenerationError(errMessage),
+			"worker": chunk.ClaimedBy, "error": BoundedGenerationError(errMessage),
 		}, storeWrite(3),
 	)
 	if err != nil {
@@ -2193,7 +2203,7 @@ func (s *Surreal) RetryGenerationChunk(
 		"repository_state": models.NewRecordID("generation_schedule_repository", strings.TrimPrefix(generationRepositoryID(chunk.Repository), "sha256:")),
 		"digest":           chunk.ScheduleDigest, "lease": chunk.LeaseToken, "worker": chunk.ClaimedBy,
 		"attempt": chunk.Attempt, "max_attempts": schedule.MaxAttempts,
-		"error": boundedGenerationError(errMessage), "not_before": notBefore.UTC(),
+		"error": BoundedGenerationError(errMessage), "not_before": notBefore.UTC(),
 		"successor_identity": successorIdentity, "repository": chunk.Repository,
 		"stage": chunk.Stage, "generation": chunk.Generation,
 		"resource_class": chunk.ResourceClass, "offset": chunk.Offset, "length": chunk.Length,
@@ -2253,7 +2263,7 @@ func (s *Surreal) reconcileGenerationExhaustion(
 		current.Offset == claimed.Offset && current.Attempt == claimed.Attempt &&
 		current.ClaimedBy == claimed.ClaimedBy &&
 		current.Status == GenerationChunkFailed &&
-		current.Error == boundedGenerationError(errMessage)
+		current.Error == BoundedGenerationError(errMessage)
 }
 
 const releaseGenerationChunkSQL = `
@@ -2336,7 +2346,7 @@ func (s *Surreal) DeferGenerationChunk(
 					strings.TrimPrefix(generationRepositoryID(chunk.Repository), "sha256:"),
 				),
 				"digest": chunk.ScheduleDigest, "lease": chunk.LeaseToken,
-				"worker": chunk.ClaimedBy, "error": boundedGenerationError(reason),
+				"worker": chunk.ClaimedBy, "error": BoundedGenerationError(reason),
 				"not_before": time.Now().UTC().Add(delay),
 			}, storeWrite(3),
 		)
@@ -2371,7 +2381,7 @@ func (s *Surreal) ReleaseGenerationChunk(ctx context.Context, chunk GenerationCh
 		"current":          models.NewRecordID("generation_schedule_current", strings.TrimPrefix(generationCurrentID(chunk.Repository, chunk.Stage), "sha256:")),
 		"repository_state": models.NewRecordID("generation_schedule_repository", strings.TrimPrefix(generationRepositoryID(chunk.Repository), "sha256:")),
 		"digest":           chunk.ScheduleDigest, "lease": chunk.LeaseToken,
-		"worker": chunk.ClaimedBy, "error": boundedGenerationError(reason),
+		"worker": chunk.ClaimedBy, "error": BoundedGenerationError(reason),
 	}, storeWrite(3))
 	if err != nil {
 		return fmt.Errorf("release generation chunk: %w", err)
@@ -2459,19 +2469,6 @@ func (s *Surreal) releaseStaleGenerationChunk(
 	return nil
 }
 
-func (s *Surreal) releaseStaleGenerationChunkTransition(
-	ctx context.Context,
-	chunk GenerationChunk,
-	cutoff time.Time,
-) (GenerationStaleLeaseTransition, error) {
-	if err := s.releaseStaleGenerationChunk(ctx, chunk, cutoff); err != nil {
-		return GenerationStaleLeaseTransition{}, err
-	}
-	return generationStaleLeaseTransitionFromChunk(
-		GenerationStaleLeaseTransitionRequeued, chunk, cutoff,
-	), nil
-}
-
 func (s *Surreal) ReapStaleGenerationChunks(
 	ctx context.Context,
 	class GenerationResourceClass,
@@ -2502,7 +2499,7 @@ func (s *Surreal) reapStaleGenerationChunks(
 	staleAfter time.Duration,
 	observer GenerationStaleLeaseTransitionObserver,
 ) (int, error) {
-	if !validGenerationResourceClass(class) || staleAfter <= 0 {
+	if !class.Valid() || staleAfter <= 0 {
 		return 0, errors.New("reap generation chunks: invalid class or cutoff")
 	}
 	cutoff := time.Now().UTC().Add(-staleAfter)
@@ -2516,12 +2513,23 @@ SELECT * FROM generation_schedule_chunk WITH INDEX generation_schedule_chunk_sta
 	if err != nil {
 		return 0, fmt.Errorf("reap generation chunk candidates: %w", err)
 	}
-	reaped := 0
-	for _, row := range generationChunkRows(results) {
-		chunk, chunkErr := row.chunk()
-		if chunkErr != nil {
-			return reaped, chunkErr
+	rows := generationChunkRows(results)
+	chunks := make([]GenerationChunk, 0, len(rows))
+	for _, row := range rows {
+		chunk, err := row.chunk()
+		if err != nil {
+			return 0, err
 		}
+		chunks = append(chunks, chunk)
+	}
+	return ReapGenerationCandidates(ctx, chunks, cutoff, observer, s.releaseStaleGenerationChunk)
+}
+
+// ReapGenerationCandidates notifies observers outside the transaction. The
+// backend must recheck the exact lease and heartbeat under lock at release.
+func ReapGenerationCandidates(ctx context.Context, chunks []GenerationChunk, cutoff time.Time, observer GenerationStaleLeaseTransitionObserver, release func(context.Context, GenerationChunk, time.Time) error) (int, error) {
+	reaped := 0
+	for _, chunk := range chunks {
 		if observer != nil {
 			hit := generationStaleLeaseTransitionFromChunk(
 				GenerationStaleLeaseTransitionHit, chunk, cutoff,
@@ -2532,14 +2540,7 @@ SELECT * FROM generation_schedule_chunk WITH INDEX generation_schedule_chunk_sta
 				)
 			}
 		}
-		var requeued *GenerationStaleLeaseTransition
-		var releaseErr error
-		if observer == nil {
-			releaseErr = s.releaseStaleGenerationChunk(ctx, chunk, cutoff)
-		} else {
-			value, err := s.releaseStaleGenerationChunkTransition(ctx, chunk, cutoff)
-			requeued, releaseErr = &value, err
-		}
+		releaseErr := release(ctx, chunk, cutoff)
 		if releaseErr != nil {
 			if errors.Is(releaseErr, ErrGenerationStale) {
 				reaped++
@@ -2552,7 +2553,7 @@ SELECT * FROM generation_schedule_chunk WITH INDEX generation_schedule_chunk_sta
 		}
 		reaped++
 		if observer != nil {
-			if observerErr := observer(ctx, *requeued); observerErr != nil {
+			if observerErr := observer(ctx, generationStaleLeaseTransitionFromChunk(GenerationStaleLeaseTransitionRequeued, chunk, cutoff)); observerErr != nil {
 				return reaped, fmt.Errorf(
 					"observe generation stale lease requeue: %w", observerErr,
 				)
