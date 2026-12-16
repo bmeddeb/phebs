@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/bmeddeb/phebs/internal/candidate"
 	"github.com/bmeddeb/phebs/internal/extract"
 	"github.com/bmeddeb/phebs/internal/store"
 )
@@ -165,7 +166,7 @@ func partitionedCatalogSource(
 	}
 	// A refusal retains attribution and accounting, but its staged facts
 	// are incomplete and must never be served as a declaration set.
-	if root.Disposition == "terminal_refusal" || root.Disposition == "retryable" {
+	if root.Disposition == candidate.PartitionResultTerminalRefusal || root.Disposition == candidate.PartitionResultRetryable {
 		return catalogSource{}, store.ErrNotFound
 	}
 	unit := ""

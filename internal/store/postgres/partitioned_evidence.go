@@ -56,12 +56,6 @@ func (s *Store) publishRoot(ctx context.Context, p store.PartitionedExtractionDo
 			return err
 		}
 		if r.PartitionSealed {
-			// The retained seal still admits read-only replay after candidate
-			// repair. It cannot publish again under a different control revision.
-			current, err := json.Marshal(candidate)
-			if err != nil || !bytes.Equal(current, r.binding) {
-				return store.ErrConflict
-			}
 			if r.seal != p.RootDigest || !bytes.Equal(r.sealHash, digest[:]) || r.refused != refusal {
 				return store.ErrConflict
 			}
@@ -105,7 +99,7 @@ func (s *Store) publishRoot(ctx context.Context, p store.PartitionedExtractionDo
 		if !refusal {
 			d = store.ResolverCatalogDeclarationPublication{Domain: r.Domain, RunID: r.ID, GenerationDigest: p.RootDigest, AuthoritySchema: p.Schema, PlanDigest: p.PlanDigest, RootDigest: p.RootDigest}
 		}
-		return evidenceChanged(ctx, tx, r.Repo, r.Domain, d)
+		return evidenceChanged(ctx, tx, r.Repo, r.Domain, d, !refusal)
 	})
 }
 

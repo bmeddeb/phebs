@@ -5061,7 +5061,10 @@ receipt allows an exact retry. A mismatched receipt or changed candidate
 requires a fresh extraction. Leave the prior publication and its pins in
 place until replacement succeeds. Missing or corrupt optional replay files
 cause extraction to rebuild affected partitions. A terminal refusal retains
-its diagnostic reason and supplies no Atlas declarations.
+its diagnostic reason and supplies no Atlas declarations. On both the
+default SurrealDB backend and the PostgreSQL fixture, Atlas excludes
+terminal refusals and retryable roots. An unavailable prerequisite
+remains a valid result with zero declarations.
 
 ### Generation scheduler boundary
 

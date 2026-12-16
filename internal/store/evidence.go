@@ -1621,7 +1621,7 @@ LET $catalog_depends = $catalog != NONE
 	AND $domain IN $catalog.declarations.map(
 		|$declaration| $declaration.domain);
 LET $catalog_relevant = $write_outcome
-	AND $domain IN ['proto-contract', 'thrift-contract'];
+	AND $contract_domain;
 LET $catalog_trigger = $catalog_depends OR $catalog_relevant;
 LET $retired_catalog = IF array::len($outcome) = 1
 		AND $catalog_trigger AND $catalog != NONE THEN
@@ -1662,6 +1662,12 @@ RETURN IF array::len($outcome) = 1
 		OR array::len($caller_revision) = 1)
 	THEN $published ELSE [] END;
 COMMIT;`
+
+// IsContractDomain identifies declaration producers that can introduce a
+// dependency absent from the current catalog.
+func IsContractDomain(domain string) bool {
+	return domain == "proto-contract" || domain == "thrift-contract"
+}
 
 // PublishExtractionRun validates and flips visibility in one transaction.
 // Touching both run and repo serializes against AddEvidence, reindex, deleting,
@@ -1719,11 +1725,12 @@ func (s *Surreal) publishExtractionRun(
 	}
 	vars := map[string]any{
 		"rid": extractionRunID(runID), "run_id": runID,
-		"attempt_rid":   extractionAttemptID(scope),
-		"outcome_rid":   extractionDomainOutcomeID(scope.Repository, scope.Domain),
-		"candidate_rid": candidateManifestPublicationID(scope.Repository),
-		"catalog_rid":   resolverCatalogPublicationID(scope.Repository),
-		"repo_rid":      repoID(run.Repo), "repo": run.Repo, "commit": run.Commit,
+		"attempt_rid":     extractionAttemptID(scope),
+		"outcome_rid":     extractionDomainOutcomeID(scope.Repository, scope.Domain),
+		"candidate_rid":   candidateManifestPublicationID(scope.Repository),
+		"catalog_rid":     resolverCatalogPublicationID(scope.Repository),
+		"contract_domain": IsContractDomain(run.Domain),
+		"repo_rid":        repoID(run.Repo), "repo": run.Repo, "commit": run.Commit,
 		"unit_digest": run.UnitDigest, "domain": run.Domain,
 		"published_key": publishedKey(scope),
 		"now":           time.Now().UTC(), "coverage": coverage,

@@ -22498,6 +22498,10 @@ of assertion listings.
   reference counts must agree. A unique index permits one published run per
   extraction scope. The pointer, outcome, declaration, dependent catalog
   invalidation and pending resolver work commit together.
+- A legacy evidence write without a published outcome retires a catalog
+  only if the catalog declares that domain. Both engines use the same
+  contract-domain check when a published outcome can add a dependency.
+  Sealed and unsealed publication compare the original candidate bytes.
 - A partition seal binds the submitted plan and root, independent of the
   previous root chosen at commit. A terminal refusal can describe fewer
   facts than were staged. Its reason remains available after restart.

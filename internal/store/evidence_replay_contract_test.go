@@ -47,6 +47,23 @@ func checkEvidenceReplay(t *testing.T, open func() evidenceContract) {
 	manifest := candidatePublication(repo, head, "")
 	check(db.PublishCandidateManifest(ctx, manifest))
 	scope := store.ExtractionScope{Repository: repo, Commit: head, Domain: "proto-contract"}
+	// A legacy publication with no outcome cannot add a new catalog
+	// dependency. Keep an independent catalog and avoid a resolver rebuild.
+	check(db.PublishResolverCatalog(ctx, resolverPublication(repo, head, manifest.ManifestDigest)))
+	_, err := db.CancelPendingJobs(ctx, store.JobResolverCatalog, repo)
+	check(err)
+	legacy := store.ExtractionScope{Repository: repo, Commit: head, Domain: "thrift-contract"}
+	run, err := db.BeginExtractionRun(ctx, legacy, "1")
+	check(err)
+	check(db.PublishExtractionRun(ctx, run.ID, candidateCoverage(manifest.ManifestDigest)))
+	_, err = db.GetResolverCatalogPublication(ctx, repo)
+	check(err)
+	pending, err := db.ListJobs(ctx, store.JobResolverCatalog, store.StatusPending)
+	check(err)
+	if len(pending) != 0 {
+		t.Fatal("unrelated publication scheduled a resolver rebuild")
+	}
+
 	begin := func(plan, root byte) store.PartitionedExtractionDomain {
 		t.Helper()
 		r, err := db.BeginPartitionedExtractionRun(ctx, scope, "1", candidateDigest(plan), manifest.ManifestDigest, "", store.PartitionedExtractionRunLimits{Facts: 1, Rows: 2, References: 1})
