@@ -189,6 +189,11 @@ func checkEvidenceReplay(t *testing.T, open func() evidenceContract) {
 	replacement := manifest
 	replacement.PolicyDigest, replacement.ManifestDigest, replacement.GenerationDigest = candidateDigest('d'), candidateDigest('e'), candidateDigest('f')
 	check(db.PublishCandidateManifest(ctx, replacement))
+	// A superseded run must not leave an attempt claiming it is published.
+	// Otherwise Atlas exhausts its coverage snapshot retries.
+	if a, err := db.LatestExtractionAttempt(ctx, legacy); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("superseded attempt: %+v, %v", a, err)
+	}
 	for _, old := range []store.PartitionedExtractionDomain{success, stale} {
 		if err := db.PublishPartitionedExtractionDomain(ctx, old); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("stale candidate authorized: %v", err)
