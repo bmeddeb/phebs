@@ -22583,3 +22583,41 @@ restart. Restoring only the manifest retires the pointer at revision 2.
 `TestPostgresCallerContract` separately covers historical and current
 upstream authority formats, including the maximum-size case. The API
 fixture does not exercise partition inventory and observation file reads.
+
+### PHEBS-90 Service catalogs and activation
+
+**2026-12-16.** Schema 14 stores canonical catalog objects, authority
+bindings, candidate revisions, service plans and runtime selectors in
+PostgreSQL. The server still defaults to SurrealDB. The offline migration
+from schema 13 and the integration fixture use the same tables.
+
+- Store only changed service rows. For each key, read the newest revision
+  at or below the requested summary. Reconciliation keeps its partial
+  result above the visible revision. Each activation prefix publishes
+  matching counts, then the final step records the repository search
+  generation. Unchanged services need no search-only rewrite in v3.
+- Serialize service chunks by offset within a schedule. A lease can only
+  complete after its prefix commits. Replaying a committed prefix changes
+  no rows. Catalog changes supersede activation under the repository lock.
+- Switching the runtime selector checks its previous value, the catalog,
+  active summary and relationship reference. The selected summary stays
+  pinned through later builds. Startup refuses a damaged selection.
+  Offline restore discards newer v3 state and retires the associated
+  schedules. General artifact retention follows in PHEBS-92.
+
+Run `make ci-postgres`. `TestPostgresServiceCatalog` compares canonical
+catalogs, source census, service lists, details and accepted state with
+SurrealDB. Three services give summary revision 3 and one rename gives
+revision 6. `TestPostgresServiceLegacy` exercises v2 reconciliation,
+incarnations and activation. `TestPostgresServiceRecovery` reopens after
+an interrupted prefix and on both sides of selector replacement, replays
+an obsolete lease after recreation and checks restore and damaged state.
+
+`TestPostgresServiceDelta` counts physical rows across the 512-row page
+boundary. Loading 513 services writes 1,026 rows, an identical sync writes
+zero and changing one service writes two. Cleanup takes 33 turns of at
+most 16 records, leaving 513 service rows. `TestPostgresServiceRelationships`
+publishes and queries the same relationship files on both stores. The
+fixture supplies an extraction-run pin and controlled resolver, RPC and
+Kafka inputs. Both stores return the same generation, one RPC reference
+for the first service, none for the second and a missing-service error.

@@ -38,19 +38,22 @@ func scanChunk(row pgx.Row, extra ...any) (*store.GenerationChunk, error) {
 // Only active schedules enter the bounded fairness window. Skip busy
 // repositories and schedules with no due work before taking a token.
 const generationCandidate = `SELECT g.digest FROM (
- SELECT digest,repository,tokens,last_claimed_at,created_at,stage FROM phebs.generation_schedule
+ SELECT digest,repository,tokens,last_claimed_at,created_at,stage,succeeded FROM phebs.generation_schedule
  WHERE class=$1 AND status='active' AND pending>0
  ORDER BY last_claimed_at NULLS FIRST,created_at,repository,stage LIMIT $2
  ) g JOIN phebs.generation_repo r ON r.repository=g.repository
  WHERE r.running<g.tokens AND EXISTS (
  SELECT 1 FROM phebs.generation_chunk c WHERE c.digest=g.digest AND c.status='pending'
+ AND (g.stage NOT IN ('service-state-v3-reconcile','service-state-v3-activate') OR c.item_offset=g.succeeded)
  AND (c.not_before IS NULL OR c.not_before<=statement_timestamp()) LIMIT 1 OFFSET 0)
  ORDER BY g.last_claimed_at NULLS FIRST,g.created_at,g.repository,g.stage LIMIT 1 FOR UPDATE OF r SKIP LOCKED`
 
 const claimGeneration = `WITH candidate AS (
- SELECT id FROM phebs.generation_chunk WHERE digest=$1 AND status='pending'
+ SELECT c.id FROM phebs.generation_chunk c JOIN phebs.generation_schedule g ON g.digest=c.digest
+ WHERE c.digest=$1 AND c.status='pending'
+ AND (g.stage NOT IN ('service-state-v3-reconcile','service-state-v3-activate') OR c.item_offset=g.succeeded)
  AND (not_before IS NULL OR not_before<=statement_timestamp())
- ORDER BY priority,item_offset,attempt LIMIT 1 FOR UPDATE)
+ ORDER BY priority,item_offset,attempt LIMIT 1 FOR UPDATE OF c)
  UPDATE phebs.generation_chunk c SET status='running',lease=replace(gen_random_uuid()::text,'-',''),
  claimed_by=$2,claimed_at=statement_timestamp(),heartbeat_at=statement_timestamp(),not_before=NULL
  FROM candidate x,phebs.generation_schedule g,phebs.generation_repo r
@@ -216,6 +219,21 @@ func (s *Store) settle(ctx context.Context, claim store.GenerationChunk, t trans
 		}
 		if !t.cutoff.IsZero() && (claim.HeartbeatAt == nil || c.HeartbeatAt == nil || !c.HeartbeatAt.Equal(*claim.HeartbeatAt) || !c.HeartbeatAt.Before(t.cutoff)) {
 			return store.ErrGenerationLeaseLost
+		}
+		// The service cursor controls the next eligible lease. Advancing it
+		// without committing the corresponding prefix would strand that plan.
+		if current && t.status == store.GenerationChunkDone && (c.Stage == store.ServiceStateV3ReconcileStage || c.Stage == store.ServiceStateV3ActivateStage) {
+			phase := reconcilePhase
+			if c.Stage == store.ServiceStateV3ActivateStage {
+				phase = activatePhase
+			}
+			p, err := getServicePlan(ctx, tx, c.Repository, phase)
+			if err != nil {
+				return err
+			}
+			if p.ScheduleDigest != c.ScheduleDigest || p.NextChunk <= p.BaseChunk+int(c.Offset) {
+				return store.ErrGenerationStale
+			}
 		}
 		pending, added, done, failed := 0, 0, 0, 0
 		switch {
