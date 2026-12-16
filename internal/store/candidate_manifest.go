@@ -70,6 +70,12 @@ func candidateManifestPublicationID(repository string) models.RecordID {
 	return models.NewRecordID("candidate_manifest_publication", repository)
 }
 
+// Validate checks the shared publication format. Stored pointers must also
+// carry the fields assigned by the store at publication time.
+func (p CandidateManifestPublication) Validate(stored bool) error {
+	return validateCandidateManifestPublication(p, stored)
+}
+
 func validateCandidateManifestPublication(publication CandidateManifestPublication, requireTimestamp bool) error {
 	if err := validateCandidateRepository(publication.Repository); err != nil {
 		return fmt.Errorf("repository: %w", err)

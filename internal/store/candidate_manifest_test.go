@@ -34,10 +34,19 @@ func candidatePublication(repository, commit, unitDigest string) store.Candidate
 	}
 }
 
+type publicationStore interface {
+	store.Store
+	store.CandidateManifestPublicationStore
+	store.ResolverCatalogPublicationStore
+	ListJobs(context.Context, store.JobKind, store.JobStatus) ([]store.Job, error)
+	ClearAllCandidateManifestPublications(context.Context) error
+	ClearAllResolverCatalogPublications(context.Context) error
+}
+
 func setCandidateIndexedState(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s store.Store,
 	repository,
 	commit string,
 	unit *analysisunit.State,
@@ -260,7 +269,10 @@ func assertCandidateFanoutPreservesFreshResolverWork(
 }
 
 func TestCandidateManifestInvalidationTracksHeadUnitAndTypedDesignation(t *testing.T) {
-	s := newTestStore(t)
+	checkCandidateInvalidation(t, newTestStore(t))
+}
+
+func checkCandidateInvalidation(t *testing.T, s publicationStore) {
 	ctx := context.Background()
 	repository := "github.com/acme/scoped"
 	firstCommit := candidateCommit('1')
@@ -377,6 +389,11 @@ func TestCandidateManifestInvalidationTracksHeadUnitAndTypedDesignation(t *testi
 
 func TestCandidateManifestClearDeleteAndList(t *testing.T) {
 	s := newTestStore(t)
+	checkCandidateClearDeleteAndList(t, s)
+	testResolverCatalogStoreLifecycle(t, s)
+}
+
+func checkCandidateClearDeleteAndList(t *testing.T, s publicationStore) {
 	ctx := context.Background()
 	repositories := []string{
 		"github.com/acme/zeta",
@@ -458,12 +475,13 @@ func TestCandidateManifestClearDeleteAndList(t *testing.T) {
 	if err != nil || len(canceled) != 1 || canceled[0].Target != repositories[1] {
 		t.Fatalf("deleted candidate jobs = %+v, %v; want one canceled", canceled, err)
 	}
-
-	testResolverCatalogStoreLifecycle(t, s)
 }
 
 func TestCandidateManifestPublicationRejectsInvalidPrimitiveIdentity(t *testing.T) {
-	s := newTestStore(t)
+	checkInvalidCandidate(t, newTestStore(t))
+}
+
+func checkInvalidCandidate(t *testing.T, s publicationStore) {
 	ctx := context.Background()
 	repository := "github.com/acme/strict"
 	commit := candidateCommit('1')

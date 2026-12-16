@@ -286,20 +286,28 @@ func (s *Store) setIndex(ctx context.Context, name, head string, revisions, stat
 				return err
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE phebs.repo SET
-  source_epoch=source_epoch+(head<>$2 OR analysis_unit IS DISTINCT FROM $3)::int,
-  evidence_revision=evidence_revision+(head<>$2 OR analysis_unit IS DISTINCT FROM $3)::int,
+		var changed bool
+		err := tx.QueryRow(ctx, `WITH prior AS (
+  SELECT name,head<>$2 OR analysis_unit IS DISTINCT FROM $3 AS changed
+  FROM phebs.repo WHERE name=$1 AND (NOT $6 OR (incarnation=$7 AND NOT deleting)) FOR NO KEY UPDATE
+ )
+ UPDATE phebs.repo r SET
+  source_epoch=source_epoch+prior.changed::int,
+  evidence_revision=evidence_revision+prior.changed::int,
   head=$2,analysis_unit=$3,revisions=$4,indexed_at=$5,
   latest_status=CASE WHEN $5::bigint[] IS NULL THEN latest_status ELSE 'done' END
-  WHERE name=$1 AND (NOT $6 OR (incarnation=$7 AND NOT deleting))`, name, head, state, revisions, instant(at), bound, claim.incarnation)
-		if err != nil {
-			return failure(ctx, errRepository)
-		}
-		if tag.RowsAffected() != 1 {
+  FROM prior WHERE r.name=prior.name RETURNING prior.changed`, name, head, state, revisions, instant(at), bound, claim.incarnation).Scan(&changed)
+		if errors.Is(err, pgx.ErrNoRows) {
 			if bound {
 				return store.ErrLeaseLost
 			}
 			return store.ErrNotFound
+		}
+		if err != nil {
+			return failure(ctx, errRepository)
+		}
+		if changed {
+			return retireCandidate(ctx, tx, name, false)
 		}
 		return nil
 	})
@@ -325,6 +333,16 @@ func (s *Store) DeleteRepo(ctx context.Context, name string) error {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM phebs.repo_connection WHERE repo=$1", name); err != nil {
+			return err
+		}
+		// Serialize with publication before canceling its pending successors.
+		if _, err := tx.Exec(ctx, "SELECT name FROM phebs.repo WHERE name=$1 FOR NO KEY UPDATE", name); err != nil {
+			return err
+		}
+		now := time.Now()
+		if _, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled', error='repository deleting',
+ finished_at=$2,not_before=NULL WHERE target=$1 AND status='pending' AND kind IN ($3,$4,$5,$6)`,
+			name, instant(&now), store.JobCandidate, store.JobExtract, store.JobResolverCatalog, store.JobCallerLeaf); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "DELETE FROM phebs.repo WHERE name=$1", name)

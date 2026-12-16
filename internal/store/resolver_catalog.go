@@ -207,6 +207,12 @@ IF $current != $expected
 UPSERT $marker SET version = $wanted, completed_at = time::now() RETURN NONE;
 COMMIT;`
 
+// Validate checks the shared publication format. Stored pointers must also
+// carry the fields assigned by the store at publication time.
+func (p ResolverCatalogPublication) Validate(stored bool) error {
+	return validateResolverCatalogPublication(p, stored)
+}
+
 func validateResolverCatalogPublication(
 	publication ResolverCatalogPublication,
 	requireStoreFields bool,
