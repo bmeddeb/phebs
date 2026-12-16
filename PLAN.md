@@ -22345,6 +22345,16 @@ digest cannot reactivate a superseded or settled generation. Replacing a
 schedule leaves running work charged against the repository until it gives
 up its lease. Its settlement can only cancel the old chunk.
 
+**2026-12-16, PR #226 review.** Repository deletion locks the scheduler's
+repository row before changing schedules. In the same transaction as the
+repository delete, clear the current pointers for service-state reconcile,
+service-state activate, relationship v3 and typed indexing. Supersede only
+active schedules. Preserve settled results, unrelated stages and the token
+count. A running chunk releases its token when it settles as canceled or is
+reaped. This also protects a replacement under the same repository name.
+Deletion adds one indexed lock lookup and, when the row exists, one update
+of at most four current schedules. It visits no chunk history.
+
 The existing Go scheduler owns class concurrency, memory and descriptor
 limits. PostgreSQL serializes token changes on the repository row inside
 the owner transaction. A planner locks one active schedule, inserts at most
@@ -22382,12 +22392,18 @@ remains PHEBS-93.
   observation. A replacement lease rejects the prior worker. Supersession
   preserves the replacement generation. A second fixture leaves 128 old
   pages of 64 chunks each before the live lookup and claim.
+- `TestPostgresGenerationDeleteRepo` deletes a repository with one running
+  and one claimable relationship chunk. Both stores refuse the second
+  claim and keep a one-token replacement waiting until the old lease
+  cancels. Deleting the replacement clears its settled pointer.
 - `TestPostgresGenerationRecovery` upgrades schema 9, injects rollback between
   page insert and cursor advance and between retry insertion and token
   release, then reopens. It drops actual commit responses for expansion,
   completion and exhaustion. Six concurrent planners create exactly 65
   chunks. Memory and I/O share two repository tokens. Another repository
-  proceeds and a deferred chunk stays unavailable.
+  proceeds and a deferred chunk stays unavailable. A trigger aborts deletion
+  after schedule retirement. Reopening confirms the original lease is live.
+  Successful deletion and stale settlement leave zero running tokens.
 
 Result rows delivered to the application in the serial contract include
 SurrealDB control projections and PostgreSQL owner checks and returning

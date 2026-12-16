@@ -17,6 +17,8 @@ import (
 )
 
 type generationDB interface {
+	UpsertRepo(context.Context, store.Repo) error
+	DeleteRepo(context.Context, string) error
 	store.GenerationSchedulerStore
 	store.GenerationStaleLeaseTransitionReaper
 	ReadGenerationScheduleSettlement(context.Context, store.GenerationScheduleSettlementRequest) (store.GenerationScheduleSettlement, error)
@@ -271,6 +273,69 @@ func TestPostgresGenerationContract(t *testing.T) {
 		requireGeneration(t, db.CompleteGenerationChunk(ctx, *liveClaim))
 		measure("archive complete", 3)
 
+	})
+}
+
+func TestPostgresGenerationDeleteRepo(t *testing.T) {
+	generationFixture(t, "phebs_gen_delete", func(t *testing.T, open func() generationDB, _ func() uint64) {
+		ctx := t.Context()
+		db := open()
+		defer func() { requireGeneration(t, db.Close(context.Background())) }()
+		spec := scheduleSpec("delete", 1)
+		spec.Stage = store.ServiceRelationshipV3ScheduleStage
+		spec.ResourceClass = store.GenerationResourceMemory
+		// Keep a token free so the running lease cannot mask a claimable sibling.
+		spec.TotalItems = 2
+		spec.RepositoryTokens = 2
+		repo := store.Repo{Name: spec.Repository, CloneURL: "https://" + spec.Repository + ".git"}
+		requireGeneration(t, db.UpsertRepo(ctx, repo))
+		other := scheduleSpec("delete", 2)
+		retained, err := db.EnqueueGenerationSchedule(ctx, other)
+		requireGeneration(t, err)
+		_, err = db.EnqueueGenerationSchedule(ctx, spec)
+		requireGeneration(t, err)
+		_, err = db.ExpandGenerationSchedule(ctx, spec.Repository, spec.Stage, spec.Generation)
+		requireGeneration(t, err)
+		lease, err := db.ClaimGenerationChunk(ctx, spec.ResourceClass, "original")
+		requireGeneration(t, err)
+		requireGeneration(t, db.DeleteRepo(ctx, spec.Repository))
+		if _, err := db.ClaimGenerationChunk(ctx, spec.ResourceClass, "late"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("claim after repository deletion: %v", err)
+		}
+		if _, err := db.GetGenerationSchedule(ctx, spec.Repository, spec.Stage); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("deleted repository retained relationship schedule: %v", err)
+		}
+		current, err := db.GetGenerationSchedule(ctx, other.Repository, other.Stage)
+		requireGeneration(t, err)
+		if current.Digest != retained.Digest || current.Status != store.GenerationScheduleActive {
+			t.Fatal("deletion retired an unrelated stage")
+		}
+		// Reusing the name cannot make the old lease authoritative. A one-token
+		// replacement waits until cancellation returns the old repository token.
+		requireGeneration(t, db.UpsertRepo(ctx, repo))
+		spec.Generation = scheduleSpec("delete", 3).Generation
+		spec.TotalItems = 1
+		spec.RepositoryTokens = 1
+		next, err := db.EnqueueGenerationSchedule(ctx, spec)
+		requireGeneration(t, err)
+		_, err = db.ExpandGenerationSchedule(ctx, spec.Repository, spec.Stage, spec.Generation)
+		requireGeneration(t, err)
+		if _, err := db.ClaimGenerationChunk(ctx, spec.ResourceClass, "early"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("deletion released a live token: %v", err)
+		}
+		if err := db.CompleteGenerationChunk(ctx, *lease); !errors.Is(err, store.ErrGenerationStale) {
+			t.Fatalf("deleted repository lease completed: %v", err)
+		}
+		fresh, err := db.ClaimGenerationChunk(ctx, spec.ResourceClass, "replacement")
+		requireGeneration(t, err)
+		if fresh.ScheduleDigest != next.Digest {
+			t.Fatal("claimed a pre-deletion chunk")
+		}
+		requireGeneration(t, db.CompleteGenerationChunk(ctx, *fresh))
+		requireGeneration(t, db.DeleteRepo(ctx, spec.Repository))
+		if _, err := db.GetGenerationSchedule(ctx, spec.Repository, spec.Stage); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("retained settled pointer after deletion: %v", err)
+		}
 	})
 }
 

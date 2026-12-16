@@ -43,7 +43,7 @@ databases=(
   phebs_acl phebs_visibility
   phebs_events phebs_event_http phebs_event_prune phebs_event_bearer
   phebs_generation phebs_gen_runner phebs_gen_recovery
-  phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
+  phebs_gen_delete phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )
 for db in "${databases[@]}"; do
   psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres -c "CREATE DATABASE $db"

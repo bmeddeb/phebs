@@ -139,6 +139,46 @@ func TestPostgresGenerationRecovery(t *testing.T) {
 	if _, err := db.RetryGenerationChunk(ctx, *last, "terminal", time.Now()); !errors.Is(err, store.ErrGenerationExhausted) || armed.Load() {
 		t.Fatalf("lost exhaustion response: %v", err)
 	}
+	// Abort the repository delete after retiring its schedules. Neither
+	// the current pointer nor the outstanding lease may change on rollback.
+	shadow := spec
+	shadow.Repository = "example.invalid/delete-rollback"
+	shadow.Stage = store.ServiceRelationshipV3ScheduleStage
+	shadow.ResourceClass = store.GenerationResourceMemory
+	check(db.UpsertRepo(ctx, store.Repo{Name: shadow.Repository}))
+	schedule, err := db.EnqueueGenerationSchedule(ctx, shadow)
+	check(err)
+	_, err = db.ExpandGenerationSchedule(ctx, shadow.Repository, shadow.Stage, shadow.Generation)
+	check(err)
+	lease, err := db.ClaimGenerationChunk(ctx, shadow.ResourceClass, "deleting")
+	check(err)
+	exec("CREATE TRIGGER interrupt BEFORE DELETE ON phebs.repo FOR EACH ROW EXECUTE FUNCTION phebs.interrupt()")
+	if err := db.DeleteRepo(ctx, shadow.Repository); err == nil {
+		t.Fatal("repository deletion ignored trigger")
+	}
+	restore("repo")
+	if _, err := db.GetRepo(ctx, shadow.Repository); err != nil {
+		t.Fatal(err)
+	}
+	currentShadow, err := db.GetGenerationSchedule(ctx, shadow.Repository, shadow.Stage)
+	check(err)
+	if currentShadow.Digest != schedule.Digest || currentShadow.Status != store.GenerationScheduleActive || currentShadow.Running != 1 || currentShadow.Pending != 1 {
+		t.Fatalf("partial retirement: %+v", currentShadow)
+	}
+	check(db.HeartbeatGenerationChunk(ctx, *lease))
+	check(db.DeleteRepo(ctx, shadow.Repository))
+	if err := db.CompleteGenerationChunk(ctx, *lease); !errors.Is(err, store.ErrGenerationStale) {
+		t.Fatalf("deleted lease: %v", err)
+	}
+	var status, chunk string
+	var currentPointer bool
+	var running, tokens int
+	check(db.pool.QueryRow(ctx, `SELECT g.status,g.is_current,g.running,c.status,r.running
+ FROM phebs.generation_schedule g JOIN phebs.generation_chunk c USING(digest)
+ JOIN phebs.generation_repo r USING(repository) WHERE c.id=$1`, lease.ID).Scan(&status, &currentPointer, &running, &chunk, &tokens))
+	if status != "superseded" || currentPointer || running != 0 || chunk != "canceled" || tokens != 0 {
+		t.Fatalf("deleted schedule=%s current=%t running=%d chunk=%s tokens=%d", status, currentPointer, running, chunk, tokens)
+	}
 	checkGenerationAdmission(t, db, spec)
 	for i := range store.MaxGenerationActiveStagesPerRepository {
 		spec.Stage = fmt.Sprintf("stage-%d", i)

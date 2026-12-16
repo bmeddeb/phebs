@@ -111,6 +111,24 @@ func lockGenerationRepo(ctx context.Context, tx pgx.Tx, repo string) error {
 	return nil
 }
 
+const retireGeneration = `UPDATE phebs.generation_schedule SET is_current=false,
+ status=CASE WHEN status='active' THEN 'superseded' ELSE status END, updated_at=statement_timestamp()
+ WHERE is_current AND `
+
+// Match SurrealDB's repository-owned stages. Lock the token row before
+// schedules, as in claim and settlement. Running leases retain their tokens
+// until stale settlement or reaping, even if the repository name is reused.
+func retireRepoGenerations(ctx context.Context, tx pgx.Tx, repo string) error {
+	tag, err := tx.Exec(ctx, "SELECT 1 FROM phebs.generation_repo WHERE repository=$1 FOR UPDATE", repo)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, retireGeneration+`repository=$1 AND stage IN ($2,$3,$4,$5)`,
+		repo, store.ServiceStateV3ReconcileStage, store.ServiceStateV3ActivateStage,
+		store.ServiceRelationshipV3ScheduleStage, store.TypedIndexScheduleStage)
+	return err
+}
+
 // Serialize admission and replacement against all stages of this repository.
 // Already running old leases keep their tokens until cancellation or reaping.
 func (s *Store) EnqueueGenerationSchedule(ctx context.Context, spec store.GenerationScheduleSpec) (*store.GenerationSchedule, error) {
@@ -155,9 +173,7 @@ func (s *Store) EnqueueGenerationSchedule(ctx context.Context, spec store.Genera
 		if active >= store.MaxGenerationActiveStagesPerRepository {
 			return errors.New("generation repository active-stage limit exceeded")
 		}
-		if _, err := tx.Exec(ctx, `UPDATE phebs.generation_schedule SET is_current=false,
- status=CASE WHEN status='active' THEN 'superseded' ELSE status END, updated_at=statement_timestamp()
- WHERE repository=$1 AND stage=$2 AND is_current`, spec.Repository, spec.Stage); err != nil {
+		if _, err := tx.Exec(ctx, retireGeneration+"repository=$1 AND stage=$2", spec.Repository, spec.Stage); err != nil {
 			return failure(ctx, errGeneration)
 		}
 		chunks := (spec.TotalItems + int64(spec.ChunkItems) - 1) / int64(spec.ChunkItems)
@@ -181,9 +197,7 @@ func (s *Store) RetireCurrentGenerationSchedule(ctx context.Context, expected st
 		if err := lockGenerationRepo(ctx, tx, expected.Repository); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE phebs.generation_schedule SET is_current=false,
- status=CASE WHEN status='active' THEN 'superseded' ELSE status END,updated_at=statement_timestamp()
- WHERE digest=$1 AND is_current`, expected.Digest)
+		tag, err := tx.Exec(ctx, retireGeneration+"digest=$1", expected.Digest)
 		if err != nil {
 			return failure(ctx, errGeneration)
 		}

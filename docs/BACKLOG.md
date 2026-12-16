@@ -20924,9 +20924,11 @@ committed batch and survival of concurrent fresh writes. See the
 stores. Check duplicate enqueue, bounded page expansion, concurrency by
 repository and resource class, heartbeat renewal during reaping and stale
 worker rejection. Exercise every settlement path without losing siblings.
-Reopen between pages and with a running lease. Interrupt writes and commit
-responses. Compare current generation, attempts, final counts, peak work and
-rows read against a long archive in the
+Delete a repository with a running relationship lease and pending work.
+Verify cancellation, token accounting after name reuse and rollback on
+failed deletion. Reopen between pages and with a running lease. Interrupt
+writes and commit responses. Compare current generation, attempts, final
+counts, peak work and rows read against a long archive in the
 [scheduler results](../PLAN.md#phebs-86-generation-scheduling-and-recovery).
 
 ### T48.1a current inventory
