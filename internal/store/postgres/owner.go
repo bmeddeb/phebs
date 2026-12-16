@@ -57,6 +57,10 @@ func Open(ctx context.Context, s config.Storage, dir string) (*Store, error) {
 		return nil, err
 	}
 	db.owner = owner
+	if err := db.validateSelectedServices(ctx); err != nil {
+		_ = db.Close(context.Background())
+		return nil, err
+	}
 	return db, nil
 }
 
