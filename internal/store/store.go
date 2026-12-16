@@ -1079,6 +1079,7 @@ type Store interface {
 	UpsertRepo(ctx context.Context, r Repo) error
 	GetRepo(ctx context.Context, name string) (*Repo, error) // ErrNotFound when absent
 	ListRepos(ctx context.Context) ([]Repo, error)
+	// DeleteRepo removes the repository and its grants atomically.
 	DeleteRepo(ctx context.Context, name string) error
 	SetRepoDeleting(ctx context.Context, name string, deleting bool) error
 

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/bmeddeb/phebs/internal/readaccounting"
@@ -27,10 +28,10 @@ func (s *Store) SetRepoPermissions(ctx context.Context, repo string, identities 
 	}
 	grants := store.NormalizePermissionIdentities(identities)
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		// Lock the parent even for an empty ACL. Concurrent replacements must
-		// delete the last writer's committed set, including its new edges.
+		// Serialize replacements and deletion, including empty sets, without
+		// blocking the key-share lock taken by a new job's foreign key.
 		var name string
-		err := tx.QueryRow(ctx, "SELECT name FROM phebs.repo WHERE name=$1 FOR UPDATE", repo).Scan(&name)
+		err := tx.QueryRow(ctx, "SELECT name FROM phebs.repo WHERE name=$1 FOR NO KEY UPDATE", repo).Scan(&name)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if len(grants) == 0 {
 				return nil
@@ -39,6 +40,16 @@ func (s *Store) SetRepoPermissions(ctx context.Context, repo string, identities 
 		}
 		if err != nil {
 			return failure(ctx, errRepository)
+		}
+		// Use a new statement after the lock wait to see the previous
+		// writer's commit. The C collation matches Go's byte ordering.
+		var current []string
+		if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT identity FROM phebs.repo_permission
+            WHERE repo=$1 ORDER BY identity)`, repo).Scan(&current); err != nil {
+			return failure(ctx, errRepository)
+		}
+		if slices.Equal(current, grants) {
+			return nil
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM phebs.repo_permission WHERE repo=$1", repo); err != nil {
 			return failure(ctx, errRepository)
