@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -228,7 +229,12 @@ func (c permissionClient) navigate(t *testing.T, repo, marker string, allowed bo
 			if allow {
 				status = http.StatusOK
 			}
-			body := assertStatus(t, c.browser, "GET", c.base+path+"&repo="+url.QueryEscape(name), "", nil, status, "")
+			endpoint := c.base + path + "&repo=" + url.QueryEscape(name)
+			body := assertStatus(t, c.browser, "GET", endpoint, "", nil, status, "")
+			keyed := assertStatus(t, c.key, "GET", endpoint, "", nil, status, "")
+			if !bytes.Equal(body, keyed) {
+				t.Fatalf("%s: session and named key responses differ", method)
+			}
 			out := c.tool(t, method, args, allow)
 			if allow {
 				for _, raw := range [][]byte{body, out} {

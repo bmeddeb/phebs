@@ -922,6 +922,34 @@ func TestReconcileRetiresUnmatchedTransitionAroundCommittedLegacyWhole(t *testin
 	}
 }
 
+// Model a sync recreating the same name immediately after DeleteRepo commits.
+type recreatedGrantStore struct {
+	*reconcileStore
+	store.PermissionStore
+	granted bool
+}
+
+func (s *recreatedGrantStore) DeleteRepo(ctx context.Context, name string) error {
+	if err := s.reconcileStore.DeleteRepo(ctx, name); err != nil {
+		return err
+	}
+	s.granted = true
+	return nil
+}
+
+func (s *recreatedGrantStore) DeleteRepoPermissions(context.Context, string) error {
+	s.granted = false
+	return nil
+}
+
+func TestDeleteRepoArtifactsPreservesRecreatedGrants(t *testing.T) {
+	st := &recreatedGrantStore{reconcileStore: &reconcileStore{repo: store.Repo{Name: "example.com/team/repo"}, orphan: true}}
+	deleted, err := deleteRepoArtifacts(t.Context(), st, t.TempDir(), st.repo.Name)
+	if err != nil || !deleted || !st.granted {
+		t.Fatalf("cleanup deleted=%v replacement grant=%v err=%v", deleted, st.granted, err)
+	}
+}
+
 func TestDeleteRepoArtifactsIgnoresUnrelatedUnreadableShard(t *testing.T) {
 	dataDir := t.TempDir()
 	repo := store.Repo{Name: "example.com/team/repo"}

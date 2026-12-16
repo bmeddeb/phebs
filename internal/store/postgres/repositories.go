@@ -166,6 +166,14 @@ func readRows[T any](ctx context.Context, s *Store, query string, scan pgx.RowTo
 	if err != nil {
 		return nil, failure(ctx, errRepository)
 	}
+	// As in authRead, discard the entire result if ownership or the
+	// caller's context ended while the rows were being collected.
+	if s.owner.ctx.Err() != nil {
+		return nil, ErrOwnerLost
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

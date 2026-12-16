@@ -3,13 +3,17 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bmeddeb/phebs/internal/store"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestPostgresPermissionReplacement(t *testing.T) {
@@ -91,10 +95,27 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 			check(t, []string{"host:a"}, repo)
 		}
 	})
-	replace(narrow)
+	replace(wide)
+	t.Run("replacement permits concurrent current job foreign key", func(t *testing.T) {
+		tx, err := db.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		// Keep the foreign key's key-share lock until replacement finishes.
+		if _, err := tx.Exec(ctx, `WITH j AS (
+            INSERT INTO phebs.job(kind,target,created_at) VALUES ('indexing_job',$1,ARRAY[1,0])
+            RETURNING kind,id,created_at)
+            INSERT INTO phebs.current_job(repo,kind,id,created_at) SELECT $1,kind,id,created_at FROM j`, repo); err != nil {
+			t.Fatal(err)
+		}
+		bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if err := db.SetRepoPermissions(bounded, repo, narrow); err != nil {
+			t.Fatalf("replacement blocked by job: %v", err)
+		}
+	})
 	check(t, []string{"host:b", "host:c"})
-	// Fail the INSERT after DELETE has succeeded, without affecting any
-	// other test database. The original grant must survive rollback.
 	c, err := poolConfig(cfg, migrator)
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +131,14 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Revoke both DML privileges to detect even a redundant DELETE.
+	replace(wide)
+	exec("REVOKE INSERT,DELETE ON phebs.repo_permission FROM phebs_runtime")
+	replace([]string{"HOST:C", " host:A ", "host:b", "host:c", ""})
+	check(t, wide, repo)
+	exec("GRANT INSERT,DELETE ON phebs.repo_permission TO phebs_runtime")
+	replace(narrow)
+	// Fail the insert after the delete. The previous grant must survive.
 	exec("REVOKE INSERT ON phebs.repo_permission FROM phebs_runtime")
 	if err := db.SetRepoPermissions(ctx, repo, []string{"host:other"}); !errors.Is(err, errRepository) {
 		t.Fatal("expected classified replacement failure")
@@ -119,10 +148,16 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 		t.Fatal("failed replacement changed grants")
 	}
 	exec("REVOKE SELECT ON phebs.repo_permission FROM phebs_runtime")
+	if err := db.SetRepoPermissions(ctx, repo, wide); !errors.Is(err, errRepository) {
+		t.Fatal("failed comparison must abort replacement")
+	}
 	if names, err := db.ListPermittedRepos(ctx, narrow); err == nil || names != nil {
 		t.Fatal("failed read returned grants or hid the error")
 	}
 	exec("GRANT SELECT ON phebs.repo_permission TO phebs_runtime")
+	if !slices.Equal(read(t), narrow) {
+		t.Fatal("failed comparison changed grants")
+	}
 	if err := db.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -140,4 +175,35 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, wide)
+	exec("REVOKE INSERT,DELETE ON phebs.repo_permission FROM phebs_runtime")
+	replace(nil)
+	exec("GRANT INSERT,DELETE ON phebs.repo_permission TO phebs_runtime")
+	replace(narrow)
+
+	// End ownership after the driver receives a matching row, before the
+	// caller can use it. No timing or external server restart is needed.
+	config := db.pool.Config()
+	config.ConnConfig.Tracer = loseGrantOwner{db.owner.cancel}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.pool.Close()
+	db.pool = pool
+	if names, err := db.ListPermittedRepos(ctx, narrow); !errors.Is(err, ErrOwnerLost) || names != nil {
+		t.Fatalf("grant read after owner loss = %v, %v", names, err)
+	}
+}
+
+type loseGrantOwner struct{ cancel context.CancelFunc }
+type grantQuery struct{}
+
+func (loseGrantOwner) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, grantQuery{}, strings.Contains(data.SQL, "FROM phebs.repo_permission"))
+}
+
+func (tr loseGrantOwner) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if ctx.Value(grantQuery{}) == true && data.Err == nil && data.CommandTag.RowsAffected() == 1 {
+		tr.cancel()
+	}
 }

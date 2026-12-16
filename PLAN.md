@@ -22241,30 +22241,35 @@ This fixture does not establish throughput, latency targets or total memory.
 
 **2026-12-16.** Schema 8 adds a repository and identity pair for each
 grant. Sync creates the repository before it mirrors collaborators. Require
-that parent for a nonempty PostgreSQL grant set. Lock its row inside the
-owner-fenced transaction, delete the previous grants and insert the complete
-replacement from one array. Even an empty replacement takes the lock so two
-writers cannot combine their sets. A failed insert rolls back the deletion.
-Deleting the parent cascades to the grants in the same transaction. Reusing
-a repository name starts with no grants.
+that parent for a nonempty PostgreSQL grant set. Take `FOR NO KEY UPDATE`
+on the parent even for an empty replacement. This serializes grant writers
+and repository deletion while allowing a job to reference the same parent.
+After acquiring the lock, read the grants in a separate statement to see
+the prior writer's commit. The column's C collation and Go's string sort
+both use byte order. Skip grant writes for an equal set. Otherwise replace
+the whole set in one transaction. A failed comparison or insert preserves
+the previous grants. Both stores delete grants atomically with the parent.
+A later cleanup by name could erase new grants after recreation.
 
 A visibility check for mapped identities uses one owner ping and one
 statement with an index on `(identity, repo)`. Each statement sees one
-committed snapshot. A failure discards even partial grants. The existing
+committed snapshot. After collecting rows, check local ownership and caller
+cancellation again without an extra ping. Discard all rows on failure. The
 public, administrator and `always_visible` rules still apply. Missing and
 forbidden repositories have the same HTTP error shape. Do not cache grants
 in a login session, API key or MCP client. There is no polling or startup
 scan. Each request holds the matching names in memory. Sync sorts a copy of
-the ACL in O(n log n) time and uses O(n) memory. Replacing an unchanged set
-still rewrites its rows and both indexes. This work adds no Git or shard
-reads to permission resolution.
+the incoming ACL in O(n log n) time. Comparing it with m stored grants adds
+one query and O(m) memory. Unchanged sets avoid rewriting grant rows and
+both indexes. This work adds no Git or shard reads to permission resolution.
 
 `make ci-postgres` runs `TestPostgresPermissionReplacement` for concurrent
-readers and writers, rollback, privilege failure, reopen and deletion.
+readers and writers, unchanged sets without write privileges, concurrent
+job insertion, rollback, ownership loss, reopen and deletion.
 `TestPostgresPermissionVisibility` uses the same Git commits, Zoekt search
-term and SCIP fixture on persisted SurrealKV and PostgreSQL. HTTP search
-uses a browser session and a named key. HTTP source and definitions use the
-session. MCP uses that key for search, file reads and definitions.
+term and SCIP fixture on persisted SurrealKV and PostgreSQL. HTTP search,
+source and definitions use both a browser session and a named key. MCP
+uses that key for search, file reads and definitions.
 
 | Caller and state | HTTP and MCP search | HTTP source and definitions | MCP file and definitions |
 | --- | --- | --- | --- |
