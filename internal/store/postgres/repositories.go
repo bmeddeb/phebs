@@ -321,6 +321,9 @@ func (s *Store) membership(ctx context.Context, fn func(context.Context, pgx.Tx)
 
 func (s *Store) DeleteRepo(ctx context.Context, name string) error {
 	return s.membership(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := retireRepoGenerations(ctx, tx, name); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM phebs.repo_connection WHERE repo=$1", name); err != nil {
 			return err
 		}

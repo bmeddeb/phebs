@@ -35,6 +35,7 @@ var migrations = []string{
 	authSchema,
 	permissionSchema,
 	eventSchema,
+	generationSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -130,6 +131,13 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_table_privilege('phebs_runtime','phebs.usage_event','INSERT')
    AND has_table_privilege('phebs_runtime','phebs.usage_event','DELETE')
    AND NOT has_table_privilege('phebs_runtime','phebs.usage_event','UPDATE,TRUNCATE')
+   AND NOT EXISTS (
+     SELECT FROM (VALUES ('phebs.generation_repo'), ('phebs.generation_schedule'), ('phebs.generation_chunk')) t(name)
+     WHERE NOT has_table_privilege('phebs_runtime',name,'SELECT')
+        OR NOT has_table_privilege('phebs_runtime',name,'INSERT')
+        OR NOT has_table_privilege('phebs_runtime',name,'UPDATE')
+        OR has_table_privilege('phebs_runtime',name,'DELETE,TRUNCATE'))
+   AND to_regclass('phebs.generation_current') IS NOT NULL
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i
    WHERE v.singleton AND i.singleton`, len(migrations)).Scan(&ok)

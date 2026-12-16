@@ -634,7 +634,7 @@ func serviceStateV3ActivationUnitShape(unit GenerationChunk) (running, clean, re
 	}
 	clean = unit.Priority == GenerationPriorityNeverRun && unit.Error == ""
 	recovered = unit.Priority == GenerationPriorityStale && unit.Error != "" &&
-		boundedGenerationError(unit.Error) == unit.Error
+		BoundedGenerationError(unit.Error) == unit.Error
 	return running, clean, recovered
 }
 

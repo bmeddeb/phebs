@@ -22334,3 +22334,99 @@ windows and the repository cap. `TestPostgresEventRetention` upgrades schema
 prunes the remaining 513 while a writer appends 12 fresh rows to each table.
 All 12 survive in each. These checks exercise the adapter and handlers.
 SurrealDB stays the default until the separate server integration work.
+
+### PHEBS-86 generation scheduling and recovery
+
+**2026-12-16.** Schema 10 stores repository token counts, schedules and
+chunk attempts. A unique partial index selects the current row per repository
+and stage. The immutable schedule digest remains the primary key after
+replacement. Repeating an active specification returns its progress. An old
+digest cannot reactivate a superseded or settled generation. Replacing a
+schedule leaves running work charged against the repository until it gives
+up its lease. Its settlement can only cancel the old chunk.
+
+**2026-12-16, PR #226 review.** Repository deletion locks the scheduler's
+repository row before changing schedules. In the same transaction as the
+repository delete, clear the current pointers for service-state reconcile,
+service-state activate, relationship v3 and typed indexing. Supersede only
+active schedules. Preserve settled results, unrelated stages and the token
+count. A running chunk releases its token when it settles as canceled or is
+reaped. This also protects a replacement under the same repository name.
+Deletion adds one indexed lock lookup and, when the row exists, one update
+of at most four current schedules. It visits no chunk history.
+
+The existing Go scheduler owns class concurrency, memory and descriptor
+limits. PostgreSQL serializes token changes on the repository row inside
+the owner transaction. A planner locks one active schedule, inserts at most
+64 identities and advances the cursor in the same commit. No job per item
+or scan at startup is required. Claim considers at most 512 active schedules
+per class in least recently claimed order. Skip locked repositories and
+check readiness again under the repository lock. Within a schedule prefer
+never-run offsets, retry successors, then released or recovered work.
+Many delayed chunks can still add index probes within a live schedule.
+The window does not guarantee progress past 512 ineligible schedules.
+
+Heartbeat, release, deferral and settlement require the live worker and
+lease token. A reaper selects up to 64 expired leases and compares each
+observed heartbeat under lock before releasing it. PostgreSQL uses its clock
+for lease ages and relative delays. Round requested retry times up to the
+next representable microsecond. A retry records a new deterministic attempt
+and leaves sibling counters untouched. A terminal transition stores a digest
+of the exact lease and clears the token. If the commit reply disappears,
+one bounded read can confirm completion or exhaustion for that lease, even
+when two workers have the same name.
+
+`make ci-postgres` runs the following fixtures. These exercise the adapter
+and scheduler on one host. Service-state activation and reconciliation
+require a serial plan (PHEBS-90), and typed indexing requires a live request
+(PHEBS-91). Refuse admission without those authorities. Server selection
+remains PHEBS-93.
+
+- `TestPostgresGenerationRunner` reopens after the first page of a 65-chunk
+  schedule. On both stores, four schedules across three repositories finish
+  80 unique chunks in 80 attempts. Peaks are three active handlers overall,
+  two CPU, one I/O and one per repository, including two stages on one repo.
+- `TestPostgresGenerationContract` reopens with an outstanding lease. Both
+  stores settle five offsets in six attempts with three successes, two
+  failures and zero pending or running. A renewed heartbeat defeats a stale
+  observation. A replacement lease rejects the prior worker. Supersession
+  preserves the replacement generation. A second fixture leaves 128 old
+  pages of 64 chunks each before the live lookup and claim.
+- `TestPostgresGenerationDeleteRepo` deletes a repository with one running
+  and one claimable relationship chunk. Both stores refuse the second
+  claim and keep a one-token replacement waiting until the old lease
+  cancels. Deleting the replacement clears its settled pointer.
+- `TestPostgresGenerationRecovery` upgrades schema 9, injects rollback between
+  page insert and cursor advance and between retry insertion and token
+  release, then reopens. It drops actual commit responses for expansion,
+  completion and exhaustion. Six concurrent planners create exactly 65
+  chunks. Memory and I/O share two repository tokens. Another repository
+  proceeds and a deferred chunk stays unavailable. A trigger aborts deletion
+  after schedule retirement. Reopening confirms the original lease is live.
+  Successful deletion and stale settlement leave zero running tokens.
+
+Result rows delivered to the application in the serial contract include
+SurrealDB control projections and PostgreSQL owner checks and returning
+rows. The renewal case includes the observer's heartbeat. Affected-row
+counts from writes without results are excluded.
+
+| Transition | SurrealKV | PostgreSQL |
+| --- | ---: | ---: |
+| Enqueue / repeat | 2 / 2 | 4 / 3 |
+| Expand named schedule | 2 | 3 |
+| Claim / blocked claim | 3 / 1 | 3 / 1 |
+| Heartbeat | 1 | 1 |
+| Release, defer, fail or complete (each) | 1 | 3 |
+| Retry / exhaust | 3 / 2 | 4 / 3 |
+| Reap with renewal / without | 3 / 2 | 5 / 4 |
+| Exact current lookup / settlement barrier | 2 / 1 | 1 / 1 |
+| Failure projection | 2 | 2 |
+| Expand next / claim after 8,192 archived chunks | 3 / 3 | 3 / 3 |
+
+PostgreSQL `EXPLAIN ANALYZE` with 10,000 prior schedules and 10,000 chunks
+(half pending but superseded) measured relation scan rows including filtered
+rows, summed across loops. Current lookup and expansion selection each read
+one, candidate selection three, the claim statement four, the settlement
+lock and stale selection two each, and idle selection zero. No sequential
+scan appeared. These are per-statement fixture observations. They exclude
+index pages, network latency and separate owner and counter statements.
