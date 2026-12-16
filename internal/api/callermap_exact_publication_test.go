@@ -383,6 +383,20 @@ func newExactCallerAPIFixtureFor(
 	lane exactCallerProtocol,
 ) *exactCallerAPIFixture {
 	t.Helper()
+	return exactCallerFixtureWithAuthority(t, recordCount, repositoryName, dataDir, mutateDetail, mutateRecord, lane, nil)
+}
+
+func exactCallerFixtureWithAuthority(
+	t *testing.T,
+	recordCount int,
+	repositoryName string,
+	dataDir string,
+	mutateDetail func(map[string]any),
+	mutateRecord func(*callerleaf.Record),
+	lane exactCallerProtocol,
+	bind func(*store.CandidateManifestPublication, *store.ResolverCatalogPublication),
+) *exactCallerAPIFixture {
+	t.Helper()
 	if recordCount < 1 || recordCount > callerleaf.MaxResultRecordsPerPair {
 		t.Fatalf("invalid exact caller fixture record count %d", recordCount)
 	}
@@ -467,6 +481,9 @@ func newExactCallerAPIFixtureFor(
 		ControlRevision:       1,
 		WriterSchema:          resolvercatalogid.WriterSchema,
 		PublishedAt:           time.Unix(2, 0).UTC(),
+	}
+	if bind != nil {
+		bind(&candidatePointer, &resolverPointer)
 	}
 	adapters, err := callerexecute.NewRegistry([]sdk.Extractor{lane.adapter})
 	if err != nil {

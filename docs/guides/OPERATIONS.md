@@ -5066,6 +5066,18 @@ default SurrealDB backend and the PostgreSQL fixture, Atlas excludes
 terminal refusals and retryable roots. An unavailable prerequisite
 remains a valid result with zero declarations.
 
+### Caller Map recovery in the PostgreSQL fixture
+
+Keep the manifest and every referenced leaf together during a restore.
+Startup reconciliation retires an incomplete publication and schedules
+repair. A missing leaf must never appear as a successful empty Caller Map.
+A resolver change also retires the dependent publication. In both cases
+the repository revision advances when the visible pointer disappears.
+
+The [Caller Map recovery tests](../../PLAN.md#phebs-89-caller-map-publication)
+run through `make ci-postgres` on disposable databases. The server still
+uses SurrealDB by default.
+
 ### Generation scheduler boundary
 
 The PostgreSQL scheduler is available in the local integration fixture

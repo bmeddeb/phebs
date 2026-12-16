@@ -20949,6 +20949,14 @@ and refusal reasons on both stores. Resolve a shared atom only through
 the requested repository and run. Exercise A to B to A reuse with the
 [replay fixture](../PLAN.md#phebs-88-evidence-staging-and-partition-replay).
 
+**PHEBS-89 · Caller Map publication.** Publish under the current lease,
+repo, candidate and resolver controls with a complete admission and
+outcome set. Race a blocked writer against reindex and lease replacement.
+Verify retry, conflict, rollback and retirement revisions. Compare gRPC
+and Thrift results, abstentions and source citations on both stores.
+Reopen with missing files and require recovery. Run the
+[Caller Map fixtures](../PLAN.md#phebs-89-caller-map-publication).
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

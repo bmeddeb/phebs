@@ -22538,3 +22538,44 @@ The restored declarations match A and all occurrences cite the new
 commit. Corrupt or absent cache entries rebuild individually. Changed
 policy, changed implementation or missing seal forces all three partitions
 to rebuild. Partial generations leave the preceding root in place.
+
+### PHEBS-89 Caller Map publication
+
+**2026-12-16.** Schema 13 adds immutable leaf outcomes and admissions,
+one current Caller Map publication per repository and a revision on the
+repository. It also makes evidence ID ordering bytewise on upgrade.
+PostgreSQL remains available to the integration fixture. SurrealDB is
+still the server default.
+
+- Lock the repository before the target and lease. After waiting, verify
+  the indexed commit, analysis unit, candidate and resolver controls,
+  declaration set and resolver authority. Recompute the complete pair set
+  and totals from the admission and all settled outcomes in that transaction.
+  A repair can reuse a semantic receipt with refreshed controls.
+- Serialize installation capacity checks across repositories, then count
+  from a fresh statement excluding the publication being replaced. An
+  identical retry preserves the incarnation and revision. A different
+  manifest under the same live generation fails. A failed insert rolls
+  back the revision change.
+- The publication references its resolver with cascading deletion. A
+  deletion trigger advances the repository revision once when a pointer
+  disappears, including during evidence replacement. The same transaction
+  retires the resolver and caller. Cold reads verify the sealed pair bytes.
+  Warm reads check the previously verified summary and current authority
+  for one or two repositories in one snapshot.
+
+Run `make ci-postgres`. `TestPostgresCallerPublicationWaits` observes
+blocked sessions in PostgreSQL before releasing the repository lock.
+Both reindexing and replacement of a lease at the same commit leave the
+delayed writer at revision 0 with no visible generation. The new lease
+publishes revision 1, which survives reopening. Restore clears it at
+revision 2. `TestPostgresCallerPublicationRollback` denies the final insert
+and changes pair bytes without changing the decoded JSON.
+
+`TestPostgresCallerMap` shares one Git commit, sealed leaf and manifest
+between engines for each of gRPC and Thrift. With base declarations, both
+return one resolved caller, one abstention and two source citations after
+restart. Restoring only the manifest retires the pointer at revision 2.
+`TestPostgresCallerContract` separately covers historical and current
+upstream authority formats, including the maximum-size case. The API
+fixture does not exercise partition inventory and observation file reads.

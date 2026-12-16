@@ -92,7 +92,7 @@ func (s *Store) UpsertRepo(ctx context.Context, r store.Repo) error {
 
 const repoColumns = `r.name,r.display_name,r.clone_url,r.web_url,r.default_branch,r.is_fork,
  r.is_archived,r.is_public,r.metadata,r.pushed_at,r.external_id,r.host_type,r.host_url,
- r.incarnation,r.source_epoch,r.evidence_revision,r.deleting,r.indexed_at,r.head,
+ r.incarnation,r.source_epoch,r.evidence_revision,r.caller_revision,r.deleting,r.indexed_at,r.head,
  r.revisions,r.analysis_unit,r.latest_status`
 
 func scanRepo(row pgx.Row, extra ...any) (store.Repo, error) {
@@ -101,7 +101,7 @@ func scanRepo(row pgx.Row, extra ...any) (store.Repo, error) {
 	var meta, revs, unit []byte
 	dest := []any{&r.Name, &r.DisplayName, &r.CloneURL, &r.WebURL, &r.DefaultBranch, &r.IsFork,
 		&r.IsArchived, &r.IsPublic, &meta, &pushed, &r.ExternalID, &r.ExternalHostType, &r.ExternalHostURL,
-		&r.TypedIncarnation, &r.TypedSourceEpoch, &r.EvidenceRevision, &r.Deleting, &indexed, &r.IndexedCommitHash,
+		&r.TypedIncarnation, &r.TypedSourceEpoch, &r.EvidenceRevision, &r.CallerPublicationRevision, &r.Deleting, &indexed, &r.IndexedCommitHash,
 		&revs, &unit, &r.LatestJobStatus}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -197,19 +197,20 @@ func (s *Store) RepoStatuses(ctx context.Context) ([]store.RepoStatus, error) {
 }
 
 func (s *Store) SetRepoDeleting(ctx context.Context, name string, deleting bool) error {
-	return s.updateRepo(ctx, "UPDATE phebs.repo SET deleting=$2 WHERE name=$1", name, deleting)
-}
-
-func (s *Store) updateRepo(ctx context.Context, sql string, args ...any) error {
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, sql, args...)
-		if err != nil {
+		r, err := lockPublicationRepo(ctx, tx, name)
+		if err != nil || r.Deleting == deleting {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE phebs.repo SET deleting=$2 WHERE name=$1", name, deleting); err != nil {
 			return failure(ctx, errRepository)
 		}
-		if tag.RowsAffected() != 1 {
-			return store.ErrNotFound
+		if deleting {
+			_, err = retireCaller(ctx, tx, name, "")
+		} else if r.IndexedCommitHash != "" {
+			_, err = enqueueTx(ctx, tx, store.JobCallerLeaf, name, true, true)
 		}
-		return nil
+		return err
 	})
 }
 

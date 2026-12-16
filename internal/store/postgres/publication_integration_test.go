@@ -34,6 +34,10 @@ func TestPostgresPublicationCommit(t *testing.T) {
 	if db, err := openPool(ctx, cfg); db != nil || !errors.Is(err, errSchema) {
 		t.Fatal("accepted schema without evidence tables")
 	}
+	check(migrate(ctx, cfg, migrations[:12]))
+	if db, err := openPool(ctx, cfg); db != nil || !errors.Is(err, errSchema) {
+		t.Fatal("accepted schema without caller publication tables")
+	}
 	check(Migrate(ctx, cfg))
 	config, err := poolConfig(cfg, migrator)
 	check(err)

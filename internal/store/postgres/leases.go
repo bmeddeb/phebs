@@ -66,19 +66,24 @@ func (s *Store) transition(ctx context.Context, j store.Job, running bool, fn fu
 	})
 }
 
+func successorTx(ctx context.Context, tx pgx.Tx, current *store.Job, force bool) (*store.Job, error) {
+	now := time.Now()
+	next, err := scanJob(tx.QueryRow(ctx, `INSERT INTO phebs.job AS j(kind,target,force,created_at,recovery)
+   VALUES($1,$2,$3,$4,$5) ON CONFLICT(kind,target) WHERE status='pending'
+   DO UPDATE SET force=j.force OR excluded.force RETURNING `+jobFields,
+		current.Kind, current.Target, force, instant(&now), current.LeaseToken))
+	if err != nil {
+		return nil, err
+	}
+	return next, project(ctx, tx, next)
+}
+
 func (s *Store) EnsureJobSuccessor(ctx context.Context, j store.Job, force bool) (*store.Job, error) {
 	var next *store.Job
 	err := s.transition(ctx, j, true, func(ctx context.Context, tx pgx.Tx, current *store.Job) error {
-		now := time.Now()
 		var err error
-		next, err = scanJob(tx.QueryRow(ctx, `INSERT INTO phebs.job AS j(kind,target,force,created_at,recovery)
-   VALUES($1,$2,$3,$4,$5) ON CONFLICT(kind,target) WHERE status='pending'
-   DO UPDATE SET force=j.force OR excluded.force RETURNING `+jobFields,
-			current.Kind, current.Target, force, instant(&now), current.LeaseToken))
-		if err != nil {
-			return err
-		}
-		return project(ctx, tx, next)
+		next, err = successorTx(ctx, tx, current, force)
+		return err
 	})
 	if err != nil {
 		return nil, store.WithSuccessorRetry(err)

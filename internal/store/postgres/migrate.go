@@ -38,6 +38,7 @@ var migrations = []string{
 	generationSchema,
 	publicationSchema,
 	evidenceSchema,
+	callerSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -155,6 +156,16 @@ func checkSchema(ctx context.Context, q querier) error {
         OR NOT has_table_privilege('phebs_runtime',name,'DELETE')
         OR has_table_privilege('phebs_runtime',name,'UPDATE') <> mutable
         OR has_table_privilege('phebs_runtime',name,'TRUNCATE'))
+   AND NOT EXISTS (
+     SELECT FROM (VALUES ('phebs.caller_outcome',false),('phebs.caller_admission',false),
+       ('phebs.caller_publication',true)) t(name,mutable)
+     WHERE NOT has_table_privilege('phebs_runtime',name,'SELECT')
+        OR NOT has_table_privilege('phebs_runtime',name,'INSERT')
+        OR NOT has_table_privilege('phebs_runtime',name,'DELETE')
+        OR has_table_privilege('phebs_runtime',name,'UPDATE') <> mutable
+        OR has_table_privilege('phebs_runtime',name,'TRUNCATE'))
+   AND EXISTS(SELECT FROM pg_trigger WHERE tgrelid='phebs.caller_publication'::regclass
+     AND tgname='caller_retired' AND tgenabled IN ('O','A'))
    AND to_regclass('phebs.generation_current') IS NOT NULL
    AND pg_typeof(i.identity)='uuid'::regtype AND pg_typeof(i.epoch)='bigint'::regtype
    FROM phebs.schema_version v CROSS JOIN phebs.installation i
