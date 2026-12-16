@@ -11,8 +11,18 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
+type legacyServiceDB interface {
+	store.Store
+	store.ServiceStateStore
+	store.ServiceCatalogPublicationStore
+}
+
 func TestServiceStateIndependentTransitionsAndABA(t *testing.T) {
-	s := newTestStore(t)
+	checkServiceStateIndependentTransitionsAndABA(t, newTestStore(t))
+}
+
+func checkServiceStateIndependentTransitionsAndABA(t *testing.T, s legacyServiceDB) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "example.com/acme/service-state"
 	commit := "5555555555555555555555555555555555555555"
@@ -224,7 +234,11 @@ func TestServiceStateIndependentTransitionsAndABA(t *testing.T) {
 }
 
 func TestServiceStateConcurrentReconcileAndStaleActivationFailClosed(t *testing.T) {
-	s := newTestStore(t)
+	checkServiceStateConcurrentReconcileAndStaleActivationFailClosed(t, newTestStore(t))
+}
+
+func checkServiceStateConcurrentReconcileAndStaleActivationFailClosed(t *testing.T, s legacyServiceDB) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "example.com/acme/service-state-race"
 	commit := "6666666666666666666666666666666666666666"
@@ -292,7 +306,11 @@ func TestServiceStateConcurrentReconcileAndStaleActivationFailClosed(t *testing.
 }
 
 func TestServiceStateGenerationActivationIsAtomicAndIgnoresProposals(t *testing.T) {
-	s := newTestStore(t)
+	checkServiceStateGenerationActivationIsAtomicAndIgnoresProposals(t, newTestStore(t))
+}
+
+func checkServiceStateGenerationActivationIsAtomicAndIgnoresProposals(t *testing.T, s legacyServiceDB) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "example.com/acme/service-generation-activation"
 	commit := "7777777777777777777777777777777777777777"
@@ -427,7 +445,7 @@ func statePublication(
 func publishStateCatalog(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s legacyServiceDB,
 	publication servicecatalog.Publication,
 ) {
 	t.Helper()
@@ -446,7 +464,7 @@ func publishStateCatalog(
 func activateStateService(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s legacyServiceDB,
 	repository, serviceKey string,
 ) {
 	t.Helper()
@@ -465,7 +483,7 @@ func activateStateService(
 func requireServiceState(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s legacyServiceDB,
 	repository, serviceKey string,
 ) servicecatalog.ServiceState {
 	t.Helper()
@@ -479,7 +497,7 @@ func requireServiceState(
 func requireStateSummary(
 	t *testing.T,
 	ctx context.Context,
-	s *store.Surreal,
+	s legacyServiceDB,
 	repository string,
 ) servicecatalog.RepositoryState {
 	t.Helper()

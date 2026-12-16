@@ -5085,6 +5085,21 @@ The [Caller Map recovery tests](../../PLAN.md#phebs-89-caller-map-publication)
 run through `make ci-postgres` on disposable databases. The server still
 uses SurrealDB by default.
 
+### PostgreSQL service catalog recovery
+
+Upgrade the disposable PostgreSQL fixture to schema 14 before opening
+it. Keep the selected catalog, state summary, relationship reference and
+relationship files together. The candidate can be newer than the serving
+selection. Resume an interrupted plan from its durable cursor. Replaying a
+committed prefix is safe.
+
+If the selected summary fails validation, startup stops. Restore a
+consistent backup before starting workers. The offline v3 restore helper
+discards service state newer than the selected revision and clears
+unfinished plans. Rebuild unselected state from the candidate. The
+[service recovery tests](../../PLAN.md#phebs-90-service-catalogs-and-activation)
+exercise this sequence with `make ci-postgres`.
+
 ### Generation scheduler boundary
 
 The PostgreSQL scheduler is available in the local integration fixture
