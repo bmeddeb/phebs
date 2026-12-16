@@ -9,7 +9,7 @@ import (
 )
 
 func sweepEvidenceRun(
-	ctx context.Context, s *store.Surreal, now time.Time, staleStagedAfter time.Duration,
+	ctx context.Context, s store.EvidenceStore, now time.Time, staleStagedAfter time.Duration,
 ) (int, error) {
 	for stepCount := 0; stepCount < 100_000; stepCount++ {
 		step, err := s.SweepEvidence(ctx, now, staleStagedAfter)

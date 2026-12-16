@@ -32,7 +32,11 @@ func durableOutcome(
 }
 
 func TestExtractionDomainOutcomePublicationAndLatestOnlyLifecycle(t *testing.T) {
-	s := newTestStore(t)
+	checkExtractionDomainOutcomePublicationAndLatestOnlyLifecycle(t, newTestStore(t))
+}
+
+func checkExtractionDomainOutcomePublicationAndLatestOnlyLifecycle(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "github.com/acme/outcomes"
 	commit := strings.Repeat("1", 40)
@@ -111,7 +115,11 @@ func TestExtractionDomainOutcomePublicationAndLatestOnlyLifecycle(t *testing.T) 
 }
 
 func TestExtractionDomainOutcomeRejectsPublishedAndOwnerDowngrades(t *testing.T) {
-	s := newTestStore(t)
+	checkExtractionDomainOutcomeRejectsPublishedAndOwnerDowngrades(t, newTestStore(t))
+}
+
+func checkExtractionDomainOutcomeRejectsPublishedAndOwnerDowngrades(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "github.com/acme/outcome-fence"
 	commit := strings.Repeat("8", 40)
@@ -174,7 +182,11 @@ func TestExtractionDomainOutcomeRejectsPublishedAndOwnerDowngrades(t *testing.T)
 }
 
 func TestExtractionDomainOutcomeRejectsRetiredAttemptWriter(t *testing.T) {
-	s := newTestStore(t)
+	checkExtractionDomainOutcomeRejectsRetiredAttemptWriter(t, newTestStore(t))
+}
+
+func checkExtractionDomainOutcomeRejectsRetiredAttemptWriter(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "github.com/acme/outcome-owner-fence"
 	commit := strings.Repeat("9", 40)
@@ -219,10 +231,12 @@ func TestExtractionDomainOutcomeRejectsRetiredAttemptWriter(t *testing.T) {
 	}
 }
 
-func TestCandidateControlTerminalRepairAdvancesSameDigestAndClearsOutcome(
-	t *testing.T,
-) {
-	s := newTestStore(t)
+func TestCandidateControlTerminalRepairAdvancesSameDigestAndClearsOutcome(t *testing.T) {
+	checkCandidateControlTerminalRepairAdvancesSameDigestAndClearsOutcome(t, newTestStore(t))
+}
+
+func checkCandidateControlTerminalRepairAdvancesSameDigestAndClearsOutcome(t *testing.T, s evidenceContract) {
+	t.Helper()
 	ctx := context.Background()
 	repository := "github.com/acme/control-repair"
 	commit := candidateCommit('3')

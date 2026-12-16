@@ -35,7 +35,7 @@ func (extractor *replayCountingExtractor) Extract(ctx context.Context, corpus sd
 }
 
 type replayCountingStore struct {
-	*store.Surreal
+	recoveryStore
 	reads   int
 	missing bool
 }
@@ -45,13 +45,16 @@ func (state *replayCountingStore) GetPartitionedExtractionReplayRoot(ctx context
 	if state.missing {
 		return "", "", store.ErrNotFound
 	}
-	return state.Surreal.GetPartitionedExtractionReplayRoot(ctx, repository, domain, runID)
+	return state.recoveryStore.GetPartitionedExtractionReplayRoot(ctx, repository, domain, runID)
 }
 
 func TestPartitionReplayNativeDeltaReturnAndRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	fixture := newRecoveryPreparationFixtureOptions(t, ctx, 3, false)
+	checkPartitionReplay(t, ctx, newRecoveryPreparationFixtureOptions(t, ctx, 3, false))
+}
+func checkPartitionReplay(t *testing.T, ctx context.Context, fixture *recoveryPreparationFixture) {
+	t.Helper()
 	repositoryDir, err := phebssync.SafeRepoDir(fixture.dataDir, fixture.repository)
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +68,7 @@ func TestPartitionReplayNativeDeltaReturnAndRestart(t *testing.T) {
 	fixture.source.Source = extractionpublication.GitSparseSource{
 		DataDir: fixture.dataDir, OpenDomain: fixture.reconciler.OpenDomain, PartitionReplay: true,
 	}
-	sealStore := &replayCountingStore{Surreal: fixture.state}
+	sealStore := &replayCountingStore{recoveryStore: fixture.state}
 	var reports []extractionpublication.PartitionTimingReport
 	fixture.runtime.TimingReports = func(raw []byte) error {
 		var report extractionpublication.PartitionTimingReport

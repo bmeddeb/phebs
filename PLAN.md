@@ -22452,9 +22452,8 @@ validation. The database pointer alone never authorizes a filesystem read.
   inputs. The replacement, evidence revision when content changes, pending
   jobs and current job projections commit together.
 - The resolver checks the requested domains against independently published
-  declaration rows. The evidence writer in PHEBS-88 must replace them under
-  the same repository lock and invalidate dependent results. Until then,
-  only the integration fixture supplies nonempty declaration authority.
+  declaration rows. PHEBS-88 supplies these rows from the evidence writer
+  under the same repository lock and invalidates dependent results.
   Caller publication follows in PHEBS-89 and server selection in PHEBS-93.
 - A marker remains until validation and database commit succeed. On either
   store a recovered candidate matching the durable pointer replays its
@@ -22478,3 +22477,60 @@ checks restart, missing files, corrupt bytes and stale work on both stores.
 `TestPostgresPublicationCommit` drops both PostgreSQL commit responses,
 compares canonical bytes, denies a downstream job insert to prove rollback,
 and races an old repair observation against a recreated catalog.
+
+### PHEBS-88 evidence staging and partition replay
+
+**2026-12-16.** PostgreSQL schema 12 adds run-scoped occurrences, claims,
+chunk receipts, publication and attempt state, domain outcomes, partition
+roots and pins. Immutable content atoms can be shared across repositories.
+Resolving a citation always requires a matching repository, run and
+occurrence. A pinned superseded run can resolve citations but stays out
+of assertion listings.
+
+- Both stores normalize the same batch and hash the same fields. PostgreSQL
+  locks the run before looking up the receipt. Exact retries return without
+  charging twice. New chunks charge submitted facts, newly stored occurrences
+  and assertions, and the change in distinct supporting and contradicting
+  references. A failed merge rolls back the entire chunk.
+- Publication locks the repository before the run. It checks the indexed
+  commit, analysis unit, latest attempt and candidate control captured at
+  staging. Receipt sums, run counters and physical claims, occurrences and
+  reference counts must agree. A unique index permits one published run per
+  extraction scope. The pointer, outcome, declaration, dependent catalog
+  invalidation and pending resolver work commit together.
+- A partition seal binds the submitted plan and root, independent of the
+  previous root chosen at commit. A terminal refusal can describe fewer
+  facts than were staged. Its reason remains available after restart.
+  Atlas excludes refused roots before reading any assertions. A retained
+  seal can authenticate reusable content even when its old citations no
+  longer belong to the current candidate.
+- Current and prior roots and explicit pins protect runs. The bounded
+  collector rechecks pins after acquiring the run lock. Atom insertion and
+  orphan collection use shared and exclusive transaction locks respectively.
+  Broader retention orchestration follows in PHEBS-92. The server backend
+  choice remains unchanged through this ticket.
+
+Run `make ci-postgres` with the local fixtures. `TestPostgresEvidenceContract`
+uses the same assertion, publication race, deletion and repair checks as
+SurrealDB. `TestPostgresEvidenceReplay` and `TestEvidenceReplay` stage four
+concurrent copies of one chunk. One receipt records one fact, two rows and
+one reference. The tests reopen the store during staging and after refusal
+and replacement, then check the Atlas operation and source citation.
+`TestPostgresPublicationCommit` denies a resolver declaration insert to
+check rollback of the seal and root before retrying.
+
+The three-file protobuf fixture uses the same worker and Git history on
+both stores. Run `TestPartitionReplayNativeDeltaReturnAndRestart` for
+SurrealDB and `TestPostgresPartitionReplay` for PostgreSQL. Both recorded
+the following counts on macOS arm64.
+
+| Input | Extracted partitions | Reused partitions | Facts |
+| --- | ---: | ---: | ---: |
+| Cold A | 3 | 0 | 12 |
+| B with one changed file | 1 | 2 | 12 |
+| A content restored in a new commit | 1 | 2 | 12 |
+
+The restored declarations match A and all occurrences cite the new
+commit. Corrupt or absent cache entries rebuild individually. Changed
+policy, changed implementation or missing seal forces all three partitions
+to rebuild. Partial generations leave the preceding root in place.

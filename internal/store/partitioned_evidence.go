@@ -690,11 +690,7 @@ func (s *Surreal) GetPartitionedExtractionDomainReference(
 	}
 	if len(rows) == 1 {
 		value := rows[0]
-		if value.Schema != PartitionedExtractionDomainSchema || value.Repository != repository ||
-			value.Domain != domain || value.RunID == "" || len(value.RunID) > maxEvidenceIdentityBytes ||
-			!validSHA256Digest(value.PlanDigest) || !validSHA256Digest(value.RootDigest) ||
-			!validSHA256Digest(value.CandidateDigest) || !validSHA256Digest(value.SourceDigest) ||
-			!validSHA256Digest(value.ObservationDigest) || len(value.Disposition) > 64 {
+		if !value.Valid(repository, domain) {
 			return PartitionedExtractionDomainReference{}, errors.New("get partitioned extraction domain reference: invalid current row")
 		}
 		return value, nil

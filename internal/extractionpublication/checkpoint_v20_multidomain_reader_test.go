@@ -142,7 +142,7 @@ func TestV20CheckpointPersistentMultidomainReader(t *testing.T) {
 			if err != nil {
 				t.Fatal("new persistent engine lifetime", err)
 			}
-			fixture.state, fixture.evidence.Surreal = next, next
+			fixture.state, fixture.evidence.recoveryStore = next, next
 			fixture.runtime.Store, fixture.reconciler.Evidence = next, next
 			fence := fixture.runtime.Fence.(extractionpublication.AuthorityFence)
 			fence.Store = next

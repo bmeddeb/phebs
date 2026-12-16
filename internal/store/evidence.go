@@ -987,6 +987,10 @@ func evidenceBatchDigest(batch normalizedEvidenceBatch) (string, error) {
 }
 
 func normalizeEvidenceBatch(run *ExtractionRun, atoms []EvidenceAtom, assocs []SnapshotEvidence, asserts []Assertion, now time.Time) (normalizedEvidenceBatch, error) {
+	return prepareEvidenceRows(run, atoms, assocs, asserts, now, nil)
+}
+
+func prepareEvidenceRows(run *ExtractionRun, atoms []EvidenceAtom, assocs []SnapshotEvidence, asserts []Assertion, now time.Time, typed *PreparedEvidenceChunk) (normalizedEvidenceBatch, error) {
 	batch := normalizedEvidenceBatch{}
 	if len(atoms) > maxEvidenceBatchRows || len(assocs) > maxEvidenceBatchRows || len(asserts) > maxEvidenceBatchRows {
 		return batch, fmt.Errorf("evidence batch exceeds %d rows of one kind", maxEvidenceBatchRows)
@@ -1008,6 +1012,9 @@ func normalizeEvidenceBatch(run *ExtractionRun, atoms []EvidenceAtom, assocs []S
 			continue
 		}
 		atomIDs[a.ID] = true
+		if typed != nil {
+			typed.Atoms = append(typed.Atoms, a)
+		}
 		batch.atoms = append(batch.atoms, map[string]any{
 			"rid": evidenceAtomRecordID(a.ID), "atom_id": a.ID,
 			"schema_version": a.SchemaVersion, "blob_digest": a.BlobDigest,
@@ -1054,6 +1061,9 @@ func normalizeEvidenceBatch(run *ExtractionRun, atoms []EvidenceAtom, assocs []S
 		assocIDs[e.ID] = true
 		associatedAtoms[e.AtomID] = true
 		associationKey := hashIdentity("association_", run.ID, e.ID)
+		if typed != nil {
+			typed.Occurrences = append(typed.Occurrences, e)
+		}
 		batch.assocs = append(batch.assocs, map[string]any{
 			"rid":           snapshotEvidenceRecordID(run.ID, e.ID),
 			"occurrence_id": e.ID, "association_key": associationKey,
@@ -1146,6 +1156,9 @@ func normalizeEvidenceBatch(run *ExtractionRun, atoms []EvidenceAtom, assocs []S
 		a := normalized[id]
 		assertionKey := hashIdentity("assertion_", run.ID, a.ID)
 		attributeKey := hashIdentity("assertion_attributes_", a.Tier, a.CodeRole, a.Detail)
+		if typed != nil {
+			typed.Assertions = append(typed.Assertions, a)
+		}
 		batch.asserts = append(batch.asserts, map[string]any{
 			"rid":          assertionRecordID(run.ID, a.ID),
 			"assertion_id": a.ID, "assertion_key": assertionKey,
@@ -1387,10 +1400,7 @@ func (s *Surreal) GetEvidenceChunkAccounting(
 		return EvidenceChunkAccounting{}, fmt.Errorf("get evidence chunk accounting: %w", ErrNotFound)
 	}
 	record := rows[0]
-	if record.RunID != runID || record.ChunkID != chunkID ||
-		!validSHA256Digest(record.ContentDigest) || record.FactCount <= 0 ||
-		record.RowDelta < 0 || record.ReferenceDelta < 0 ||
-		record.RowDelta > maxEvidenceRowsPerRun || record.ReferenceDelta > maxEvidenceReferenceEdges {
+	if !EvidenceChunkAccounting(record).Valid(runID, chunkID) {
 		return EvidenceChunkAccounting{}, errors.New("get evidence chunk accounting: invalid stored receipt")
 	}
 	return EvidenceChunkAccounting(record), nil
@@ -2284,39 +2294,37 @@ func (row assertionRec) assertion() Assertion {
 	}
 }
 
-// ListAssertions performs publication filtering in the same database
-// statement as assertion selection. A two-query Go-side join could return a
-// run that was superseded between queries. Stable ordering precedes LIMIT.
-func (s *Surreal) ListAssertions(ctx context.Context, q AssertionQuery) ([]Assertion, error) {
+// PageLimit validates a published assertion query and applies the shared cap.
+func (q AssertionQuery) PageLimit() (int, error) {
 	if strings.TrimSpace(q.Repo) == "" {
-		return nil, errors.New("list assertions: repo scope required")
+		return 0, errors.New("list assertions: repo scope required")
 	}
 	if q.Object != "" && q.ObjectPrefix != "" {
-		return nil, errors.New("list assertions: object and object prefix are mutually exclusive")
+		return 0, errors.New("list assertions: object and object prefix are mutually exclusive")
 	}
 	if !utf8.ValidString(q.Repo) || len(q.Repo) > maxEvidenceIdentityBytes {
-		return nil, errors.New("list assertions: invalid repo scope")
+		return 0, errors.New("list assertions: invalid repo scope")
 	}
 	if q.RunID != "" && (!utf8.ValidString(q.RunID) || len(q.RunID) > maxEvidenceIdentityBytes) {
-		return nil, errors.New("list assertions: invalid run scope")
+		return 0, errors.New("list assertions: invalid run scope")
 	}
 	if q.Scope != nil {
 		if err := validateExtractionScope(*q.Scope); err != nil {
-			return nil, fmt.Errorf("list assertions: %w", err)
+			return 0, fmt.Errorf("list assertions: %w", err)
 		}
 		if q.Scope.Repository != q.Repo {
-			return nil, errors.New("list assertions: extraction scope repository does not match repo")
+			return 0, errors.New("list assertions: extraction scope repository does not match repo")
 		}
 	} else if q.RunID == "" {
-		return nil, errors.New("list assertions: run id or exact extraction scope required")
+		return 0, errors.New("list assertions: run id or exact extraction scope required")
 	}
 	if q.ObjectPrefix != "" &&
 		(!utf8.ValidString(q.ObjectPrefix) || len(q.ObjectPrefix) > maxEvidenceIdentityBytes) {
-		return nil, errors.New("list assertions: invalid object prefix")
+		return 0, errors.New("list assertions: invalid object prefix")
 	}
 	if q.After != nil {
 		if q.After.ID == "" || q.After.RunID == "" {
-			return nil, errors.New("list assertions: continuation requires assertion and run ids")
+			return 0, errors.New("list assertions: continuation requires assertion and run ids")
 		}
 		for name, value := range map[string]string{
 			"predicate": q.After.Predicate,
@@ -2326,7 +2334,7 @@ func (s *Surreal) ListAssertions(ctx context.Context, q AssertionQuery) ([]Asser
 			"run_id":    q.After.RunID,
 		} {
 			if !utf8.ValidString(value) || len(value) > maxEvidenceIdentityBytes {
-				return nil, fmt.Errorf("list assertions: invalid continuation %s", name)
+				return 0, fmt.Errorf("list assertions: invalid continuation %s", name)
 			}
 		}
 	}
@@ -2335,7 +2343,18 @@ func (s *Surreal) ListAssertions(ctx context.Context, q AssertionQuery) ([]Asser
 		limit = 1000
 	}
 	if limit > 5000 {
-		return nil, fmt.Errorf("list assertions: maximum limit is 5000: %w", ErrResultLimit)
+		return 0, fmt.Errorf("list assertions: maximum limit is 5000: %w", ErrResultLimit)
+	}
+	return limit, nil
+}
+
+// ListAssertions performs publication filtering in the same database
+// statement as assertion selection. A two-query Go-side join could return a
+// run that was superseded between queries. Stable ordering precedes LIMIT.
+func (s *Surreal) ListAssertions(ctx context.Context, q AssertionQuery) ([]Assertion, error) {
+	limit, err := q.PageLimit()
+	if err != nil {
+		return nil, err
 	}
 	vars := map[string]any{
 		"limit":                       limit + 1,

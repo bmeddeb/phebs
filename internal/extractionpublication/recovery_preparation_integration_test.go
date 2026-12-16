@@ -302,10 +302,26 @@ func TestCurrentRecoveryPreparationRealStoreReadCounts(t *testing.T) {
 	}
 }
 
+type recoveryStore interface {
+	store.Store
+	store.GenerationSchedulerStore
+	RetireCurrentGenerationSchedule(context.Context, store.GenerationSchedule) error
+	store.GenerationStaleLeaseTransitionReaper
+	store.CandidateManifestPublicationStore
+	store.EvidenceStore
+	store.PartitionedEvidenceStore
+	store.PartitionedExtractionRunStore
+	store.EvidenceChunkAccountingStore
+	GetPartitionedExtractionDomainReference(context.Context, string, string) (store.PartitionedExtractionDomainReference, error)
+	ListPartitionedAssertions(context.Context, store.AssertionQuery, store.PartitionedAssertionAuthority) ([]store.Assertion, error)
+	ResolvePartitionedEvidence(context.Context, store.PartitionedAssertionAuthority, string) (*store.EvidenceResolution, error)
+	GetPartitionedExtractionReplayRoot(context.Context, string, string, string) (string, string, error)
+	ReleaseOneUnrootedPartitionRun(context.Context) (bool, error)
+}
 type recoveryPreparationFixture struct {
 	repository string
 	dataDir    string
-	state      *store.Surreal
+	state      recoveryStore
 	runtime    *extractionpublication.Runtime
 	reconciler *extractionpublication.Reconciler
 	authority  extractionpublication.PlanningAuthority
@@ -324,15 +340,19 @@ func newRecoveryPreparationFixtureOptions(t *testing.T, ctx context.Context, par
 
 func newRecoveryPreparationFixtureDomainOptions(t *testing.T, ctx context.Context, parts int, persistent bool, prefixParts, suffixParts int) *recoveryPreparationFixture {
 	t.Helper()
+	open := store.OpenLocalMemory
+	if persistent {
+		open = store.OpenLocal
+	}
+	return recoveryFixtureWithStore(t, ctx, parts, prefixParts, suffixParts, func(ctx context.Context, dir string) (recoveryStore, error) { return open(ctx, dir) })
+}
+func recoveryFixtureWithStore(t *testing.T, ctx context.Context, parts, prefixParts, suffixParts int, open func(context.Context, string) (recoveryStore, error)) *recoveryPreparationFixture {
+	t.Helper()
 	if parts < 1 || parts > 3 {
 		t.Fatal("bounded fixture requires one to three parts")
 	}
 	const repository = "example.invalid/recovery-preparation"
 	dataDir := t.TempDir()
-	open := store.OpenLocalMemory
-	if persistent {
-		open = store.OpenLocal
-	}
 	state, err := open(ctx, dataDir)
 	if err != nil {
 		t.Fatal(err)
@@ -463,7 +483,7 @@ func newRecoveryPreparationFixtureDomainOptions(t *testing.T, ctx context.Contex
 		SourceGenerationDigest:      recoveryPreparationDigest("selected test source"),
 		ObservationGenerationDigest: recoveryPreparationDigest("selected test observation"),
 	}
-	fixture.evidence = &recoveryPreparationEvidence{Surreal: state}
+	fixture.evidence = &recoveryPreparationEvidence{recoveryStore: state}
 	fixture.runtime = &extractionpublication.Runtime{
 		Root: filepath.Join(dataDir, "extraction-publications"), Store: state,
 		Executor:  &extract.EvidencePartitionExecutor{Evidence: fixture.evidence, Extractors: extractors},
@@ -615,13 +635,13 @@ func (source *recoveryPreparationSource) AcquirePartition(ctx context.Context, p
 }
 
 type recoveryPreparationEvidence struct {
-	*store.Surreal
+	recoveryStore
 	appends int
 }
 
 func (evidence *recoveryPreparationEvidence) AddEvidenceChunk(ctx context.Context, runID, chunkID string, factCount int, atoms []store.EvidenceAtom, associations []store.SnapshotEvidence, assertions []store.Assertion) error {
 	evidence.appends++
-	return evidence.Surreal.AddEvidenceChunk(ctx, runID, chunkID, factCount, atoms, associations, assertions)
+	return evidence.recoveryStore.AddEvidenceChunk(ctx, runID, chunkID, factCount, atoms, associations, assertions)
 }
 
 type recoveryPreparationFile struct {
