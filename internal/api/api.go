@@ -221,10 +221,13 @@ type Options struct {
 	Visible func(ctx context.Context) func(store.Repo) bool
 
 	// T7.4 webhook: empty secret leaves POST /api/webhook unregistered.
-	// ResyncConnections are the code-host connection names to re-sync on
-	// repository-membership events.
+	// ResyncConnections resolves the code-host connection names to re-sync on
+	// repository-membership events. It is called once per event and returns
+	// a release the handler defers until every enqueue of that event is
+	// issued, so the configuration generation stays registered while it is
+	// being applied.
 	WebhookSecret     string
-	ResyncConnections []string
+	ResyncConnections func() ([]string, func())
 }
 
 func apiCapabilities(opts Options) []string {

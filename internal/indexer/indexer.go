@@ -25,6 +25,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
 	"github.com/bmeddeb/phebs/internal/analysisunit"
+	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/dispatchadmission"
 	"github.com/bmeddeb/phebs/internal/focusedindex"
 	"github.com/bmeddeb/phebs/internal/repositoryindex"
@@ -303,9 +304,10 @@ type Indexer struct {
 	Verbose bool
 	// Logger receives verbose indexing output. Nil uses log.Default().
 	Logger *log.Logger
-	// Revisions is the validated per-repository selector -> full Git ref
-	// allowlist. HEAD is always implicit and is never present in this map.
-	Revisions map[string]map[string]string
+	// Snapshots supplies the validated per-repository selector -> full Git ref
+	// allowlist. Each index job resolves it from the current configuration
+	// generation. HEAD is always implicit and is never present in that map.
+	Snapshots config.Source
 	// AnalysisUnits is the validated repository-keyed semantic scope. Its
 	// presence selects the focused child and manifest-bound publication.
 	AnalysisUnits map[string]analysisunit.Scope
@@ -352,8 +354,17 @@ func (ix *Indexer) Handle(ctx context.Context, job store.Job) error {
 
 // Index runs the child builder over the repo's bare mirror and records the
 // exact revision set on success. Repositories without an allowlist retain the
-// child's HEAD-only default.
+// child's HEAD-only default. The configuration snapshot acquired at entry
+// stays registered until Index returns — covering reuse checks, the child
+// build, publication and completions — so a reload cannot certify the
+// previous generation idle while this job is still applying the revision set
+// it resolved.
 func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error {
+	if ix.Snapshots == nil {
+		return fmt.Errorf("index %s: the indexer has no configuration snapshot source", repo.Name)
+	}
+	snap, release := ix.Snapshots.Acquire()
+	defer release()
 	target := repo.Name
 	dir, err := sync.SafeRepoDir(ix.DataDir, target)
 	if err != nil {
@@ -402,7 +413,7 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 	if err != nil {
 		return fmt.Errorf("index %s: resolve HEAD: %w", repo.Name, err)
 	}
-	revisions, err := ix.resolveRevisions(ctx, dir, repo.Name, head)
+	revisions, err := ix.resolveRevisions(ctx, dir, repo.Name, head, snap.Config.Revisions[repo.Name])
 	if err != nil {
 		return fmt.Errorf("index %s: resolve revisions: %w", repo.Name, err)
 	}
@@ -930,9 +941,8 @@ func (ix *Indexer) verbosef(format string, args ...any) {
 	}
 }
 
-func (ix *Indexer) resolveRevisions(ctx context.Context, dir, repoName, head string) ([]store.IndexedRevision, error) {
+func (ix *Indexer) resolveRevisions(ctx context.Context, dir, repoName, head string, configured map[string]string) ([]store.IndexedRevision, error) {
 	resolved := []store.IndexedRevision{{Selector: "HEAD", Branch: "HEAD", Commit: head}}
-	configured := ix.Revisions[repoName]
 	selectors := make([]string, 0, len(configured))
 	for selector := range configured {
 		selectors = append(selectors, selector)

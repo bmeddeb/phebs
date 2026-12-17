@@ -80,7 +80,7 @@ connections:
 	if err != nil || len(names) != 1 {
 		t.Fatalf("initial sync = %v, %v", names, err)
 	}
-	if err := (&indexer.Indexer{DataDir: dataDir, Bin: bin, Store: st}).Index(ctx, store.Repo{Name: names[0]}, false); err != nil {
+	if err := (&indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), DataDir: dataDir, Bin: bin, Store: st}).Index(ctx, store.Repo{Name: names[0]}, false); err != nil {
 		t.Fatalf("initial index: %v", err)
 	}
 	indexedBefore, err := st.GetRepo(ctx, names[0])
@@ -584,7 +584,7 @@ connections:
 	if _, err := phebssync.SyncConnection(ctx, st, dataDir, cfg.Connections[0], nil); err != nil {
 		t.Fatalf("advance pre-backup sync: %v", err)
 	}
-	if err := (&indexer.Indexer{DataDir: dataDir, Bin: bin, Store: st}).Index(
+	if err := (&indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), DataDir: dataDir, Bin: bin, Store: st}).Index(
 		ctx, store.Repo{Name: names[0]}, false,
 	); err != nil {
 		t.Fatalf("advance pre-backup index: %v", err)
@@ -1183,14 +1183,14 @@ connections:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := phebssync.Handler(cfg, restored)(ctx, *syncJob); err != nil {
+	if err := phebssync.Handler(config.NewSnapshots(cfg), restored)(ctx, *syncJob); err != nil {
 		t.Fatalf("startup sync: %v", err)
 	}
 	indexJob, err := restored.ClaimJob(ctx, store.JobIndex, "restore-test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (&indexer.Indexer{DataDir: dataDir, Bin: bin, Store: restored}).Handle(
+	if err := (&indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), DataDir: dataDir, Bin: bin, Store: restored}).Handle(
 		ctx, *indexJob,
 	); err != nil {
 		t.Fatalf("startup index no-op: %v", err)
@@ -1475,7 +1475,7 @@ analysis_units:
 	scope := analysisunit.Scope{
 		Repository: repository, Name: "recovery-service", Primary: []string{"main.go"},
 	}
-	index := &indexer.Indexer{
+	index := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}),
 		DataDir: dataDir,
 		Bin:     zoektBinary(t), FocusedBin: focusedBinary(t),
 		Store: st, AnalysisUnits: map[string]analysisunit.Scope{repository: scope},

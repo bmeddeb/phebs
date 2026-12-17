@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/analysisunit"
+	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/focusedindex"
 	"github.com/bmeddeb/phebs/internal/indexer"
 	"github.com/bmeddeb/phebs/internal/search"
@@ -205,7 +206,7 @@ func TestFocusedManifestAndPublicationMarkerFailClosed(t *testing.T) {
 	scope := analysisunit.Scope{
 		Repository: repository, Name: "service", Primary: []string{"service"},
 	}
-	ix := &indexer.Indexer{
+	ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}),
 		DataDir: dataDir, Bin: whole, FocusedBin: focused, Store: st,
 		AnalysisUnits: map[string]analysisunit.Scope{repository: scope},
 	}
@@ -313,7 +314,7 @@ func TestFocusedSameCommitNarrowingIgnoresStaleSharedSearcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ix := &indexer.Indexer{
+	ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}),
 		DataDir: dataDir, Bin: whole, FocusedBin: focused, Store: st,
 		AnalysisUnits: map[string]analysisunit.Scope{
 			repository: {
@@ -417,7 +418,7 @@ func TestWholeCommitChangeIgnoresIndefinitelyStaleSharedSearcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ix := &indexer.Indexer{DataDir: dataDir, Bin: bin, Store: st}
+	ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), DataDir: dataDir, Bin: bin, Store: st}
 	if err := ix.Index(ctx, store.Repo{Name: repository}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -578,7 +579,7 @@ func TestWholePublicationIntegrityErrorsQueueBoundedRepair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ix := &indexer.Indexer{DataDir: dataDir, Bin: bin, Store: st}
+	ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), DataDir: dataDir, Bin: bin, Store: st}
 	if err := ix.Index(ctx, store.Repo{Name: repository}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -797,7 +798,7 @@ func corpusWithStore(t *testing.T, ctx context.Context) (*search.Searcher, store
 	if err != nil {
 		t.Fatal(err)
 	}
-	ix := &indexer.Indexer{DataDir: dataDir, Bin: bin, Store: st}
+	ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), DataDir: dataDir, Bin: bin, Store: st}
 
 	fixtures := []struct {
 		repo  string
@@ -938,13 +939,11 @@ func TestSearchMultipleRevisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ix := &indexer.Indexer{
-		DataDir: dataDir, Bin: bin, Store: st,
-		Revisions: map[string]map[string]string{repoName: {
-			"release": "refs/heads/release/1",
-			"v1":      "refs/tags/v1.0.0",
-		}},
-	}
+	snapshots := config.NewSnapshots(&config.Config{Revisions: map[string]map[string]string{repoName: {
+		"release": "refs/heads/release/1",
+		"v1":      "refs/tags/v1.0.0",
+	}}})
+	ix := &indexer.Indexer{Snapshots: snapshots, DataDir: dataDir, Bin: bin, Store: st}
 	if err := ix.Index(ctx, store.Repo{Name: repoName}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1052,7 +1051,13 @@ func TestSearchMultipleRevisions(t *testing.T) {
 
 	// Removing the allowlist republishes a HEAD-only shard even though HEAD
 	// itself did not move; the retired selector becomes unreachable.
-	ix.Revisions = nil
+	// A reload is a snapshot transition, not an in-place field edit.
+	reload := snapshots.BeginReload()
+	if _, err := reload.Publish(&config.Config{}); err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
 	if err := ix.Index(ctx, store.Repo{Name: repoName}, false); err != nil {
 		t.Fatal(err)
 	}

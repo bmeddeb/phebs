@@ -284,7 +284,7 @@ func TestOrchestration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sync.Handler(cfg, st)(ctx, *job); err != nil {
+	if err := sync.Handler(config.NewSnapshots(cfg), st)(ctx, *job); err != nil {
 		t.Fatalf("handler: %v", err)
 	}
 
@@ -348,7 +348,7 @@ func TestHandlerClassifiesBusyArtifactAuditAsDeferral(t *testing.T) {
 			{Name: "blocked", Type: "git", URL: "file://" + blockedOrigin},
 		},
 	}
-	handler := sync.Handler(configuration, state)
+	handler := sync.Handler(config.NewSnapshots(configuration), state)
 	job := store.Job{Target: "fixture"}
 	if err := handler(ctx, job); err != nil {
 		t.Fatalf("initial handler: %v", err)

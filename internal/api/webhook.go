@@ -90,11 +90,17 @@ func webhookHandler(opts Options) http.HandlerFunc {
 			respond(w, http.StatusAccepted, "fetch enqueued for "+name)
 		case "repository", "installation_repositories":
 			// membership may have changed: re-list the code-host connections
+			// of the current configuration generation; the generation stays
+			// registered until the last enqueue of this event is issued
 			failed := false
-			for _, conn := range opts.ResyncConnections {
-				if err := store.EnqueueUnlessInFlight(r.Context(), opts.Store, store.JobSync, conn); err != nil {
-					log.Printf("webhook: enqueue sync %s: %v", conn, err)
-					failed = true
+			if opts.ResyncConnections != nil {
+				names, release := opts.ResyncConnections()
+				defer release()
+				for _, conn := range names {
+					if err := store.EnqueueUnlessInFlight(r.Context(), opts.Store, store.JobSync, conn); err != nil {
+						log.Printf("webhook: enqueue sync %s: %v", conn, err)
+						failed = true
+					}
 				}
 			}
 			if failed {

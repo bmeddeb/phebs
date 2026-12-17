@@ -417,10 +417,10 @@ func startServeSyncRunners(d *serveDeps) error {
 	}
 	runner := &store.Runner{Store: st, Kind: store.JobSync, Owners: owners,
 		Handle: phebssync.HandlerWithLifecycles(
-			cfg, st, d.callerPublications, d.serviceRuntime,
+			d.snapshots, st, d.callerPublications, d.serviceRuntime,
 		),
 		Interval: cfg.Sync.Interval(), Diagnostics: cfg.Diagnostics.Jobs}
-	fetchRunner := &store.Runner{Store: st, Kind: store.JobFetch, Handle: phebssync.FetchHandler(cfg, st), Owners: owners,
+	fetchRunner := &store.Runner{Store: st, Kind: store.JobFetch, Handle: phebssync.FetchHandler(d.snapshots, st), Owners: owners,
 		Interval: cfg.Sync.Interval(), Diagnostics: cfg.Diagnostics.Jobs}
 	bindT4013ExactReports(d.exactReports, d.exact.failReport, nil, runner, fetchRunner)
 	configureT422SelectedJobLeases(d.semanticLaunch != nil, runner, fetchRunner)
@@ -430,12 +430,12 @@ func startServeSyncRunners(d *serveDeps) error {
 	if watched := phebssync.Watched(cfg); len(watched) > 0 {
 		log.Printf("watch mode: polling %d local repo(s)", len(watched))
 		d.runBackground(func() {
-			(&phebssync.Watcher{Store: st, Conns: watched, Revisions: cfg.Revisions, Owners: owners, DataDir: cfg.Server.DataDir}).Run(ctx)
+			(&phebssync.Watcher{Store: st, Source: d.snapshots, Owners: owners, DataDir: cfg.Server.DataDir}).Run(ctx)
 		})
 	}
 	// T7.5: periodic freshness for remote connections
 	if every := cfg.Sync.ResyncEvery(); every > 0 {
-		d.runBackground(func() { phebssync.ResyncWithOwners(ctx, st, cfg, every, owners) })
+		d.runBackground(func() { phebssync.ResyncWithOwners(ctx, st, d.snapshots, every, owners) })
 	}
 	return nil
 }
@@ -1145,7 +1145,7 @@ func startServeIndexPipeline(d *serveDeps) error {
 			FocusedBin:    focusedBin,
 			Store:         st,
 			Verbose:       cfg.Indexing.Verbose,
-			Revisions:     cfg.Revisions,
+			Snapshots:     d.snapshots,
 			AnalysisUnits: d.analysisUnits,
 			OnIndexed:     d.onIndexed,
 			AdmitDerived: func(admitCtx context.Context, estimatedBytes int64) error {

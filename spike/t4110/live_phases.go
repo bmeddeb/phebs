@@ -35,7 +35,7 @@ func (h *liveHarness) warmNoop(ctx context.Context, cost *PhaseCost) error {
 	if err != nil {
 		return err
 	}
-	index := &indexer.Indexer{
+	index := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}),
 		DataDir: h.dataDir, Bin: h.zoektBinary,
 		BinSHA256: h.zoektSHA256, Store: h.state,
 	}

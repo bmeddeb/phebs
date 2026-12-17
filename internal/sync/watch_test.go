@@ -149,7 +149,7 @@ func TestWatcherEnqueuesOnHeadMove(t *testing.T) {
 	}
 
 	conn := config.Connection{Name: "w", Type: "git", URL: origin, Watch: true}
-	w := &sync.Watcher{Store: st, Conns: []config.Connection{conn}, Interval: 40 * time.Millisecond}
+	w := &sync.Watcher{Store: st, Source: config.NewSnapshots(&config.Config{Connections: []config.Connection{conn}}), Interval: 40 * time.Millisecond}
 	go w.Run(ctx)
 
 	pendingCount := func() int {
@@ -206,7 +206,7 @@ func TestWatcherResolvesHomeRelativePath(t *testing.T) {
 	st := &watchQueueStore{}
 	conn := config.Connection{Name: "w", Type: "git", URL: "~/Uber/go-code", Watch: true}
 	w := &sync.Watcher{
-		Store: st, Conns: []config.Connection{conn}, Interval: 30 * time.Millisecond,
+		Store: st, Source: config.NewSnapshots(&config.Config{Connections: []config.Connection{conn}}), Interval: 30 * time.Millisecond,
 	}
 	done := make(chan struct{})
 	go func() {
@@ -269,8 +269,9 @@ func TestWatcherEnqueuesWhenAllowlistedRefMovesWithoutHEAD(t *testing.T) {
 	st := &watchQueueStore{}
 	conn := config.Connection{Name: "w", Type: "git", URL: origin, Watch: true}
 	w := &sync.Watcher{
-		Store: st, Conns: []config.Connection{conn}, Interval: 30 * time.Millisecond,
-		Revisions: config.RevisionAllowlist{repoName: {"release": "refs/heads/release"}},
+		Store: st, Interval: 30 * time.Millisecond,
+		Source: config.NewSnapshots(&config.Config{Connections: []config.Connection{conn},
+			Revisions: config.RevisionAllowlist{repoName: {"release": "refs/heads/release"}}}),
 	}
 	go w.Run(ctx)
 	pendingCount := func() int {
@@ -361,7 +362,7 @@ func TestWatcherFirstTickSkipsWhenMirrorMatches(t *testing.T) {
 
 	st := &watchQueueStore{}
 	conn := config.Connection{Name: "w", Type: "git", URL: origin, Watch: true}
-	w := &sync.Watcher{Store: st, Conns: []config.Connection{conn}, Interval: 20 * time.Millisecond, DataDir: dataDir}
+	w := &sync.Watcher{Store: st, Source: config.NewSnapshots(&config.Config{Connections: []config.Connection{conn}}), Interval: 20 * time.Millisecond, DataDir: dataDir}
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
@@ -409,7 +410,7 @@ func TestWatcherFirstTickEnqueuesWhenMirrorBehind(t *testing.T) {
 
 	st := &watchQueueStore{}
 	conn := config.Connection{Name: "w", Type: "git", URL: origin, Watch: true}
-	w := &sync.Watcher{Store: st, Conns: []config.Connection{conn}, Interval: 20 * time.Millisecond, DataDir: dataDir}
+	w := &sync.Watcher{Store: st, Source: config.NewSnapshots(&config.Config{Connections: []config.Connection{conn}}), Interval: 20 * time.Millisecond, DataDir: dataDir}
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
@@ -421,4 +422,81 @@ func TestWatcherFirstTickEnqueuesWhenMirrorBehind(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("first tick did not enqueue for a mirror behind its source")
+}
+
+// hasPending reports whether the watcher enqueued a sync job.
+func (s *watchQueueStore) hasPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pending
+}
+
+// TestWatcherObservesReloadedWatchConnections proves the watcher reads the
+// watched set per tick: a connection flipped to watch:true by a reload is
+// picked up on the next tick without restarting the loop.
+func TestWatcherObservesReloadedWatchConnections(t *testing.T) {
+	origin := t.TempDir()
+	gitc(t, origin, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(origin, "w.go"), []byte("package w\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "add", ".")
+	gitc(t, origin, "commit", "-m", "one")
+
+	st := &watchQueueStore{}
+	unwatched := &config.Config{Connections: []config.Connection{{Name: "w", Type: "git", URL: origin}}}
+	watched := &config.Config{Connections: []config.Connection{{Name: "w", Type: "git", URL: origin, Watch: true}}}
+	source := config.NewSnapshots(unwatched)
+	w := &sync.Watcher{Store: st, Source: source, Interval: 10 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	time.Sleep(40 * time.Millisecond)
+	if st.hasPending() {
+		t.Fatal("watcher enqueued for a connection with watch:false")
+	}
+	reload := source.BeginReload()
+	if _, err := reload.Publish(watched); err != nil {
+		reload.End()
+		t.Fatalf("Publish() error = %v", err)
+	}
+	reload.End()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) && !st.hasPending() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !st.hasPending() {
+		t.Fatal("watcher did not observe the reloaded watch connection")
+	}
+}
+
+// TestWatcherReleasesReaderOnSkippedTicks covers the watcher boundary: ticks
+// that skip every connection (unreadable source path) must still release the
+// snapshot reader, so a reload's wait is not stuck behind a broken poll.
+func TestWatcherReleasesReaderOnSkippedTicks(t *testing.T) {
+	st := &watchQueueStore{}
+	source := config.NewSnapshots(&config.Config{Connections: []config.Connection{
+		{Name: "broken", Type: "git", URL: "/nonexistent/missing-repo", Watch: true},
+	}})
+	w := &sync.Watcher{Store: st, Source: source, Interval: 10 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	time.Sleep(30 * time.Millisecond) // several skipped ticks
+	reload := source.BeginReload()
+	published, err := reload.Publish(&config.Config{})
+	if err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer waitCancel()
+	if err := source.WaitIdle(waitCtx, published.Generation); err != nil {
+		t.Fatalf("WaitIdle() error = %v, want the skipped watcher ticks to release their readers", err)
+	}
 }

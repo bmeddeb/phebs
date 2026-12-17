@@ -24,11 +24,15 @@ import (
 )
 
 type Watcher struct {
-	Store     store.Store
-	Conns     []config.Connection // watched local connections only
-	Revisions config.RevisionAllowlist
-	Interval  time.Duration // default 3s
-	Owners    *dispatchadmission.Owners
+	Store store.Store
+	// Source is read once per tick: the watched connections and the revision
+	// allowlist come from the current configuration generation, so a reload
+	// that changes revisions is honored by the next tick. Whether a watcher
+	// loop exists at all is still decided at startup (dynamic watcher
+	// lifecycle is a later phase).
+	Source   config.Source
+	Interval time.Duration // default 3s
+	Owners   *dispatchadmission.Owners
 	// DataDir, when set, lets the first tick compare each source with its
 	// bare mirror. A mirror that already carries the source's HEAD branch,
 	// HEAD commit and allowlisted refs only records the baseline: boot-time
@@ -74,34 +78,44 @@ func (w *Watcher) Run(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		for _, conn := range w.Conns {
-			source, err := resolveGenericGitSource(conn.URL)
-			if err != nil {
-				continue
-			}
-			if source.localPath == "" {
-				continue
-			}
-			fingerprint, err := watchFingerprint(ctx, source.localPath, w.Revisions[source.repoName])
-			if err != nil {
-				continue // repo busy or gone; next tick retries
-			}
-			prev, seen := last[conn.Name]
-			if !seen && w.mirrorMatches(ctx, source, fingerprint) {
-				last[conn.Name] = fingerprint
-				continue
-			}
-			if !seen || prev != fingerprint {
-				if err := store.EnqueuePending(ctx, w.Store, store.JobSync, conn.Name, false); err != nil {
-					continue // do not advance the baseline until the intent is durable
-				}
-				if seen {
-					log.Printf("watch: %s indexed revision moved, sync requested", conn.Name)
-				}
-			}
-			last[conn.Name] = fingerprint
+		w.tick(ctx, turn, last)
+	}
+}
+
+// tick polls every watched connection of the current configuration
+// generation. The owner turn and the snapshot reader are released by
+// deferred calls, so an early return can leak neither.
+func (w *Watcher) tick(ctx context.Context, turn dispatchadmission.OwnerTurn, last map[string]string) {
+	defer turn.End()
+	snap, release := w.Source.Acquire()
+	defer release()
+	revisions := snap.Config.Revisions
+	for _, conn := range Watched(snap.Config) {
+		source, err := resolveGenericGitSource(conn.URL)
+		if err != nil {
+			continue
 		}
-		turn.End()
+		if source.localPath == "" {
+			continue
+		}
+		fingerprint, err := watchFingerprint(ctx, source.localPath, revisions[source.repoName])
+		if err != nil {
+			continue // repo busy or gone; next tick retries
+		}
+		prev, seen := last[conn.Name]
+		if !seen && w.mirrorMatches(ctx, source, fingerprint, revisions) {
+			last[conn.Name] = fingerprint
+			continue
+		}
+		if !seen || prev != fingerprint {
+			if err := store.EnqueuePending(ctx, w.Store, store.JobSync, conn.Name, false); err != nil {
+				continue // do not advance the baseline until the intent is durable
+			}
+			if seen {
+				log.Printf("watch: %s indexed revision moved, sync requested", conn.Name)
+			}
+		}
+		last[conn.Name] = fingerprint
 	}
 }
 
@@ -109,7 +123,7 @@ func (w *Watcher) Run(ctx context.Context) {
 // symbolic HEAD, HEAD commit and allowlisted refs. Reads are lock-free:
 // fetch updates refs atomically, so a concurrent sync yields either the old
 // or the new value and a mismatch simply keeps the enqueue.
-func (w *Watcher) mirrorMatches(ctx context.Context, source genericGitSource, fingerprint string) bool {
+func (w *Watcher) mirrorMatches(ctx context.Context, source genericGitSource, fingerprint string, revisions config.RevisionAllowlist) bool {
 	if w.DataDir == "" {
 		return false
 	}
@@ -120,7 +134,7 @@ func (w *Watcher) mirrorMatches(ctx context.Context, source genericGitSource, fi
 	if _, err := os.Stat(filepath.Join(mirror, "HEAD")); err != nil {
 		return false
 	}
-	mirrorPrint, err := watchFingerprint(ctx, mirror, w.Revisions[source.repoName])
+	mirrorPrint, err := watchFingerprint(ctx, mirror, revisions[source.repoName])
 	if err != nil || mirrorPrint != fingerprint {
 		return false
 	}

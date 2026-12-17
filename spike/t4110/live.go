@@ -544,7 +544,7 @@ func (h *liveHarness) cold(
 	}); err != nil {
 		return fmt.Errorf("seed target repository: %w", err)
 	}
-	index := &indexer.Indexer{
+	index := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}),
 		DataDir: h.dataDir, Bin: h.zoektBinary,
 		BinSHA256: receipt.Implementation.ZoektExecutableSHA256, Store: h.state,
 	}

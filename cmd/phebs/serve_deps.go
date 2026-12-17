@@ -51,6 +51,11 @@ type serveDeps struct {
 	semanticLaunch *t422SemanticLaunch
 	cfg            *config.Config
 	rawConfig      []byte
+	// snapshots is the running configuration holder: reloadable consumers
+	// acquire one generation per operation. cfg stays the startup generation
+	// for restart-bound reads, which the PR 1 config diff rejects under a
+	// reload.
+	snapshots *config.Snapshots
 
 	exs                []extract.Extractor
 	resolverRegistry   *resolvermaterialize.Registry

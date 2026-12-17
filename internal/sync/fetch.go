@@ -61,9 +61,15 @@ func cloneAuth(ctx context.Context, conn config.Connection) ([]string, error) {
 // FetchHandler adapts webhook-driven single-repo fetches to the store.Runner
 // (T7.4): the job target is a repo name; the mirror is fetched with the
 // claiming connection's credentials and indexing is chained. Unlike a
-// connection sync this never lists the host — one push, one fetch.
-func FetchHandler(cfg *config.Config, st store.Store) func(context.Context, store.Job) error {
+// connection sync this never lists the host — one push, one fetch. Each job
+// acquires one configuration snapshot and uses it for the whole fetch: the
+// data directory and the claiming connection's credentials come from the same
+// generation.
+func FetchHandler(source config.Source, st store.Store) func(context.Context, store.Job) error {
 	return func(ctx context.Context, job store.Job) error {
+		snap, release := source.Acquire()
+		defer release()
+		cfg := snap.Config
 		dir, err := SafeRepoDir(cfg.Server.DataDir, job.Target)
 		if err != nil {
 			return fmt.Errorf("fetch %s: %w", job.Target, err)
@@ -84,7 +90,7 @@ func FetchHandler(cfg *config.Config, st store.Store) func(context.Context, stor
 		if repo.Deleting {
 			return nil
 		}
-		conn, err := claimingConnection(ctx, cfg, st, job.Target)
+		conn, err := claimingConnection(ctx, cfg.Connections, st, job.Target)
 		if err != nil {
 			return err
 		}
@@ -117,13 +123,15 @@ func FetchHandler(cfg *config.Config, st store.Store) func(context.Context, stor
 }
 
 // claimingConnection resolves the configured connection that owns a repo, so
-// a fetch can reuse its credentials.
-func claimingConnection(ctx context.Context, cfg *config.Config, st store.Store, repoName string) (config.Connection, error) {
+// a fetch can reuse its credentials. conns is the connection list of the
+// snapshot the caller acquired: order decides which credentials win when
+// several connections claim the repository.
+func claimingConnection(ctx context.Context, conns []config.Connection, st store.Store, repoName string) (config.Connection, error) {
 	claims, err := st.GetRepoConnections(ctx, repoName)
 	if err != nil {
 		return config.Connection{}, err
 	}
-	for _, c := range cfg.Connections {
+	for _, c := range conns {
 		if slices.Contains(claims, c.Name) {
 			return c, nil
 		}
