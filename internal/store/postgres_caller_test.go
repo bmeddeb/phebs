@@ -3,7 +3,9 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -152,6 +154,50 @@ func TestPostgresCallerPublicationWaits(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPostgresCallerReplay(t *testing.T) {
+	ctx := t.Context()
+	const database = "phebs_call_replay"
+	db := postgresFixture(t, database)()
+	f := newCallerPublicationFixture(t, db, "github.com/acme/caller-replay")
+	admin, err := pgx.Connect(ctx, fmt.Sprintf("host=%s port=%s user=phebs_migrator dbname=%s sslmode=disable", os.Getenv("PHEBS_TEST_SOCKET"), os.Getenv("PHEBS_TEST_PORT"), database))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = admin.Close(context.Background()) }()
+
+	// Both null and [] pass the stored admission validator. Simulate the
+	// former without changing the canonical encoding of any other field.
+	a, err := db.GetCallerGenerationAdmission(ctx, f.generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Refusals = nil
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "UPDATE phebs.caller_admission SET payload=$1", raw); err != nil {
+		t.Fatal(err)
+	}
+
+	pairs := []store.CallerLeafPair{f.publication.Pairs[0].Pair, f.publication.Pairs[1].Pair}
+	a.RecordedAt = time.Now()
+	if err := db.RecordCallerGenerationAdmission(ctx, *f.job, *a, pairs); err != nil {
+		t.Fatalf("equivalent retry: %v", err)
+	}
+	a.PeakOpenFiles = 4 // Different from the fixture's five, still within the admission limit.
+	if err := db.RecordCallerGenerationAdmission(ctx, *f.job, *a, pairs); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("changed peak: %v", err)
+	}
+	var after []byte
+	if err := admin.QueryRow(ctx, "SELECT payload FROM phebs.caller_admission").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw, after) {
+		t.Fatal("replay changed the immutable admission")
 	}
 }
 
