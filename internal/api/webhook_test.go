@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -291,5 +292,56 @@ func TestWebhookMembershipKeepsGenerationRegisteredThroughEnqueues(t *testing.T)
 	}
 	if releaseCalls != 1 {
 		t.Fatalf("release calls = %d, want exactly one after the event", releaseCalls)
+	}
+}
+
+// TestWebhookMembershipEmptyNamesStillReleases covers the no-work boundary:
+// an accessor that resolves no connections must still get its release.
+func TestWebhookMembershipEmptyNamesStillReleases(t *testing.T) {
+	const hmacSecret = "membership-empty"
+	releaseCalls := 0
+	fs := &jobStore{}
+	h := api.New(api.Options{Version: "t", Store: fs, WebhookSecret: hmacSecret,
+		ResyncConnections: func() ([]string, func()) {
+			return nil, func() { releaseCalls++ }
+		}})
+	body := `{"repository":{"clone_url":"https://github.com/foo/bar.git"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/webhook", strings.NewReader(body))
+	req.Header.Set("X-GitHub-Event", "repository")
+	req.Header.Set("X-Hub-Signature-256", sign(hmacSecret, body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", rec.Code)
+	}
+	if len(fs.jobs) != 0 {
+		t.Fatalf("jobs = %v, want no enqueues", fs.jobs)
+	}
+	if releaseCalls != 1 {
+		t.Fatalf("release calls = %d, want exactly one", releaseCalls)
+	}
+}
+
+// TestWebhookMembershipEnqueueErrorStillReleases covers the failure boundary:
+// a refused enqueue answers 500 and must not leak the generation.
+func TestWebhookMembershipEnqueueErrorStillReleases(t *testing.T) {
+	const hmacSecret = "membership-error"
+	releaseCalls := 0
+	fs := &jobStore{enqueueErr: errors.New("enqueue refused")}
+	h := api.New(api.Options{Version: "t", Store: fs, WebhookSecret: hmacSecret,
+		ResyncConnections: func() ([]string, func()) {
+			return []string{"gh", "gl"}, func() { releaseCalls++ }
+		}})
+	body := `{"repository":{"clone_url":"https://github.com/foo/bar.git"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/webhook", strings.NewReader(body))
+	req.Header.Set("X-GitHub-Event", "repository")
+	req.Header.Set("X-Hub-Signature-256", sign(hmacSecret, body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if releaseCalls != 1 {
+		t.Fatalf("release calls = %d, want exactly one after a failed enqueue", releaseCalls)
 	}
 }

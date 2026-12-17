@@ -331,3 +331,181 @@ func TestSnapshotsIsCurrentFencesByGeneration(t *testing.T) {
 		t.Fatal("IsCurrent(nil) = true")
 	}
 }
+
+// TestSnapshotsNewReadersDoNotBlockWaitIdle pins the steady-state boundary: a
+// WaitIdle for generation N must not be starved by readers that keep entering
+// the current (N) generation, only by readers of older ones.
+func TestSnapshotsNewReadersDoNotBlockWaitIdle(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	_, releaseOld := s.Acquire()
+
+	reload := s.BeginReload()
+	published, err := reload.Publish(mustEmptyConfig(t))
+	if err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
+
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				_, release := s.Acquire()
+				release()
+			}
+		}()
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- s.WaitIdle(context.Background(), published.Generation) }()
+	select {
+	case err := <-waited:
+		close(stop)
+		readers.Wait()
+		releaseOld()
+		t.Fatalf("WaitIdle() returned %v while an older reader was still registered", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseOld()
+	select {
+	case err := <-waited:
+		close(stop)
+		readers.Wait()
+		if err != nil {
+			t.Fatalf("WaitIdle() error = %v, want nil even with current-generation readers active", err)
+		}
+	case <-time.After(5 * time.Second):
+		close(stop)
+		readers.Wait()
+		t.Fatal("WaitIdle() was starved by current-generation readers")
+	}
+}
+
+// TestSnapshotsMultipleSupersededReaders covers two generations below the
+// published one: the wait must cover every older generation, not only the
+// previous current one.
+func TestSnapshotsMultipleSupersededReaders(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	_, releaseGen1 := s.Acquire()
+	reload := s.BeginReload()
+	if _, err := reload.Publish(mustEmptyConfig(t)); err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
+	_, releaseGen2 := s.Acquire()
+	published := publishSnapshot(t, s)
+
+	waited := make(chan error, 1)
+	go func() { waited <- s.WaitIdle(context.Background(), published.Generation) }()
+	select {
+	case err := <-waited:
+		t.Fatalf("WaitIdle() returned %v with generation-1 and generation-2 readers registered", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseGen1()
+	select {
+	case err := <-waited:
+		t.Fatalf("WaitIdle() returned %v with a generation-2 reader still registered", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseGen2()
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("WaitIdle() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("WaitIdle() did not return after every older reader released")
+	}
+}
+
+// TestSnapshotsPublishedConfigPointerStaysStable pins immutability: an older
+// snapshot keeps its exact configuration object across later reloads.
+func TestSnapshotsPublishedConfigPointerStaysStable(t *testing.T) {
+	first := mustEmptyConfig(t)
+	s := NewSnapshots(first)
+	held := s.Current()
+	second := mustEmptyConfig(t)
+	reload := s.BeginReload()
+	if _, err := reload.Publish(second); err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
+	if s.Current().Config != second {
+		t.Fatal("Current().Config is not the last published configuration")
+	}
+	if held.Config != first {
+		t.Fatal("a held snapshot's configuration pointer changed across a reload")
+	}
+}
+
+// TestSnapshotsReadersMapEmptiesAfterRelease checks the bookkeeping does not
+// leak entries: balanced acquire/release leaves no registered generations.
+func TestSnapshotsReadersMapEmptiesAfterRelease(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	for i := 0; i < 3; i++ {
+		_, release := s.Acquire()
+		release()
+		release() // idempotent
+	}
+	s.mu.Lock()
+	readers := len(s.readers)
+	s.mu.Unlock()
+	if readers != 0 {
+		t.Fatalf("readers map has %d entries after balanced releases", readers)
+	}
+}
+
+// TestSnapshotsWaitIdleBoundaryGenerations documents the generation bounds:
+// no generation below the held reader blocks the wait, while a generation
+// above it still waits for that reader (the wait is strictly "older than
+// gen", so WaitIdle(2) covers generation-1 readers).
+func TestSnapshotsWaitIdleBoundaryGenerations(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	_, release := s.Acquire()
+	for _, gen := range []uint64{0, 1} {
+		if err := s.WaitIdle(context.Background(), gen); err != nil {
+			t.Fatalf("WaitIdle(%d) error = %v, want nil: no reader is older than it", gen, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := s.WaitIdle(ctx, 2); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("WaitIdle(2) error = %v, want the generation-1 reader to hold it past the deadline", err)
+	}
+	release()
+	if err := s.WaitIdle(context.Background(), 2); err != nil {
+		t.Fatalf("WaitIdle(2) after release error = %v, want nil", err)
+	}
+}
+
+// TestReloadMisuseAfterEnd makes the end-of-boundary misuse visible: Publish
+// and WaitIdle after End must not run outside the serialization lock, and a
+// double End must not panic on an unlocked mutex.
+func TestReloadMisuseAfterEnd(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	reload := s.BeginReload()
+	reload.End()
+	reload.End() // idempotent, no double-unlock panic
+	if _, err := reload.Publish(mustEmptyConfig(t)); err == nil {
+		t.Fatal("Publish() after End() = nil error, want a refusal")
+	}
+	if err := reload.WaitIdle(context.Background()); err == nil {
+		t.Fatal("WaitIdle() after End() = nil error, want a refusal")
+	}
+	// The lock itself was released: a fresh reload can run.
+	publishSnapshot(t, s)
+	if got := s.Current().Generation; got != 2 {
+		t.Fatalf("Current().Generation = %d, want 2", got)
+	}
+}

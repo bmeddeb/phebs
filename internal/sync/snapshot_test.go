@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -195,4 +196,66 @@ func waitForEnqueue(t *testing.T, st *resyncStore, target string) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	t.Fatalf("resync never enqueued %q", target)
+}
+
+// TestClaimingConnectionRejectsUnknownAndEmptyClaims covers the boundary
+// paths: a store claiming a name that no longer exists in the configuration,
+// and a repository with no claims at all, must both fail without panicking.
+func TestClaimingConnectionRejectsUnknownAndEmptyClaims(t *testing.T) {
+	conns := []config.Connection{{Name: "primary", Type: "github", Token: "t"}}
+	st := &claimingStore{claims: map[string][]string{
+		"github.com/acme/api": {"ghost"},
+	}}
+	if _, err := claimingConnection(context.Background(), conns, st, "github.com/acme/api"); err == nil {
+		t.Fatal("claimingConnection() with only unknown claimers = nil error")
+	}
+	st.claims["github.com/acme/empty"] = nil
+	if _, err := claimingConnection(context.Background(), conns, st, "github.com/acme/empty"); err == nil {
+		t.Fatal("claimingConnection() with no claims = nil error")
+	}
+	if _, err := claimingConnection(context.Background(), conns, st, "github.com/acme/unlisted"); err == nil {
+		t.Fatal("claimingConnection() for an unchained repository = nil error")
+	}
+}
+
+// erroringResyncStore fails every enqueue; the tick helper still runs through
+// its defers, so the reader and the owner turn are released on the error path.
+type erroringResyncStore struct {
+	resyncStore
+}
+
+func (s *erroringResyncStore) EnqueuePending(context.Context, store.JobKind, string, bool) (*store.Job, error) {
+	return nil, errors.New("enqueue refused")
+}
+
+// TestResyncReleasesReaderOnEnqueueErrors covers the tick error path: even
+// when every enqueue fails, a reload's WaitIdle must not stay blocked by the
+// resync loop.
+func TestResyncReleasesReaderOnEnqueueErrors(t *testing.T) {
+	cfg := &config.Config{Connections: []config.Connection{{Name: "remote-a", Type: "github", Users: []string{"u"}}}}
+	source := config.NewSnapshots(cfg)
+	st := &erroringResyncStore{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ResyncWithOwners(ctx, st, source, 5*time.Millisecond, nil)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	time.Sleep(30 * time.Millisecond) // several failing ticks
+	reload := source.BeginReload()
+	published, err := reload.Publish(&config.Config{Connections: cfg.Connections})
+	if err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer waitCancel()
+	if err := source.WaitIdle(waitCtx, published.Generation); err != nil {
+		t.Fatalf("WaitIdle() error = %v, want the failing resync ticks to release their readers", err)
+	}
 }

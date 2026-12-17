@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 // Snapshot is one immutable runtime configuration generation. Consumers
@@ -86,6 +87,8 @@ func (s *Snapshots) Acquire() (*Snapshot, func()) {
 type Reload struct {
 	snapshots *Snapshots
 	published *Snapshot
+	end       sync.Once
+	ended     atomic.Bool
 }
 
 // BeginReload acquires the serialization lock and returns the reload. End
@@ -107,6 +110,9 @@ func (r *Reload) Current() *Snapshot {
 // generation, and a later WaitIdle failure happens with that generation
 // already visible.
 func (r *Reload) Publish(cfg *Config) (*Snapshot, error) {
+	if r.ended.Load() {
+		return nil, errors.New("config: reload already ended")
+	}
 	if r.published != nil {
 		return nil, errors.New("config: reload already published")
 	}
@@ -130,12 +136,21 @@ func (r *Reload) WaitIdle(ctx context.Context) error {
 	if r.published == nil {
 		return errors.New("config: reload has not published")
 	}
+	if r.ended.Load() {
+		return errors.New("config: reload already ended")
+	}
 	return r.snapshots.WaitIdle(ctx, r.published.Generation)
 }
 
-// End releases the serialization lock.
+// End releases the serialization lock. It is idempotent: a double End must not
+// panic on an unlocked mutex, and a reload that already ended refuses
+// Publish and WaitIdle instead of running outside the serialization
+// boundary (sync.Once and the ended flag make that misuse visible).
 func (r *Reload) End() {
-	r.snapshots.transition.Unlock()
+	r.end.Do(func() {
+		r.ended.Store(true)
+		r.snapshots.transition.Unlock()
+	})
 }
 
 // WaitIdle waits until no reader holds a generation older than gen. It

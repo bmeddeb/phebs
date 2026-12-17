@@ -1187,3 +1187,26 @@ func TestIndexHoldsSnapshotThroughPublication(t *testing.T) {
 	default:
 	}
 }
+
+// TestIndexReleasesSnapshotOnEarlyError covers the failure boundary: the
+// reader acquired at entry is released by the deferred call on an early
+// rejection (unsafe repository name), so a reload's wait is not stuck.
+func TestIndexReleasesSnapshotOnEarlyError(t *testing.T) {
+	holder := config.NewSnapshots(&config.Config{})
+	ix := &indexer.Indexer{DataDir: t.TempDir(), Snapshots: holder}
+	if err := ix.Index(context.Background(), store.Repo{Name: "../escape"}, false); err == nil {
+		t.Fatal("Index() with an unsafe repository name = nil error")
+	}
+	reload := holder.BeginReload()
+	published, err := reload.Publish(&config.Config{})
+	if err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer waitCancel()
+	if err := holder.WaitIdle(waitCtx, published.Generation); err != nil {
+		t.Fatalf("WaitIdle() error = %v, want the early Index rejection to release its reader", err)
+	}
+}

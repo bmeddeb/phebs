@@ -471,3 +471,32 @@ func TestWatcherObservesReloadedWatchConnections(t *testing.T) {
 		t.Fatal("watcher did not observe the reloaded watch connection")
 	}
 }
+
+// TestWatcherReleasesReaderOnSkippedTicks covers the watcher boundary: ticks
+// that skip every connection (unreadable source path) must still release the
+// snapshot reader, so a reload's wait is not stuck behind a broken poll.
+func TestWatcherReleasesReaderOnSkippedTicks(t *testing.T) {
+	st := &watchQueueStore{}
+	source := config.NewSnapshots(&config.Config{Connections: []config.Connection{
+		{Name: "broken", Type: "git", URL: "/nonexistent/missing-repo", Watch: true},
+	}})
+	w := &sync.Watcher{Store: st, Source: source, Interval: 10 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	time.Sleep(30 * time.Millisecond) // several skipped ticks
+	reload := source.BeginReload()
+	published, err := reload.Publish(&config.Config{})
+	if err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer waitCancel()
+	if err := source.WaitIdle(waitCtx, published.Generation); err != nil {
+		t.Fatalf("WaitIdle() error = %v, want the skipped watcher ticks to release their readers", err)
+	}
+}
