@@ -354,8 +354,17 @@ func (ix *Indexer) Handle(ctx context.Context, job store.Job) error {
 
 // Index runs the child builder over the repo's bare mirror and records the
 // exact revision set on success. Repositories without an allowlist retain the
-// child's HEAD-only default.
+// child's HEAD-only default. The configuration snapshot acquired at entry
+// stays registered until Index returns — covering reuse checks, the child
+// build, publication and completions — so a reload cannot certify the
+// previous generation idle while this job is still applying the revision set
+// it resolved.
 func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error {
+	if ix.Snapshots == nil {
+		return fmt.Errorf("index %s: the indexer has no configuration snapshot source", repo.Name)
+	}
+	snap, release := ix.Snapshots.Acquire()
+	defer release()
 	target := repo.Name
 	dir, err := sync.SafeRepoDir(ix.DataDir, target)
 	if err != nil {
@@ -404,9 +413,7 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 	if err != nil {
 		return fmt.Errorf("index %s: resolve HEAD: %w", repo.Name, err)
 	}
-	snap, release := ix.Snapshots.Acquire()
 	revisions, err := ix.resolveRevisions(ctx, dir, repo.Name, head, snap.Config.Revisions[repo.Name])
-	release()
 	if err != nil {
 		return fmt.Errorf("index %s: resolve revisions: %w", repo.Name, err)
 	}

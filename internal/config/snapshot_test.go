@@ -9,33 +9,53 @@ import (
 	"time"
 )
 
-func mustParseSnapshotConfig(t *testing.T, in string) *Config {
+// emptyConfig returns a freshly parsed empty configuration for a reload
+// candidate. Callbacks that run in spawned goroutines use it directly so a
+// failure routes through the error channel instead of t.Fatalf.
+func emptyConfig() (*Config, error) {
+	return Parse([]byte("{}"))
+}
+
+func mustEmptyConfig(t *testing.T) *Config {
 	t.Helper()
-	cfg, err := Parse([]byte(in))
+	cfg, err := emptyConfig()
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
 	return cfg
 }
 
-func TestSnapshotsTransitionPublishesMonotonicGenerations(t *testing.T) {
-	s := NewSnapshots(mustParseSnapshotConfig(t, "{}"))
-	first := s.Current()
-	if first == nil || first.Generation != 1 {
-		t.Fatalf("Current() = %+v, want generation 1", first)
+// publishSnapshot runs one complete reload that publishes an empty
+// configuration and returns the published snapshot.
+func publishSnapshot(t *testing.T, s *Snapshots) *Snapshot {
+	t.Helper()
+	reload := s.BeginReload()
+	defer reload.End()
+	snap, err := reload.Publish(mustEmptyConfig(t))
+	if err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	return snap
+}
+
+func TestSnapshotsPublishesMonotonicGenerations(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	if got := s.Current().Generation; got != 1 {
+		t.Fatalf("Current().Generation = %d, want 1", got)
 	}
 	for i := 0; i < 5; i++ {
-		published, err := s.Transition(func(current *Snapshot) (*Config, error) {
-			if current.Generation != first.Generation+uint64(i) {
-				t.Fatalf("transition saw generation %d, want %d", current.Generation, first.Generation+uint64(i))
-			}
-			return mustParseSnapshotConfig(t, "{}"), nil
-		})
-		if err != nil {
-			t.Fatalf("Transition() error = %v", err)
+		reload := s.BeginReload()
+		if got, want := reload.Current().Generation, uint64(i+1); got != want {
+			reload.End()
+			t.Fatalf("reload Current().Generation = %d, want %d", got, want)
 		}
-		if published.Generation != first.Generation+uint64(i)+1 {
-			t.Fatalf("Transition() generation = %d, want %d", published.Generation, first.Generation+uint64(i)+1)
+		published, err := reload.Publish(mustEmptyConfig(t))
+		reload.End()
+		if err != nil {
+			t.Fatalf("Publish() error = %v", err)
+		}
+		if got, want := published.Generation, uint64(i+2); got != want {
+			t.Fatalf("Publish() generation = %d, want %d", got, want)
 		}
 	}
 	if got := s.Current().Generation; got != 6 {
@@ -43,45 +63,118 @@ func TestSnapshotsTransitionPublishesMonotonicGenerations(t *testing.T) {
 	}
 }
 
-func TestSnapshotsTransitionFailureKeepsCurrent(t *testing.T) {
-	s := NewSnapshots(mustParseSnapshotConfig(t, "{}"))
+func TestReloadPublishRefusesNilAndSecondPublish(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
 	before := s.Current()
-	errBoom := errors.New("boom")
-	if _, err := s.Transition(func(*Snapshot) (*Config, error) {
-		return nil, errBoom
-	}); !errors.Is(err, errBoom) {
-		t.Fatalf("Transition() error = %v, want boom", err)
-	}
-	after := s.Current()
-	if after != before {
-		t.Fatalf("Current() changed after a failed transition: %+v -> %+v", before, after)
-	}
-	if _, err := s.Transition(func(*Snapshot) (*Config, error) {
-		return nil, nil
-	}); err == nil {
-		t.Fatal("Transition() = nil error, want a refusal for a nil candidate")
+	reload := s.BeginReload()
+	defer reload.End()
+	if _, err := reload.Publish(nil); err == nil {
+		t.Fatal("Publish(nil) = nil error, want a refusal")
 	}
 	if s.Current() != before {
-		t.Fatal("a refused nil candidate changed the current snapshot")
+		t.Fatal("a refused nil candidate changed the current generation")
+	}
+	if _, err := reload.Publish(mustEmptyConfig(t)); err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	if _, err := reload.Publish(mustEmptyConfig(t)); err == nil {
+		t.Fatal("second Publish() = nil error, want a refusal")
+	}
+	if got := s.Current().Generation; got != 2 {
+		t.Fatalf("Current().Generation = %d, want 2 after exactly one publish", got)
+	}
+}
+
+// TestReloadWaitIdleIsNotOvertaken is the review regression: while one reload
+// is publishing, waiting for older readers, and reconciling, a second reload
+// must not be able to publish. The serialization boundary covers the whole
+// reload, not just the publication moment.
+func TestReloadWaitIdleIsNotOvertaken(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	oldGen, releaseOld := s.Acquire()
+	if oldGen.Generation != 1 {
+		t.Fatalf("old reader generation = %d, want 1", oldGen.Generation)
+	}
+
+	first := s.BeginReload()
+	published, err := first.Publish(mustEmptyConfig(t))
+	if err != nil {
+		t.Fatalf("Publish() error = %v", err)
+	}
+	// Readers that enter after publication observe the new generation, so the
+	// wait can only be satisfied by the pre-existing reader releasing.
+	if snap, release := s.Acquire(); snap.Generation != published.Generation {
+		releaseOld()
+		release()
+		first.End()
+		t.Fatalf("post-publish Acquire() generation = %d, want %d", snap.Generation, published.Generation)
+	} else {
+		release()
+	}
+
+	waited := make(chan error, 1)
+	go func() { waited <- first.WaitIdle(context.Background()) }()
+
+	secondStarted := make(chan struct{})
+	secondDone := make(chan error, 1)
+	go func() {
+		second := s.BeginReload()
+		close(secondStarted)
+		_, publishErr := second.Publish(mustEmptyConfig(t))
+		second.End()
+		secondDone <- publishErr
+	}()
+
+	select {
+	case <-secondStarted:
+		releaseOld()
+		first.End()
+		t.Fatal("a second reload started while the first was still waiting for older readers")
+	case err := <-waited:
+		_ = err
+		releaseOld()
+		first.End()
+		t.Fatal("WaitIdle() returned before the older reader released")
+	case <-time.After(100 * time.Millisecond):
+	}
+	releaseOld()
+	if err := <-waited; err != nil {
+		t.Fatalf("WaitIdle() error = %v, want nil after release", err)
+	}
+	select {
+	case <-secondStarted:
+		t.Fatal("a second reload started before the first reload ended")
+	case <-time.After(50 * time.Millisecond):
+	}
+	first.End()
+	select {
+	case err := <-secondDone:
+		if err != nil {
+			t.Fatalf("second reload Publish() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second reload never proceeded after the first ended")
+	}
+	if got := s.Current().Generation; got != 3 {
+		t.Fatalf("Current().Generation = %d, want 3 (two reloads published)", got)
 	}
 }
 
 func TestSnapshotsAcquireRegistersReadersAndWaitIdle(t *testing.T) {
-	s := NewSnapshots(mustParseSnapshotConfig(t, "{}"))
+	s := NewSnapshots(mustEmptyConfig(t))
 	snap, release := s.Acquire()
 	if snap.Generation != 1 {
 		t.Fatalf("Acquire() generation = %d, want 1", snap.Generation)
 	}
-	published, err := s.Transition(func(*Snapshot) (*Config, error) {
-		return mustParseSnapshotConfig(t, "{}"), nil
-	})
+	reload := s.BeginReload()
+	published, err := reload.Publish(mustEmptyConfig(t))
+	reload.End()
 	if err != nil {
-		t.Fatalf("Transition() error = %v", err)
+		t.Fatalf("Publish() error = %v", err)
 	}
 
 	waited := make(chan error, 1)
 	go func() { waited <- s.WaitIdle(context.Background(), published.Generation) }()
-
 	select {
 	case err := <-waited:
 		t.Fatalf("WaitIdle() returned %v while a reader still holds generation 1", err)
@@ -100,24 +193,37 @@ func TestSnapshotsAcquireRegistersReadersAndWaitIdle(t *testing.T) {
 	release()
 }
 
-func TestSnapshotsWaitIdleRespectsContext(t *testing.T) {
-	s := NewSnapshots(mustParseSnapshotConfig(t, "{}"))
+func TestReloadWaitIdleRespectsContext(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
 	_, release := s.Acquire()
 	defer release()
-	if _, err := s.Transition(func(*Snapshot) (*Config, error) {
-		return mustParseSnapshotConfig(t, "{}"), nil
-	}); err != nil {
-		t.Fatalf("Transition() error = %v", err)
+	reload := s.BeginReload()
+	if _, err := reload.Publish(mustEmptyConfig(t)); err != nil {
+		t.Fatalf("Publish() error = %v", err)
 	}
+	defer reload.End()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if err := s.WaitIdle(ctx, 2); !errors.Is(err, context.DeadlineExceeded) {
+	if err := reload.WaitIdle(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("WaitIdle() error = %v, want context.DeadlineExceeded", err)
+	}
+	// Post-publication failure: the new generation stays visible.
+	if got := s.Current().Generation; got != 2 {
+		t.Fatalf("Current().Generation = %d, want the published 2 despite the wait failure", got)
+	}
+}
+
+func TestReloadWaitIdleRequiresPublication(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	reload := s.BeginReload()
+	defer reload.End()
+	if err := reload.WaitIdle(context.Background()); err == nil {
+		t.Fatal("WaitIdle() before Publish() = nil error, want a refusal")
 	}
 }
 
 func TestSnapshotsWaitIdleIgnoresCurrentGenerationReaders(t *testing.T) {
-	s := NewSnapshots(mustParseSnapshotConfig(t, "{}"))
+	s := NewSnapshots(mustEmptyConfig(t))
 	snap, release := s.Acquire()
 	defer release()
 	// A reader of the current generation is not in flight against an old one.
@@ -126,29 +232,35 @@ func TestSnapshotsWaitIdleIgnoresCurrentGenerationReaders(t *testing.T) {
 	}
 }
 
-func TestSnapshotsConcurrentTransitionsSerialize(t *testing.T) {
-	s := NewSnapshots(mustParseSnapshotConfig(t, "{}"))
-	const transitions = 50
+func TestSnapshotsConcurrentReloadsSerialize(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	const reloads = 50
 	var inside atomic.Int64
 	var maxInside atomic.Int64
 	var wg sync.WaitGroup
-	errs := make(chan error, transitions)
-	for i := 0; i < transitions; i++ {
+	errs := make(chan error, reloads)
+	for i := 0; i < reloads; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := s.Transition(func(*Snapshot) (*Config, error) {
-				depth := inside.Add(1)
-				for {
-					seen := maxInside.Load()
-					if depth <= seen || maxInside.CompareAndSwap(seen, depth) {
-						break
-					}
+			reload := s.BeginReload()
+			depth := inside.Add(1)
+			for {
+				seen := maxInside.Load()
+				if depth <= seen || maxInside.CompareAndSwap(seen, depth) {
+					break
 				}
-				time.Sleep(time.Millisecond)
-				inside.Add(-1)
-				return mustParseSnapshotConfig(t, "{}"), nil
-			})
+			}
+			time.Sleep(time.Millisecond)
+			inside.Add(-1)
+			candidate, parseErr := emptyConfig()
+			if parseErr != nil {
+				reload.End()
+				errs <- parseErr
+				return
+			}
+			_, err := reload.Publish(candidate)
+			reload.End()
 			errs <- err
 		}()
 	}
@@ -156,19 +268,19 @@ func TestSnapshotsConcurrentTransitionsSerialize(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		if err != nil {
-			t.Fatalf("Transition() error = %v", err)
+			t.Fatalf("reload error = %v", err)
 		}
 	}
 	if got := maxInside.Load(); got != 1 {
-		t.Fatalf("max concurrent transitions = %d, want 1", got)
+		t.Fatalf("max concurrent reloads = %d, want 1", got)
 	}
-	if got := s.Current().Generation; got != transitions+1 {
-		t.Fatalf("Current().Generation = %d, want %d", got, transitions+1)
+	if got := s.Current().Generation; got != reloads+1 {
+		t.Fatalf("Current().Generation = %d, want %d", got, reloads+1)
 	}
 }
 
-func TestSnapshotsAcquirePublishHammer(t *testing.T) {
-	s := NewSnapshots(mustParseSnapshotConfig(t, "{}"))
+func TestSnapshotsAcquireReloadHammer(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	for i := 0; i < 4; i++ {
@@ -192,11 +304,7 @@ func TestSnapshotsAcquirePublishHammer(t *testing.T) {
 		}()
 	}
 	for i := 0; i < 20; i++ {
-		if _, err := s.Transition(func(*Snapshot) (*Config, error) {
-			return mustParseSnapshotConfig(t, "{}"), nil
-		}); err != nil {
-			t.Fatalf("Transition() error = %v", err)
-		}
+		publishSnapshot(t, s)
 	}
 	close(stop)
 	wg.Wait()
@@ -206,18 +314,13 @@ func TestSnapshotsAcquirePublishHammer(t *testing.T) {
 }
 
 func TestSnapshotsIsCurrentFencesByGeneration(t *testing.T) {
-	s := NewSnapshots(mustParseSnapshotConfig(t, "{}"))
+	s := NewSnapshots(mustEmptyConfig(t))
 	snap, release := s.Acquire()
 	defer release()
 	if !s.IsCurrent(snap) {
 		t.Fatal("IsCurrent() = false for the current snapshot")
 	}
-	published, err := s.Transition(func(*Snapshot) (*Config, error) {
-		return mustParseSnapshotConfig(t, "{}"), nil
-	})
-	if err != nil {
-		t.Fatalf("Transition() error = %v", err)
-	}
+	published := publishSnapshot(t, s)
 	if s.IsCurrent(snap) {
 		t.Fatal("IsCurrent() = true for a superseded snapshot")
 	}

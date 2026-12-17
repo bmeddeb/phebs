@@ -102,7 +102,7 @@ func TestWebhook(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fs := &jobStore{}
 			h := api.New(api.Options{Version: "t", APIKey: "apikey", Store: fs,
-				WebhookSecret: secret, ResyncConnections: func() []string { return []string{"gh", "gl"} }})
+				WebhookSecret: secret, ResyncConnections: func() ([]string, func()) { return []string{"gh", "gl"}, func() {} }})
 			req := httptest.NewRequest(http.MethodPost, "/api/webhook", strings.NewReader(tt.body))
 			req.Header.Set("X-GitHub-Event", tt.event)
 			if tt.sig != "" {
@@ -134,7 +134,7 @@ func TestWebhookEdgeCases(t *testing.T) {
 	}
 	newAPI := func(fs *jobStore) http.Handler {
 		return api.New(api.Options{Version: "t", Store: fs, WebhookSecret: secret,
-			ResyncConnections: func() []string { return []string{"gh"} }})
+			ResyncConnections: func() ([]string, func()) { return []string{"gh"}, func() {} }})
 	}
 
 	t.Run("oversize body is 413, not bad-signature", func(t *testing.T) {
@@ -220,7 +220,7 @@ func TestWebhookMembershipReadsResyncConnectionsPerRequest(t *testing.T) {
 	names := []string{"gh"}
 	fs := &jobStore{}
 	h := api.New(api.Options{Version: "t", Store: fs, WebhookSecret: hmacSecret,
-		ResyncConnections: func() []string { return names }})
+		ResyncConnections: func() ([]string, func()) { return names, func() {} }})
 	body := `{"repository":{"clone_url":"https://github.com/foo/bar.git"}}`
 	fire := func() {
 		req := httptest.NewRequest(http.MethodPost, "/api/webhook", strings.NewReader(body))
@@ -240,5 +240,56 @@ func TestWebhookMembershipReadsResyncConnectionsPerRequest(t *testing.T) {
 	fire()
 	if got := strings.Join(fs.jobs, ","); got != "connection_sync_job:gh,connection_sync_job:gl" {
 		t.Fatalf("jobs = %q, want the second event to re-sync the reloaded name", got)
+	}
+}
+
+// hookedJobStore runs a hook before each enqueue, letting a test observe what
+// is registered while the event is still being applied.
+type hookedJobStore struct {
+	jobStore
+	hook func(kind store.JobKind, target string)
+}
+
+func (h *hookedJobStore) EnqueuePending(ctx context.Context, kind store.JobKind, target string, force bool) (*store.Job, error) {
+	if h.hook != nil {
+		h.hook(kind, target)
+	}
+	return h.jobStore.EnqueuePending(ctx, kind, target, force)
+}
+
+// TestWebhookMembershipKeepsGenerationRegisteredThroughEnqueues is the review
+// regression: the accessor's release must run only after the last enqueue of
+// the event, so the configuration generation stays registered while it is
+// applied.
+func TestWebhookMembershipKeepsGenerationRegisteredThroughEnqueues(t *testing.T) {
+	const hmacSecret = "membership-hold"
+	names := []string{"gh", "gl"}
+	releaseCalls := 0
+	fs := &hookedJobStore{}
+	enqueues := 0
+	fs.hook = func(_ store.JobKind, target string) {
+		enqueues++
+		if releaseCalls != 0 {
+			t.Errorf("release ran before enqueue %d (%s), while the event was still applying names", enqueues, target)
+		}
+	}
+	h := api.New(api.Options{Version: "t", Store: fs, WebhookSecret: hmacSecret,
+		ResyncConnections: func() ([]string, func()) {
+			return names, func() { releaseCalls++ }
+		}})
+	body := `{"repository":{"clone_url":"https://github.com/foo/bar.git"}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/webhook", strings.NewReader(body))
+	req.Header.Set("X-GitHub-Event", "repository")
+	req.Header.Set("X-Hub-Signature-256", sign(hmacSecret, body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202 (body %s)", rec.Code, rec.Body)
+	}
+	if enqueues != 2 {
+		t.Fatalf("enqueues = %d, want 2", enqueues)
+	}
+	if releaseCalls != 1 {
+		t.Fatalf("release calls = %d, want exactly one after the event", releaseCalls)
 	}
 }

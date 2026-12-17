@@ -222,11 +222,12 @@ type Options struct {
 
 	// T7.4 webhook: empty secret leaves POST /api/webhook unregistered.
 	// ResyncConnections resolves the code-host connection names to re-sync on
-	// repository-membership events; it is called per event so the handler
-	// observes the current configuration generation. Nil disables membership
-	// re-sync.
+	// repository-membership events. It is called once per event and returns
+	// a release the handler defers until every enqueue of that event is
+	// issued, so the configuration generation stays registered while it is
+	// being applied.
 	WebhookSecret     string
-	ResyncConnections func() []string
+	ResyncConnections func() ([]string, func())
 }
 
 func apiCapabilities(opts Options) []string {

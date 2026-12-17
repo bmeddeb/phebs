@@ -1052,11 +1052,12 @@ func TestSearchMultipleRevisions(t *testing.T) {
 	// Removing the allowlist republishes a HEAD-only shard even though HEAD
 	// itself did not move; the retired selector becomes unreachable.
 	// A reload is a snapshot transition, not an in-place field edit.
-	if _, err := snapshots.Transition(func(*config.Snapshot) (*config.Config, error) {
-		return &config.Config{}, nil
-	}); err != nil {
+	reload := snapshots.BeginReload()
+	if _, err := reload.Publish(&config.Config{}); err != nil {
+		reload.End()
 		t.Fatal(err)
 	}
+	reload.End()
 	if err := ix.Index(ctx, store.Repo{Name: repoName}, false); err != nil {
 		t.Fatal(err)
 	}

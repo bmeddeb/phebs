@@ -457,11 +457,12 @@ func TestWatcherObservesReloadedWatchConnections(t *testing.T) {
 	if st.hasPending() {
 		t.Fatal("watcher enqueued for a connection with watch:false")
 	}
-	if _, err := source.Transition(func(*config.Snapshot) (*config.Config, error) {
-		return watched, nil
-	}); err != nil {
-		t.Fatalf("Transition() error = %v", err)
+	reload := source.BeginReload()
+	if _, err := reload.Publish(watched); err != nil {
+		reload.End()
+		t.Fatalf("Publish() error = %v", err)
 	}
+	reload.End()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) && !st.hasPending() {
 		time.Sleep(5 * time.Millisecond)

@@ -22592,14 +22592,17 @@ fixture does not exercise partition inventory and observation file reads.
   reload needs, without changing operator-visible behavior (no SIGHUP yet).
   - **Decision.** `internal/config` gains `Snapshot{Config, Generation}`, a
     `Source` interface (`Acquire() (snap, release)`) and a `Snapshots` holder.
-    `Transition` serializes reloads (load + diff + publish, and the
-    reconciliation step in the activation PR); publication is the only write
-    and generations are strictly monotonic. Reader tracking per generation
-    backs `WaitIdle(ctx, generation)`: a transition certifies that no
-    in-flight operation still holds an older configuration, and `IsCurrent`
-    is the completion fence later reconciliation PRs use. The published
-    configuration is never mutated in place — a transition hands out a fresh
-    object — so a snapshot a consumer holds stays coherent for its operation.
+    A `Reload` (`BeginReload` → `Publish` → `WaitIdle` → `End`) holds the
+    serialization lock across publication, the wait for older readers and
+    reconciliation, so a second reload cannot overtake the first (review
+    regression: `TestReloadWaitIdleIsNotOvertaken`). `Publish` publishes
+    exactly once per reload and refuses a nil candidate with the current
+    generation still visible; a `WaitIdle` failure after publication happens
+    with the new generation already visible, which the activation PR reports
+    separately from a rejected candidate. Reader tracking per generation
+    backs `WaitIdle`; `IsCurrent` is the completion fence later
+    reconciliation PRs use. The published configuration is never mutated in
+    place, so a snapshot a consumer holds stays coherent for its operation.
   - **Decision.** Reloadable consumers acquire one snapshot per operation and
     thread it through: the sync job (one acquisition before the connection
     lookup, with the connection copied out of the snapshot instead of aliasing
@@ -22608,7 +22611,15 @@ fixture does not exercise partition inventory and observation file reads.
     (watched set and revision allowlist come from the current generation every
     tick), the index job (revisions resolved from the snapshot), and webhook
     membership events (connection names through a per-request accessor).
-    Startup one-shots keep reading the loaded configuration.
+    Startup one-shots keep reading the loaded configuration. A reader's
+    registration covers the last effect that applies the configuration, not
+    just the read: the index job keeps its snapshot registered through reuse
+    checks, the child build, publication and completions (so `WaitIdle`
+    cannot certify the old generation idle at an `AdmitDerived` pause), and
+    the webhook membership handler keeps its generation registered until the
+    last enqueue of the event through the accessor's returned release. The
+    resync and watcher ticks run inside a small helper that defers both the
+    owner turn and the release.
   - **Decision.** Restart-bound reads (data directory, listen address,
     diagnostics, catalogs, extraction switches, retention) keep reading the
     startup configuration: the PR 1 `Restart` list guarantees they cannot

@@ -1129,3 +1129,61 @@ func TestIndexerLockWaitHonorsContext(t *testing.T) {
 		t.Fatalf("blocked index error = %v, want context.DeadlineExceeded", err)
 	}
 }
+
+// TestIndexRefusesMissingSnapshotSource keeps the dependency explicit: a
+// caller that forgets to wire the configuration source gets a clear error,
+// not a panic (a nil allowlist used to mean HEAD-only before PR 2).
+func TestIndexRefusesMissingSnapshotSource(t *testing.T) {
+	ix := &indexer.Indexer{DataDir: t.TempDir()}
+	err := ix.Index(context.Background(), store.Repo{Name: "example.com/a/b"}, false)
+	if err == nil || !strings.Contains(err.Error(), "no configuration snapshot source") {
+		t.Fatalf("Index() error = %v, want the missing-snapshot-source refusal", err)
+	}
+}
+
+// TestIndexHoldsSnapshotThroughPublication is the review regression for the
+// index job: the reader acquired at Index entry must stay registered while the
+// job applies the revision set it resolved, so WaitIdle cannot certify the
+// old generation idle at an AdmitDerived pause before publication.
+func TestIndexHoldsSnapshotThroughPublication(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	ix, st, dataDir := newIndexer(t, ctx)
+	name, _ := fixture(t, ctx, st, dataDir)
+	holder := config.NewSnapshots(&config.Config{})
+	ix.Snapshots = holder
+	waited := make(chan error, 1)
+	early := make(chan struct{}, 1)
+	ix.AdmitDerived = func(context.Context, int64) error {
+		reload := holder.BeginReload()
+		if _, err := reload.Publish(&config.Config{}); err != nil {
+			reload.End()
+			return err
+		}
+		reload.End()
+		go func() { waited <- holder.WaitIdle(context.Background(), 2) }()
+		select {
+		case <-waited:
+			early <- struct{}{}
+		case <-time.After(100 * time.Millisecond):
+			// Still blocked: the index job holds generation 1 through publication.
+		}
+		return nil
+	}
+	if err := ix.Index(ctx, store.Repo{Name: name}, true); err != nil {
+		t.Fatalf("Index() error = %v", err)
+	}
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("WaitIdle() error = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("WaitIdle() never completed after the index job returned")
+	}
+	select {
+	case <-early:
+		t.Fatal("WaitIdle() returned while the index job was still applying its revision set")
+	default:
+	}
+}

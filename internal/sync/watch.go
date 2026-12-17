@@ -78,38 +78,44 @@ func (w *Watcher) Run(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		snap, release := w.Source.Acquire()
-		conns := Watched(snap.Config)
-		revisions := snap.Config.Revisions
-		for _, conn := range conns {
-			source, err := resolveGenericGitSource(conn.URL)
-			if err != nil {
-				continue
-			}
-			if source.localPath == "" {
-				continue
-			}
-			fingerprint, err := watchFingerprint(ctx, source.localPath, revisions[source.repoName])
-			if err != nil {
-				continue // repo busy or gone; next tick retries
-			}
-			prev, seen := last[conn.Name]
-			if !seen && w.mirrorMatches(ctx, source, fingerprint, revisions) {
-				last[conn.Name] = fingerprint
-				continue
-			}
-			if !seen || prev != fingerprint {
-				if err := store.EnqueuePending(ctx, w.Store, store.JobSync, conn.Name, false); err != nil {
-					continue // do not advance the baseline until the intent is durable
-				}
-				if seen {
-					log.Printf("watch: %s indexed revision moved, sync requested", conn.Name)
-				}
-			}
-			last[conn.Name] = fingerprint
+		w.tick(ctx, turn, last)
+	}
+}
+
+// tick polls every watched connection of the current configuration
+// generation. The owner turn and the snapshot reader are released by
+// deferred calls, so an early return can leak neither.
+func (w *Watcher) tick(ctx context.Context, turn dispatchadmission.OwnerTurn, last map[string]string) {
+	defer turn.End()
+	snap, release := w.Source.Acquire()
+	defer release()
+	revisions := snap.Config.Revisions
+	for _, conn := range Watched(snap.Config) {
+		source, err := resolveGenericGitSource(conn.URL)
+		if err != nil {
+			continue
 		}
-		release()
-		turn.End()
+		if source.localPath == "" {
+			continue
+		}
+		fingerprint, err := watchFingerprint(ctx, source.localPath, revisions[source.repoName])
+		if err != nil {
+			continue // repo busy or gone; next tick retries
+		}
+		prev, seen := last[conn.Name]
+		if !seen && w.mirrorMatches(ctx, source, fingerprint, revisions) {
+			last[conn.Name] = fingerprint
+			continue
+		}
+		if !seen || prev != fingerprint {
+			if err := store.EnqueuePending(ctx, w.Store, store.JobSync, conn.Name, false); err != nil {
+				continue // do not advance the baseline until the intent is durable
+			}
+			if seen {
+				log.Printf("watch: %s indexed revision moved, sync requested", conn.Name)
+			}
+		}
+		last[conn.Name] = fingerprint
 	}
 }
 

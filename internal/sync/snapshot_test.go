@@ -29,11 +29,12 @@ func (s *countingSource) Acquire() (*config.Snapshot, func()) {
 	if s.swap != nil {
 		next := s.swap
 		s.swap = nil
-		if _, err := s.holder.Transition(func(*config.Snapshot) (*config.Config, error) {
-			return next, nil
-		}); err != nil {
-			panic("test source: transition failed: " + err.Error())
+		reload := s.holder.BeginReload()
+		if _, err := reload.Publish(next); err != nil {
+			reload.End()
+			panic("test source: publish failed: " + err.Error())
 		}
+		reload.End()
 	}
 	return snap, func() { s.released.Add(1); release() }
 }
@@ -175,11 +176,12 @@ func TestResyncReadsASnapshotEveryTick(t *testing.T) {
 		<-done
 	})
 	waitForEnqueue(t, st, "remote-a")
-	if _, err := source.Transition(func(*config.Snapshot) (*config.Config, error) {
-		return second, nil
-	}); err != nil {
-		t.Fatalf("Transition() error = %v", err)
+	reload := source.BeginReload()
+	if _, err := reload.Publish(second); err != nil {
+		reload.End()
+		t.Fatalf("Publish() error = %v", err)
 	}
+	reload.End()
 	waitForEnqueue(t, st, "remote-b")
 }
 

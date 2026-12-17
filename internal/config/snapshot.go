@@ -23,9 +23,9 @@ type Source interface {
 
 // Snapshots is the process-wide holder of the running configuration. It is
 // the coordination point for a configuration transition: publication happens
-// only inside Transition (so concurrent reloads serialize and generations are
-// strictly monotonic), and WaitIdle lets a transition prove that no worker
-// still holds an older configuration.
+// only through a Reload (so concurrent reloads serialize and generations are
+// strictly monotonic), and Reload.WaitIdle lets a transition prove that no
+// worker still holds an older configuration.
 type Snapshots struct {
 	mu         sync.Mutex
 	current    *Snapshot
@@ -54,7 +54,9 @@ func (s *Snapshots) Current() *Snapshot {
 
 // Acquire returns the current snapshot and registers the caller as an active
 // reader of its generation. release is idempotent and must be called when the
-// operation finishes; a transition's WaitIdle depends on it.
+// operation finishes — after the last effect that applies the read
+// configuration, not just before returning it — because a reload's WaitIdle
+// certifies older readers are gone.
 func (s *Snapshots) Acquire() (*Snapshot, func()) {
 	s.mu.Lock()
 	snap := s.current
@@ -73,37 +75,70 @@ func (s *Snapshots) Acquire() (*Snapshot, func()) {
 	}
 }
 
-// Transition serializes configuration changes: fn runs while no other
-// transition is in progress and receives the current snapshot. A non-nil
-// error leaves the current snapshot and generation untouched; on success the
-// returned candidate is published as the next generation. fn must not call
-// Transition (the lock is not reentrant) and must not mutate the candidate it
-// returns. The reconciliation work a reload performs belongs inside fn, so a
-// second transition cannot start while the first is still reconciling.
-func (s *Snapshots) Transition(fn func(current *Snapshot) (*Config, error)) (*Snapshot, error) {
+// Reload owns one configuration transition. It holds the serialization lock
+// from BeginReload until End, so a second reload can neither publish nor
+// reconcile while this one is still in progress — waiting for older readers
+// and reconciling inside the same boundary cannot be overtaken. The phases
+// are explicit so a caller can tell a rejected candidate (Publish or
+// preparation failed, the current generation stays published) from a failure
+// after publication (the new generation is already visible and the caller
+// must decide whether to reconcile, roll back, or report).
+type Reload struct {
+	snapshots *Snapshots
+	published *Snapshot
+}
+
+// BeginReload acquires the serialization lock and returns the reload. End
+// must be called exactly once, after the reload's post-publication work
+// (WaitIdle and reconciliation) finishes.
+func (s *Snapshots) BeginReload() *Reload {
 	s.transition.Lock()
-	defer s.transition.Unlock()
-	s.mu.Lock()
-	current := s.current
-	s.mu.Unlock()
-	candidate, err := fn(current)
-	if err != nil {
-		return nil, err
+	return &Reload{snapshots: s}
+}
+
+// Current returns the configuration the reload started from.
+func (r *Reload) Current() *Snapshot {
+	return r.snapshots.Current()
+}
+
+// Publish makes cfg the next generation. A nil candidate is refused and the
+// current generation stays published; a second Publish on the same reload is
+// refused. After a successful Publish, every Acquire observes the new
+// generation, and a later WaitIdle failure happens with that generation
+// already visible.
+func (r *Reload) Publish(cfg *Config) (*Snapshot, error) {
+	if r.published != nil {
+		return nil, errors.New("config: reload already published")
 	}
-	if candidate == nil {
-		return nil, errors.New("config: transition returned no configuration")
+	if cfg == nil {
+		return nil, errors.New("config: reload published no configuration")
 	}
+	s := r.snapshots
 	s.mu.Lock()
-	next := &Snapshot{Config: candidate, Generation: current.Generation + 1}
+	next := &Snapshot{Config: cfg, Generation: s.current.Generation + 1}
 	s.current = next
 	s.notifyLocked()
 	s.mu.Unlock()
+	r.published = next
 	return next, nil
 }
 
-// WaitIdle waits until no reader holds a generation older than gen. A
-// transition calls it with the generation it just published to certify that
-// no in-flight operation can still act on the previous configuration. It
+// WaitIdle waits until no reader holds a generation older than the one this
+// reload published. It must follow a successful Publish. The reader mutex is
+// free while waiting, so older readers can release; ctx cancels the wait.
+func (r *Reload) WaitIdle(ctx context.Context) error {
+	if r.published == nil {
+		return errors.New("config: reload has not published")
+	}
+	return r.snapshots.WaitIdle(ctx, r.published.Generation)
+}
+
+// End releases the serialization lock.
+func (r *Reload) End() {
+	r.snapshots.transition.Unlock()
+}
+
+// WaitIdle waits until no reader holds a generation older than gen. It
 // returns ctx.Err() when ctx ends first.
 func (s *Snapshots) WaitIdle(ctx context.Context, gen uint64) error {
 	for {

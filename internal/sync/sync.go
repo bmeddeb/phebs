@@ -556,17 +556,24 @@ func ResyncWithOwners(ctx context.Context, st store.Store, source config.Source,
 			if err != nil {
 				return
 			}
-			snap, release := source.Acquire()
-			for _, conn := range snap.Config.Connections {
-				if !IsRemote(conn) {
-					continue
-				}
-				if err := store.EnqueueUnlessInFlight(ctx, st, store.JobSync, conn.Name); err != nil {
-					log.Printf("resync: enqueue %s: %v", conn.Name, err)
-				}
-			}
-			release()
-			turn.End()
+			resyncTurn(ctx, st, source, turn)
+		}
+	}
+}
+
+// resyncTurn re-syncs every remote connection of one configuration
+// generation. The owner turn and the snapshot reader are released by
+// deferred calls, so an early return can leak neither.
+func resyncTurn(ctx context.Context, st store.Store, source config.Source, turn dispatchadmission.OwnerTurn) {
+	defer turn.End()
+	snap, release := source.Acquire()
+	defer release()
+	for _, conn := range snap.Config.Connections {
+		if !IsRemote(conn) {
+			continue
+		}
+		if err := store.EnqueueUnlessInFlight(ctx, st, store.JobSync, conn.Name); err != nil {
+			log.Printf("resync: enqueue %s: %v", conn.Name, err)
 		}
 	}
 }

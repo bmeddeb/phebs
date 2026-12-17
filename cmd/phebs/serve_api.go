@@ -363,17 +363,17 @@ func newServeAPIOptions(d *serveDeps) (api.Options, error) {
 
 	// repository-membership webhook events re-sync every remote connection of
 	// the current configuration generation (the constructor-time name list
-	// would go stale after a reload)
-	resyncConnections := func() []string {
+	// would go stale after a reload); the returned release keeps the
+	// generation registered until the handler's last enqueue
+	resyncConnections := func() ([]string, func()) {
 		snap, release := d.snapshots.Acquire()
-		defer release()
 		var names []string
 		for _, c := range snap.Config.Connections {
 			if phebssync.IsRemote(c) {
 				names = append(names, c.Name)
 			}
 		}
-		return names
+		return names, release
 	}
 	retentionStatus := retentionstatus.New(cfg.Server.DataDir, st)
 	var typedAdmitted func(store.TypedIndexOperator) bool
