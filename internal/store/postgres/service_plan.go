@@ -46,7 +46,31 @@ func saveServicePlan(ctx context.Context, tx pgx.Tx, p store.ServiceStateV3Plan)
 func retireServiceActivation(ctx context.Context, tx pgx.Tx, repo string) error {
 	p, err := getServicePlan(ctx, tx, repo, reconcilePhase)
 	if err == nil && p.State == "running" {
-		return store.ErrConflict
+		if err := lockGenerationRepo(ctx, tx, repo); err != nil {
+			return err
+		}
+		sched, err := scanSchedule(tx.QueryRow(ctx, currentSchedule+" FOR UPDATE", repo, store.ServiceStateV3ReconcileStage))
+		if err != nil || sched.Digest != p.ScheduleDigest || sched.Failed == 0 || sched.Running != 0 {
+			return store.ErrConflict
+		}
+		// A different catalog cannot repair this prefix. Discard only the
+		// unpublished revision, under the same lock as pointer replacement.
+		var committed uint64
+		if err := tx.QueryRow(ctx, "SELECT coalesce(max(revision),0) FROM phebs.service_summary WHERE repo=$1 AND backend='v3'", repo).Scan(&committed); err != nil {
+			return serviceErr(ctx, err)
+		}
+		if committed != p.SummaryControlRevision {
+			return store.ErrConflict
+		}
+		if err := discardServiceRevisions(ctx, tx, "phebs.service_state", repo, committed); err != nil {
+			return err
+		}
+		if err := serviceExec(ctx, tx, retireGeneration+"digest=$1", p.ScheduleDigest); err != nil {
+			return err
+		}
+		if err := serviceExec(ctx, tx, "DELETE FROM phebs.service_plan WHERE repo=$1 AND phase='reconcile'", repo); err != nil {
+			return err
+		}
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
@@ -117,8 +141,14 @@ func (s *Store) beginServicePlan(ctx context.Context, repo, phase, search, stage
 			UnavailableCount: summary.UnavailableCount, ConflictCount: summary.ConflictCount, TombstoneCount: summary.TombstoneCount,
 			SummaryControlRevision: summary.ControlRevision, SummaryDigest: summary.SummaryDigest,
 			ServiceMemberChunks: len(root.ServiceMembers), CreatedAt: now, UpdatedAt: now}
-		if phase == reconcilePhase {
-			plan.RemovalChunks = (summary.LiveServiceCount + store.MaxServiceStateV3ChunkRows - 1) / store.MaxServiceStateV3ChunkRows
+		if phase == reconcilePhase && summary.LiveServiceCount > 0 && (!same || prior.State != "running") {
+			needed, err := serviceRemovalsNeeded(ctx, tx, root, summary)
+			if err != nil {
+				return err
+			}
+			if needed {
+				plan.RemovalChunks = (summary.LiveServiceCount + store.MaxServiceStateV3ChunkRows - 1) / store.MaxServiceStateV3ChunkRows
+			}
 		}
 		plan.TotalChunks = plan.ServiceMemberChunks + plan.RemovalChunks + 1
 		if same && prior.State == "running" {
@@ -238,6 +268,13 @@ func (s *Store) ProcessServiceStateV3Chunk(ctx context.Context, claim store.Gene
 	if err != nil {
 		return store.ServiceStateV3ChunkResult{}, err
 	}
+	// The final prefix is durable. A retry of this same lease also
+	// reaches cleanup if a worker stopped between batches.
+	if result.Settled {
+		if err := s.cleanupServiceVersions(ctx, claim.Repository); err != nil {
+			return store.ServiceStateV3ChunkResult{}, err
+		}
+	}
 	return result, nil
 }
 
@@ -247,6 +284,19 @@ func finishServicePlan(ctx context.Context, tx pgx.Tx, p store.ServiceStateV3Pla
 	p.NextChunk++
 	p.UpdatedAt = now
 	if p.Phase == activatePhase {
+		// A receipt for the last member is insufficient if an accepted
+		// service is still pending in the latest committed snapshot.
+		var pending bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM (
+ SELECT convert_from(payload,'UTF8')::json AS data FROM (`+priorStates+serviceOrder+`) v
+ ) s WHERE NOT (data->>'Removed')::boolean AND data->>'Disposition'=$4
+ AND data->>'Status' IS DISTINCT FROM $5)`, p.Repository, segmented, prior.ControlRevision, sc.DispositionAccepted, sc.StatusCurrent).Scan(&pending)
+		if err != nil {
+			return serviceErr(ctx, err)
+		}
+		if pending || prior.StaleCount != 0 {
+			return store.ErrConflict
+		}
 		source, err := v3.SourceGenerationDigest(root)
 		if err != nil {
 			return err

@@ -147,10 +147,31 @@ func commitLegacy(ctx context.Context, tx pgx.Tx, v sc.RepositoryState, updates 
 	if err := sc.ValidateRepositoryState(v, true); err != nil {
 		return err
 	}
+	sel, err := getSelector(ctx, tx, v.Repository)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	var pin uint64
+	if sel.Backend == legacy {
+		pin = sel.StateControlRevision
+	}
 	for batch := range slices.Chunk(updates, store.MaxServiceStateV3ChunkRows) {
 		if err := insertServiceRows(ctx, tx, v.Repository, legacy, v.ControlRevision, batch); err != nil {
 			return err
 		}
+		// Each changed key has at most one unpinned predecessor. A
+		// selector handoff releases old pins even for untouched keys.
+		keys := make([]string, len(batch))
+		for i, row := range batch {
+			keys[i] = row.ServiceKey
+		}
+		if err := serviceExec(ctx, tx, `DELETE FROM phebs.service_state WHERE repo=$1 AND backend='v2'
+ AND service_key=ANY($2) AND revision>$3 AND revision<$4`, v.Repository, keys, pin, v.ControlRevision); err != nil {
+			return err
+		}
+	}
+	if err := serviceExec(ctx, tx, "DELETE FROM phebs.service_summary WHERE repo=$1 AND backend='v2' AND revision<>$2", v.Repository, pin); err != nil {
+		return err
 	}
 	return putSummary(ctx, tx, legacy, v)
 }

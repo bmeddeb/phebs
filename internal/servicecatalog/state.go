@@ -109,7 +109,7 @@ type ServiceState struct {
 	Repository               string
 	ServiceKey               string
 	DisplayName              string
-	Disposition              string
+	Disposition              string `json:"Disposition"`
 	Origin                   string
 	Reason                   string
 	Successors               []string
@@ -120,9 +120,9 @@ type ServiceState struct {
 	ActiveDesiredGeneration  string
 	ActiveSourceGeneration   string
 	ActiveCatalogGeneration  string
-	ActiveSearchGeneration   string
-	Status                   string
-	Removed                  bool
+	ActiveSearchGeneration   string `json:"ActiveSearchGeneration"`
+	Status                   string `json:"Status"`
+	Removed                  bool   `json:"Removed"`
 	StateDigest              string
 	ControlRevision          uint64
 	ChangedAt                time.Time

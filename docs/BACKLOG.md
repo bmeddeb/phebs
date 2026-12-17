@@ -20961,7 +20961,9 @@ Reopen with missing files and require recovery. Run the
 catalogs, source census, current state and relationship queries on both
 stores. Interrupt activation and selector replacement. Verify that
 restart preserves a complete selected generation or refuses damaged
-state. Replay a lease after removal and recreation. Measure unchanged
+state. Replay a lease after removal and recreation. Exhaust one chunk
+and check repair and replacement. Refuse incomplete activation. Check
+automatic v2 and v3 cleanup across multiple syncs, measure unchanged
 and single-service writes and bound each cleanup turn with the
 [service fixtures](../PLAN.md#phebs-90-service-catalogs-and-activation).
 

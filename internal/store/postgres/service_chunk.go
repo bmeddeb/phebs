@@ -34,6 +34,36 @@ func txServiceRows(ctx context.Context, tx pgx.Tx, repo, backend string, query s
 	return out, nil
 }
 
+// Prove coverage of the prior live keys while holding the repository lock.
+// Explicit removals are handled by the member itself. Only missing keys
+// require a separate pass. Repairs keep the original chunk layout.
+func serviceRemovalsNeeded(ctx context.Context, tx pgx.Tx, root v3.Root, summary sc.RepositoryState) (bool, error) {
+	if root.Services < summary.LiveServiceCount {
+		return true, nil
+	}
+	keys := make([]string, 0, root.Services)
+	for _, d := range root.ServiceMembers {
+		rows, err := memberProjections(ctx, tx, root, d)
+		if err != nil {
+			return false, err
+		}
+		for _, row := range rows {
+			keys = append(keys, row.Service.Key)
+		}
+	}
+	var live, covered int
+	err := tx.QueryRow(ctx, `SELECT count(*),count(k.key) FROM (`+priorStates+serviceOrder+`) s
+ LEFT JOIN unnest($4::text[]) k(key) ON k.key=s.service_key
+ WHERE NOT (convert_from(payload,'UTF8')::json->>'Removed')::boolean`, summary.Repository, segmented, summary.ControlRevision, keys).Scan(&live, &covered)
+	if err != nil {
+		return false, serviceErr(ctx, err)
+	}
+	if live != summary.LiveServiceCount {
+		return false, store.ErrConflict
+	}
+	return live != covered, nil
+}
+
 // A removal page walks only the prior live set, never its own new rows.
 // Check exact keys within the relevant members, including explicit rejections.
 func removalPage(ctx context.Context, tx pgx.Tx, p store.ServiceStateV3Plan, root v3.Root) ([]sc.ServiceState, map[string]bool, error) {

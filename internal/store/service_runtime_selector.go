@@ -49,7 +49,7 @@ type ServiceRuntimeSelector struct {
 	StateControlRevision         uint64
 	StateSummaryDigest           string
 	SearchGenerationDigest       string
-	RelationshipGenerationDigest string
+	RelationshipGenerationDigest string `json:"RelationshipGenerationDigest"`
 	RelationshipRootDigest       string
 	ControlRevision              uint64
 	Digest                       string
