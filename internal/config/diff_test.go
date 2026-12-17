@@ -645,8 +645,8 @@ connections:
 	if changes.Empty() {
 		t.Fatal("Diff() reported no changes for a precedence swap")
 	}
-	if got := changes.String(); !strings.Contains(got, "connections order: secondary, primary") {
-		t.Errorf("String() = %q, want the precedence line", got)
+	if got := changes.String(); got != "connections order: secondary, primary" {
+		t.Errorf("String() = %q, want the precedence line alone", got)
 	}
 }
 

@@ -112,7 +112,7 @@ func indexPermissionRepo(t *testing.T, db requestBackend, dir, name, origin stri
 	requireACL(t, db.SetJobStatus(ctx, *job, store.StatusRunning, ""))
 	bin, err := indexer.FindBinary()
 	requireACL(t, err)
-	ix := indexer.Indexer{Store: db, DataDir: dir, Bin: bin}
+	ix := indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), Store: db, DataDir: dir, Bin: bin}
 	requireACL(t, ix.Handle(ctx, *job))
 	requireACL(t, db.SetJobStatus(ctx, *job, store.StatusDone, ""))
 }

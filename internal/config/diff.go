@@ -89,7 +89,7 @@ func (c Changes) String() string {
 		return "no changes"
 	}
 	var sections []string
-	if len(c.Connections) > 0 || len(c.ConnectionOrder) > 0 {
+	if len(c.Connections) > 0 {
 		var added, removed, modified []string
 		for _, ch := range c.Connections {
 			switch ch.Kind {

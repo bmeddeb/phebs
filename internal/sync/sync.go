@@ -434,34 +434,43 @@ func followSourceHead(ctx context.Context, sourcePath, mirrorDir string) {
 
 // Handler adapts connection syncing to the store.Runner: the job target is
 // the connection name; membership is recorded after a successful sync, and
-// orphan cleanup runs when the config enables it.
-func Handler(cfg *config.Config, st store.Store) func(context.Context, store.Job) error {
-	return HandlerWithCallerLifecycle(cfg, st, nil)
+// orphan cleanup runs when the config enables it. Every job runs on one
+// configuration snapshot.
+func Handler(source config.Source, st store.Store) func(context.Context, store.Job) error {
+	return HandlerWithCallerLifecycle(source, st, nil)
 }
 
 // HandlerWithCallerLifecycle routes live orphan cleanup through the shared
 // caller publication lease registry.
 func HandlerWithCallerLifecycle(
-	cfg *config.Config,
+	source config.Source,
 	st store.Store,
 	callerLifecycle CallerPublicationLifecycle,
 ) func(context.Context, store.Job) error {
-	return HandlerWithLifecycles(cfg, st, callerLifecycle, nil)
+	return HandlerWithLifecycles(source, st, callerLifecycle, nil)
 }
 
 // HandlerWithLifecycles also routes selected-runtime retirement through the
-// live controller during background orphan cleanup.
+// live controller during background orphan cleanup. Each job acquires one
+// configuration snapshot and runs the whole sync on it, so a concurrent
+// reload never mixes two configurations inside one job.
 func HandlerWithLifecycles(
-	cfg *config.Config,
+	source config.Source,
 	st store.Store,
 	callerLifecycle CallerPublicationLifecycle,
 	runtimeLifecycle ServiceRuntimeLifecycle,
 ) func(context.Context, store.Job) error {
 	return func(ctx context.Context, job store.Job) error {
+		snap, release := source.Acquire()
+		defer release()
+		cfg := snap.Config
 		var conn *config.Connection
 		for i := range cfg.Connections {
 			if cfg.Connections[i].Name == job.Target {
-				conn = &cfg.Connections[i]
+				// Copy the connection out of the snapshot: the pointer must not
+				// alias the snapshot's backing array across a reload.
+				found := cfg.Connections[i]
+				conn = &found
 				break
 			}
 		}
@@ -527,13 +536,15 @@ func IsRemote(conn config.Connection) bool {
 // (T7.5) — freshness without webhooks. EnqueueUnlessInFlight is the
 // debounce: repeated ticks collapse into one pending successor, so slow syncs
 // never pile up and still run once more after an in-flight snapshot.
-func Resync(ctx context.Context, st store.Store, cfg *config.Config, every time.Duration) {
-	ResyncWithOwners(ctx, st, cfg, every, nil)
+func Resync(ctx context.Context, st store.Store, source config.Source, every time.Duration) {
+	ResyncWithOwners(ctx, st, source, every, nil)
 }
 
 // ResyncWithOwners preserves the same ticker and enqueue policy while allowing
-// parent-bound execution to park only between complete resync turns.
-func ResyncWithOwners(ctx context.Context, st store.Store, cfg *config.Config, every time.Duration, owners *dispatchadmission.Owners) {
+// parent-bound execution to park only between complete resync turns. Each
+// tick reads the current configuration snapshot, so a reload changes the set
+// of remote connections the next tick re-syncs.
+func ResyncWithOwners(ctx context.Context, st store.Store, source config.Source, every time.Duration, owners *dispatchadmission.Owners) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -545,7 +556,8 @@ func ResyncWithOwners(ctx context.Context, st store.Store, cfg *config.Config, e
 			if err != nil {
 				return
 			}
-			for _, conn := range cfg.Connections {
+			snap, release := source.Acquire()
+			for _, conn := range snap.Config.Connections {
 				if !IsRemote(conn) {
 					continue
 				}
@@ -553,6 +565,7 @@ func ResyncWithOwners(ctx context.Context, st store.Store, cfg *config.Config, e
 					log.Printf("resync: enqueue %s: %v", conn.Name, err)
 				}
 			}
+			release()
 			turn.End()
 		}
 	}

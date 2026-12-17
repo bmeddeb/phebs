@@ -22583,3 +22583,49 @@ restart. Restoring only the manifest retires the pointer at revision 2.
 `TestPostgresCallerContract` separately covers historical and current
 upstream authority formats, including the maximum-size case. The API
 fixture does not exercise partition inventory and observation file reads.
+
+### #220: runtime configuration reload (contributor series)
+
+- **2026-12-16 — Issue #220 PR 2: runtime configuration snapshots (contributor
+  PR on Ben's 2026-12-14 phased plan; ticket pending).** PR 1 (#223) merged
+  the configuration diff; PR 2 builds the runtime ownership model a validated
+  reload needs, without changing operator-visible behavior (no SIGHUP yet).
+  - **Decision.** `internal/config` gains `Snapshot{Config, Generation}`, a
+    `Source` interface (`Acquire() (snap, release)`) and a `Snapshots` holder.
+    `Transition` serializes reloads (load + diff + publish, and the
+    reconciliation step in the activation PR); publication is the only write
+    and generations are strictly monotonic. Reader tracking per generation
+    backs `WaitIdle(ctx, generation)`: a transition certifies that no
+    in-flight operation still holds an older configuration, and `IsCurrent`
+    is the completion fence later reconciliation PRs use. The published
+    configuration is never mutated in place — a transition hands out a fresh
+    object — so a snapshot a consumer holds stays coherent for its operation.
+  - **Decision.** Reloadable consumers acquire one snapshot per operation and
+    thread it through: the sync job (one acquisition before the connection
+    lookup, with the connection copied out of the snapshot instead of aliasing
+    its slice), the fetch job (data directory and the claiming connection's
+    credentials from the same generation), the resync tick, the watcher tick
+    (watched set and revision allowlist come from the current generation every
+    tick), the index job (revisions resolved from the snapshot), and webhook
+    membership events (connection names through a per-request accessor).
+    Startup one-shots keep reading the loaded configuration.
+  - **Decision.** Restart-bound reads (data directory, listen address,
+    diagnostics, catalogs, extraction switches, retention) keep reading the
+    startup configuration: the PR 1 `Restart` list guarantees they cannot
+    change under an accepted reload. A section that becomes reloadable must
+    convert its consumers to the snapshot in the same change.
+  - **Decision.** `api.Options.ResyncConnections` becomes a per-request
+    accessor (`func() []string`) so `internal/api` stays free of the config
+    package: the webhook handler resolves names per membership event and
+    observes reloads without being rebuilt.
+  - **Scope.** No operator-visible behavior change. Verification: holder
+    concurrency tests under the race detector (serialized transitions, a
+    failed transition keeping the current generation, `WaitIdle` and context,
+    acquire/publish hammering, generation fencing), consumer tests (a sync job
+    that spans a publish keeps its snapshot; resync and watcher read per tick;
+    claiming precedence follows the configured connection order; the webhook
+    accessor resolves per request), and the existing suites.
+- **2026-12-16 — `Changes.String()` renders a reorder without an empty
+  connections segment (Ben's #223 review follow-up).** Guarding the first
+  segment on `len(c.Connections) > 0` keeps a precedence-only change to
+  `connections order: <names>`; the test now asserts the exact line.

@@ -43,7 +43,7 @@ func TestWatcherOwnersDrainEnqueueAndPreserveBaseline(t *testing.T) {
 	}
 	state := &ownerWatchStore{entered: make(chan struct{}), release: make(chan struct{})}
 	watcher := &phebssync.Watcher{Store: state, Owners: owners, Interval: 5 * time.Millisecond,
-		Conns: []config.Connection{{Name: "owner", Type: "git", URL: origin, Watch: true}}}
+		Source: config.NewSnapshots(&config.Config{Connections: []config.Connection{{Name: "owner", Type: "git", URL: origin, Watch: true}}})}
 	done := make(chan struct{})
 	go func() { defer close(done); watcher.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })
@@ -127,7 +127,7 @@ func TestResyncOwnersDrainAllConnections(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		phebssync.ResyncWithOwners(ctx, state, cfg, 5*time.Millisecond, owners)
+		phebssync.ResyncWithOwners(ctx, state, config.NewSnapshots(cfg), 5*time.Millisecond, owners)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	select {

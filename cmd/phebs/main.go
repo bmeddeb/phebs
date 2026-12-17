@@ -607,6 +607,7 @@ func serve(ctx context.Context, args []string) (retErr error) {
 	if d.cfg, d.rawConfig, err = loadServeConfig(d.semanticLaunch, d.flags); err != nil {
 		return err
 	}
+	d.snapshots = config.NewSnapshots(d.cfg)
 	if err := newServeExtractionRegistries(d); err != nil {
 		return err
 	}

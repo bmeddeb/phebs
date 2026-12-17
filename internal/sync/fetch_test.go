@@ -62,7 +62,7 @@ func TestFetchHandler(t *testing.T) {
 	gitc(t, origin, "commit", "-m", "two")
 	newHead := strings.TrimSpace(gitc(t, origin, "rev-parse", "HEAD"))
 
-	if err := FetchHandler(cfg, st)(ctx, store.Job{Target: name}); err != nil {
+	if err := FetchHandler(config.NewSnapshots(cfg), st)(ctx, store.Job{Target: name}); err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
 
@@ -87,7 +87,7 @@ func TestFetchHandler(t *testing.T) {
 	}
 
 	// a repo removed after its job was queued is a terminal no-op
-	if err := FetchHandler(cfg, st)(ctx, store.Job{Target: "github.com/x/y"}); err != nil {
+	if err := FetchHandler(config.NewSnapshots(cfg), st)(ctx, store.Job{Target: "github.com/x/y"}); err != nil {
 		t.Errorf("fetch of deleted repo = %v, want no-op", err)
 	}
 
@@ -96,7 +96,7 @@ func TestFetchHandler(t *testing.T) {
 	if err := st.UpsertRepo(ctx, store.Repo{Name: "github.com/or/phan", CloneURL: "https://github.com/or/phan.git"}); err != nil {
 		t.Fatal(err)
 	}
-	err = FetchHandler(cfg, st)(ctx, store.Job{Target: "github.com/or/phan"})
+	err = FetchHandler(config.NewSnapshots(cfg), st)(ctx, store.Job{Target: "github.com/or/phan"})
 	if err == nil || !strings.Contains(err.Error(), "no configured connection claims") {
 		t.Errorf("unclaimed fetch err = %v, want no-claim error", err)
 	}
@@ -116,7 +116,7 @@ func TestFetchHandler(t *testing.T) {
 	if err := st.SetRepoConnections(ctx, "gt", []string{evil.Name}); err != nil {
 		t.Fatal(err)
 	}
-	err = FetchHandler(gtCfg, st)(ctx, store.Job{Target: evil.Name})
+	err = FetchHandler(config.NewSnapshots(gtCfg), st)(ctx, store.Job{Target: evil.Name})
 	if err == nil || !strings.Contains(err.Error(), "off-origin") {
 		t.Errorf("off-origin fetch err = %v, want off-origin refusal", err)
 	}
@@ -235,7 +235,7 @@ func TestResync(t *testing.T) {
 	resyncDone := make(chan struct{})
 	go func() {
 		defer close(resyncDone)
-		Resync(rctx, st, cfg, 10*time.Millisecond)
+		Resync(rctx, st, config.NewSnapshots(cfg), 10*time.Millisecond)
 	}()
 	defer func() {
 		rcancel()

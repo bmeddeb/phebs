@@ -178,7 +178,7 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 		}
 		q0, p0 = calls()
 		start = time.Now()
-		must(reposync.Handler(cfg, st)(ctx, store.Job{Kind: store.JobSync, Target: conn.Name}))
+		must(reposync.Handler(config.NewSnapshots(cfg), st)(ctx, store.Job{Kind: store.JobSync, Target: conn.Name}))
 		if step == 3 {
 			_, err := st.EnqueuePending(ctx, store.JobIndex, name, true)
 			must(err)
@@ -213,7 +213,7 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 		started := time.Now()
 		built := false
 		reused := false
-		ix := indexer.Indexer{Bin: bin, DataDir: dir, Store: st,
+		ix := indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), Bin: bin, DataDir: dir, Store: st,
 			AdmitDerived: func(context.Context, int64) error { built = true; return nil },
 			OnReuse: func(_ context.Context, _ string, _ string, d indexer.IndexReuseDecision) error {
 				reused = d == indexer.IndexReuseCurrent

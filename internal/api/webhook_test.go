@@ -102,7 +102,7 @@ func TestWebhook(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fs := &jobStore{}
 			h := api.New(api.Options{Version: "t", APIKey: "apikey", Store: fs,
-				WebhookSecret: secret, ResyncConnections: []string{"gh", "gl"}})
+				WebhookSecret: secret, ResyncConnections: func() []string { return []string{"gh", "gl"} }})
 			req := httptest.NewRequest(http.MethodPost, "/api/webhook", strings.NewReader(tt.body))
 			req.Header.Set("X-GitHub-Event", tt.event)
 			if tt.sig != "" {
@@ -134,7 +134,7 @@ func TestWebhookEdgeCases(t *testing.T) {
 	}
 	newAPI := func(fs *jobStore) http.Handler {
 		return api.New(api.Options{Version: "t", Store: fs, WebhookSecret: secret,
-			ResyncConnections: []string{"gh"}})
+			ResyncConnections: func() []string { return []string{"gh"} }})
 	}
 
 	t.Run("oversize body is 413, not bad-signature", func(t *testing.T) {
@@ -209,5 +209,36 @@ func TestWebhookDisabledWithoutSecret(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unconfigured webhook = %d, want 404", rec.Code)
+	}
+}
+
+// TestWebhookMembershipReadsResyncConnectionsPerRequest proves the membership
+// handler resolves the connection names through its accessor on every event,
+// so a reload's connection set is honored without rebuilding the handler.
+func TestWebhookMembershipReadsResyncConnectionsPerRequest(t *testing.T) {
+	const hmacSecret = "membership-secret"
+	names := []string{"gh"}
+	fs := &jobStore{}
+	h := api.New(api.Options{Version: "t", Store: fs, WebhookSecret: hmacSecret,
+		ResyncConnections: func() []string { return names }})
+	body := `{"repository":{"clone_url":"https://github.com/foo/bar.git"}}`
+	fire := func() {
+		req := httptest.NewRequest(http.MethodPost, "/api/webhook", strings.NewReader(body))
+		req.Header.Set("X-GitHub-Event", "repository")
+		req.Header.Set("X-Hub-Signature-256", sign(hmacSecret, body))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202 (body %s)", rec.Code, rec.Body)
+		}
+	}
+	fire()
+	if got := strings.Join(fs.jobs, ","); got != "connection_sync_job:gh" {
+		t.Fatalf("jobs = %q, want the event to re-sync gh", got)
+	}
+	names = []string{"gl"}
+	fire()
+	if got := strings.Join(fs.jobs, ","); got != "connection_sync_job:gh,connection_sync_job:gl" {
+		t.Fatalf("jobs = %q, want the second event to re-sync the reloaded name", got)
 	}
 }

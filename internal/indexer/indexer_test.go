@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/analysisunit"
+	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/focusedindex"
 	"github.com/bmeddeb/phebs/internal/indexer"
 	"github.com/bmeddeb/phebs/internal/repowork"
@@ -139,7 +140,7 @@ func newIndexer(t *testing.T, ctx context.Context) (*indexer.Indexer, store.Stor
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &indexer.Indexer{
+	return &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}),
 		DataDir: dataDir, Bin: bin, FocusedBin: focusedBin, Store: st,
 	}, st, dataDir
 }
@@ -418,7 +419,7 @@ func TestIndexVerboseForwardsChildOutputOnlyWhenEnabled(t *testing.T) {
 		t.Run(fmt.Sprintf("verbose=%t", verbose), func(t *testing.T) {
 			var logs bytes.Buffer
 			st := &indexLogStore{repo: store.Repo{Name: name}}
-			ix := &indexer.Indexer{
+			ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}),
 				DataDir: dataDir,
 				Bin:     bin,
 				Store:   st,
@@ -472,7 +473,7 @@ func TestIndexRevalidatesExpectedChildDigestBeforeLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := &indexLogStore{repo: store.Repo{Name: name}}
-	ix := &indexer.Indexer{
+	ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}),
 		DataDir: dataDir, Bin: path, BinSHA256: expectedSHA256, Store: st,
 	}
 	if err := ix.Index(ctx, st.repo, true); err == nil || !strings.Contains(err.Error(), "identity before launch") {
@@ -1121,7 +1122,7 @@ func TestIndexerLockWaitHonorsContext(t *testing.T) {
 	unlock := repowork.Lock(dir)
 	defer unlock()
 
-	ix := &indexer.Indexer{DataDir: dataDir}
+	ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), DataDir: dataDir}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if err := ix.Index(ctx, store.Repo{Name: name}, false); !errors.Is(err, context.DeadlineExceeded) {

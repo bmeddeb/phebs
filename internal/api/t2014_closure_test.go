@@ -106,7 +106,7 @@ func TestT2014ScaleFailureAndEndToEndClosure(t *testing.T) {
 	repository := repositories[0]
 
 	started = time.Now()
-	ix := &indexer.Indexer{DataDir: dataDir, Bin: zoekt, Store: st}
+	ix := &indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), DataDir: dataDir, Bin: zoekt, Store: st}
 	if err := ix.Index(ctx, store.Repo{Name: repository}, false); err != nil {
 		t.Fatalf("index generated repository: %v", err)
 	}

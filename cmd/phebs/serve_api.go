@@ -361,12 +361,19 @@ func newServeAPIOptions(d *serveDeps) (api.Options, error) {
 	st := d.st
 	semanticLaunch := d.semanticLaunch
 
-	// repository-membership webhook events re-sync every remote connection
-	var resyncNames []string
-	for _, c := range cfg.Connections {
-		if phebssync.IsRemote(c) {
-			resyncNames = append(resyncNames, c.Name)
+	// repository-membership webhook events re-sync every remote connection of
+	// the current configuration generation (the constructor-time name list
+	// would go stale after a reload)
+	resyncConnections := func() []string {
+		snap, release := d.snapshots.Acquire()
+		defer release()
+		var names []string
+		for _, c := range snap.Config.Connections {
+			if phebssync.IsRemote(c) {
+				names = append(names, c.Name)
+			}
 		}
+		return names
 	}
 	retentionStatus := retentionstatus.New(cfg.Server.DataDir, st)
 	var typedAdmitted func(store.TypedIndexOperator) bool
@@ -438,7 +445,7 @@ func newServeAPIOptions(d *serveDeps) (api.Options, error) {
 			}
 			return "unfiltered-v1"
 		}(),
-		WebhookSecret: cfg.Webhook.Secret, ResyncConnections: resyncNames,
+		WebhookSecret: cfg.Webhook.Secret, ResyncConnections: resyncConnections,
 	}
 	if fixturePath := strings.TrimSpace(os.Getenv("PHEBS_CONTRACT_ATLAS_FIXTURE")); fixturePath != "" {
 		fixture, err := api.LoadContractCatalogFixture(fixturePath)
