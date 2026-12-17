@@ -222,7 +222,8 @@ func (s *Store) settle(ctx context.Context, claim store.GenerationChunk, t trans
 		}
 		// The service cursor controls the next eligible lease. Advancing it
 		// without committing the corresponding prefix would strand that plan.
-		if current && t.status == store.GenerationChunkDone && (c.Stage == store.ServiceStateV3ReconcileStage || c.Stage == store.ServiceStateV3ActivateStage) {
+		serial := c.Stage == store.ServiceStateV3ReconcileStage || c.Stage == store.ServiceStateV3ActivateStage
+		if current && t.status == store.GenerationChunkDone && serial {
 			phase := reconcilePhase
 			if c.Stage == store.ServiceStateV3ActivateStage {
 				phase = activatePhase
@@ -269,6 +270,18 @@ func (s *Store) settle(ctx context.Context, claim store.GenerationChunk, t trans
 			return failure(ctx, errGeneration)
 		}
 		err = changeRunning(ctx, tx, updateProgress, c.Repository, -1, c.ScheduleDigest, pending, added, done, failed)
+		if err == nil && serial && failed != 0 {
+			// No later offset can run after a failed prefix. Keep the failed
+			// schedule addressable for replay and repair, out of both queues.
+			_, err = tx.Exec(ctx, `WITH canceled AS (
+ UPDATE phebs.generation_chunk SET status='canceled',finished_at=statement_timestamp()
+ WHERE digest=$1 AND status='pending')
+ UPDATE phebs.generation_schedule SET pending=0,status='superseded'
+ WHERE digest=$1 AND status='active'`, c.ScheduleDigest)
+			if err != nil {
+				return failure(ctx, errGeneration)
+			}
+		}
 		confirm = err == nil && (t.status == store.GenerationChunkDone || outcome == store.ErrGenerationExhausted)
 		return err
 	})

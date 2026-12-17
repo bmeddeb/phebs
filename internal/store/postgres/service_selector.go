@@ -171,8 +171,11 @@ func (s *Store) selectRuntime(ctx context.Context, r store.ServiceRuntimeSelecti
 		if err != nil {
 			return errService
 		}
-		return serviceExec(ctx, tx, `INSERT INTO phebs.service_selector VALUES($1,$2,$3,$4)
- ON CONFLICT(repo) DO UPDATE SET backend=excluded.backend,revision=excluded.revision,payload=excluded.payload`, r.Repository, backend, next.StateControlRevision, raw)
+		if err := serviceExec(ctx, tx, `INSERT INTO phebs.service_selector VALUES($1,$2,$3,$4)
+ ON CONFLICT(repo) DO UPDATE SET backend=excluded.backend,revision=excluded.revision,payload=excluded.payload`, r.Repository, backend, next.StateControlRevision, raw); err != nil {
+			return err
+		}
+		return releaseServicePin(ctx, tx, old)
 	})
 	if err != nil {
 		return store.ServiceRuntimeSelector{}, err

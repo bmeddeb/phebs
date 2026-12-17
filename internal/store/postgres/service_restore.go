@@ -43,16 +43,11 @@ func (s *Store) RestoreSelectedServiceStateV3ForRestore(ctx context.Context) err
 			if err := serviceExec(ctx, tx, retireGeneration+"repository=$1 AND stage IN ($2,$3)", repo, store.ServiceStateV3ReconcileStage, store.ServiceStateV3ActivateStage); err != nil {
 				return err
 			}
-			for _, table := range []string{"phebs.service_state", "phebs.service_summary"} {
-				for {
-					tag, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE ctid IN (SELECT ctid FROM "+table+" WHERE repo=$1 AND backend='v3' AND revision>$2 LIMIT $3)", repo, cutoff, store.MaxServiceStateV3ChunkRows)
-					if err != nil {
-						return serviceErr(ctx, err)
-					}
-					if tag.RowsAffected() < store.MaxServiceStateV3ChunkRows {
-						break
-					}
-				}
+			if err := discardServiceRevisions(ctx, tx, "phebs.service_state", repo, cutoff); err != nil {
+				return err
+			}
+			if err := discardServiceRevisions(ctx, tx, "phebs.service_summary", repo, cutoff); err != nil {
+				return err
 			}
 			return serviceExec(ctx, tx, "DELETE FROM phebs.service_plan WHERE repo=$1", repo)
 		}); err != nil {
@@ -60,4 +55,16 @@ func (s *Store) RestoreSelectedServiceStateV3ForRestore(ctx context.Context) err
 		}
 	}
 	return nil
+}
+
+func discardServiceRevisions(ctx context.Context, tx pgx.Tx, table, repo string, cutoff uint64) error {
+	for {
+		tag, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE ctid IN (SELECT ctid FROM "+table+" WHERE repo=$1 AND backend='v3' AND revision>$2 LIMIT $3)", repo, cutoff, store.MaxServiceStateV3ChunkRows)
+		if err != nil {
+			return serviceErr(ctx, err)
+		}
+		if tag.RowsAffected() < store.MaxServiceStateV3ChunkRows {
+			return nil
+		}
+	}
 }
