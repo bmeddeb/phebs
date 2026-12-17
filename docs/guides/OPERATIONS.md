@@ -5093,6 +5093,13 @@ relationship files together. The candidate can be newer than the serving
 selection. Resume an interrupted plan from its durable cursor. Replaying a
 committed prefix is safe.
 
+After the last retry fails, later chunks are canceled. Begin the same
+plan to resume at the first uncommitted chunk. Publishing a replacement
+catalog discards the failed reconciliation's private rows. A live repair
+must finish or fail before replacement. Normal writes prune v2 history,
+and completed v3 plans prune old versions automatically. Keep the selected
+snapshot pinned until the new selection succeeds.
+
 If the selected summary fails validation, startup stops. Restore a
 consistent backup before starting workers. The offline v3 restore helper
 discards service state newer than the selected revision and clears

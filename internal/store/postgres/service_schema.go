@@ -30,7 +30,6 @@ CREATE TABLE phebs.service_state(
  backend text NOT NULL, service_key text COLLATE "C", revision bigint CHECK(revision>0),
  payload bytea NOT NULL, PRIMARY KEY(repo,backend,service_key,revision)
 );
-CREATE INDEX service_page ON phebs.service_state(repo,backend,service_key,revision DESC);
 CREATE TABLE phebs.service_reference(
  generation text COLLATE "C" PRIMARY KEY, repo text COLLATE "C" REFERENCES phebs.repo(name) ON DELETE CASCADE NOT NULL,
  root text COLLATE "C" REFERENCES phebs.service_object NOT NULL, payload bytea NOT NULL
