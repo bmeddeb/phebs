@@ -5068,6 +5068,13 @@ remains a valid result with zero declarations.
 
 ### Caller Map recovery in the PostgreSQL fixture
 
+Schema 13 changes the collation of evidence identifiers to `"C"`. For
+a populated schema 12 database, allow time and disk space for affected
+indexes to rebuild during the offline upgrade. Rehearse on a copy and
+measure elapsed time and peak disk use before setting the maintenance
+window. For a SurrealDB transfer, initialize the empty PostgreSQL target
+at the current schema before loading evidence.
+
 Keep the manifest and every referenced leaf together during a restore.
 Startup reconciliation retires an incomplete publication and schedules
 repair. A missing leaf must never appear as a successful empty Caller Map.

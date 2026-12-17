@@ -22552,6 +22552,10 @@ still the server default.
   declaration set and resolver authority. Recompute the complete pair set
   and totals from the admission and all settled outcomes in that transaction.
   A repair can reuse a semantic receipt with refreshed controls.
+- Compare canonical receipts after aligning the store-owned timestamp
+  and current controls. An empty refusal list and a null list both mean
+  zero refusals. `TestPostgresCallerReplay` verifies that retry preserves
+  the original bytes and rejects a change to the peak open file count.
 - Serialize installation capacity checks across repositories, then count
   from a fresh statement excluding the publication being replaced. An
   identical retry preserves the incarnation and revision. A different

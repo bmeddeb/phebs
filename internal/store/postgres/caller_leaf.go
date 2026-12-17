@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -83,6 +82,17 @@ func decodeCaller[T any](raw []byte, value *T) bool {
 	return err == nil && bytes.Equal(encoded, raw)
 }
 
+// Compare the canonical payloads after rebinding the generation controls
+// and the store-owned timestamp. Neither stored receipt is rewritten.
+func sameCallerReplay[T store.CallerLeafOutcome | store.CallerGenerationAdmission](stored, retry T) bool {
+	left, err := json.Marshal(stored)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(retry)
+	return err == nil && bytes.Equal(left, right)
+}
+
 const outcomeSelect = `SELECT domain,prefix,succeeded,payload FROM phebs.caller_outcome WHERE repo=$1 AND generation=$2`
 const orderedOutcomes = outcomeSelect + " ORDER BY domain,prefix LIMIT $3"
 
@@ -132,7 +142,7 @@ func (s *Store) RecordCallerLeafOutcome(ctx context.Context, j store.Job, input 
 				return store.ErrInvalidCallerLeafState
 			}
 			o.RecordedAt = prev.RecordedAt
-			if !reflect.DeepEqual(prev, o) {
+			if !sameCallerReplay(prev, o) {
 				return store.ErrConflict
 			}
 		}
@@ -250,7 +260,11 @@ func (s *Store) RecordCallerGenerationAdmission(ctx context.Context, j store.Job
 		prev, err := callerAdmission(ctx, tx, g)
 		if err == nil {
 			a.RecordedAt = prev.RecordedAt
-			if !reflect.DeepEqual(a, prev) {
+			// The admission contract treats null and [] as zero refusals.
+			if len(a.Refusals) == 0 && len(prev.Refusals) == 0 {
+				a.Refusals = prev.Refusals
+			}
+			if !sameCallerReplay(prev, a) {
 				return store.ErrConflict
 			}
 			return nil
