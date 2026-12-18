@@ -16,6 +16,7 @@ import (
 )
 
 type typedInstallation interface {
+	typedCoordinator
 	UpsertRepo(context.Context, store.Repo) error
 	SetRepoIndexed(context.Context, string, string, time.Time) error
 	SetRepoDeleting(context.Context, string, bool) error
@@ -55,11 +56,11 @@ func TestPostgresTypedIntent(t *testing.T) {
 	})
 	t.Run("postgresql", func(t *testing.T) {
 		cfg := ownerConfig(t, "phebs_typed")
-		if err := migrate(t.Context(), cfg, migrations[:14]); err != nil {
+		if err := migrate(t.Context(), cfg, migrations[:15]); err != nil {
 			t.Fatal(err)
 		}
 		if db, err := openPool(t.Context(), cfg); db != nil || !errors.Is(err, errSchema) {
-			t.Fatal("opened before typed intent migration")
+			t.Fatal("opened before typed request migration")
 		}
 		if err := Migrate(t.Context(), cfg); err != nil {
 			t.Fatal(err)
@@ -113,6 +114,7 @@ func checkTypedInstallation(t *testing.T, p typedindex.Profile, universe string,
 	if after != first || reopened != source {
 		t.Fatal("restart changed profile or source")
 	}
+	db = checkTypedRequests(t, db, open, p, source, universe)
 	must(db.SetRepoIndexed(ctx, repo, strings.Repeat("c", 40), time.Now()))
 	must(db.SetRepoIndexed(ctx, repo, head, time.Now()))
 	if _, err := db.InstallTypedProfileExpectedSource(ctx, source, p, universe, 1); !errors.Is(err, typedindex.Stale) {
@@ -162,8 +164,17 @@ func checkStoredIntent(t *testing.T, p typedindex.Profile, universe string, open
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Seed the desired digest that request admission will supply.
-	intent.Desired = "sha256:" + strings.Repeat("e", 64)
+	source, err := db.GetTypedSource(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := typedPlanInput(t, source, p, 1, universe, "restart")
+	checkTypedAdmissionRollback(t, db, repo, raw)
+	status, err := db.EnqueueTypedIndex(ctx, repo, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.Desired = status.Desired
 	setBody := func(v store.TypedIndexIntent) {
 		t.Helper()
 		raw, err := json.Marshal(v)
@@ -174,7 +185,6 @@ func checkStoredIntent(t *testing.T, p typedindex.Profile, universe string, open
 			t.Fatal(err)
 		}
 	}
-	setBody(intent)
 	if err := db.CancelTypedIndex(ctx, repo, universe); !errors.Is(err, typedindex.Stale) {
 		t.Fatalf("canceled a different request: %v", err)
 	}
@@ -202,6 +212,9 @@ func checkStoredIntent(t *testing.T, p typedindex.Profile, universe string, open
 	intent.RestoreRequired = true
 	setBody(intent)
 	reopen(intent)
+	if _, err := db.EnqueueTypedIndex(ctx, repo, raw); !errors.Is(err, typedindex.Disabled) {
+		t.Fatalf("restored intent admitted: %v", err)
+	}
 	corrupt := intent
 	corrupt.ProfileDigest = "sha256:" + strings.Repeat("d", 64)
 	setBody(corrupt)
@@ -216,4 +229,6 @@ func checkStoredIntent(t *testing.T, p typedindex.Profile, universe string, open
 	if err != nil || next.ProfileEpoch != 2 || next.Desired != "" || next.Canceled || next.RestoreRequired {
 		t.Fatalf("reinstallation: %v", err)
 	}
+	checkTypedRootCapacity(t, db, p, source, universe)
+	checkTypedAttemptCapacity(t, db, p, source, universe)
 }

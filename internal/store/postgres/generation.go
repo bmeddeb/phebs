@@ -136,9 +136,8 @@ func (s *Store) EnqueueGenerationSchedule(ctx context.Context, spec store.Genera
 	if err != nil {
 		return nil, err
 	}
-	// These stages also require a live typed request or a serial plan prefix.
-	// Never admit them as independent generic chunks (PHEBS-90 and PHEBS-91).
-	if spec.ResourceClass == store.GenerationResourceTypedIndex || spec.Stage == store.ServiceStateV3ReconcileStage || spec.Stage == store.ServiceStateV3ActivateStage {
+	// Service stages require admission through their serial plan.
+	if spec.Stage == store.ServiceStateV3ReconcileStage || spec.Stage == store.ServiceStateV3ActivateStage {
 		return nil, store.ErrGenerationStale
 	}
 	if err := readaccounting.Charge(ctx, readaccounting.StoreWriteAttempt, 1); err != nil {
@@ -245,6 +244,26 @@ func enqueueScheduleTx(ctx context.Context, tx pgx.Tx, spec store.GenerationSche
 	}
 	if err := lockGenerationRepo(ctx, tx, spec.Repository); err != nil {
 		return nil, err
+	}
+	if spec.ResourceClass == store.GenerationResourceTypedIndex {
+		root, err := lockedTypedRoot(ctx, tx, spec.Repository)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, store.ErrGenerationStale
+		}
+		if err != nil {
+			return nil, err
+		}
+		if spec != store.TypedIndexScheduleSpec(spec.Repository, root.Digest()) {
+			return nil, store.ErrGenerationStale
+		}
+		// Only an exact current terminal schedule can acknowledge a replay.
+		current, err := scanSchedule(tx.QueryRow(ctx, currentSchedule, spec.Repository, spec.Stage))
+		if err == nil && current.Digest == digest && current.Status == store.GenerationScheduleSettled {
+			return current, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
 	}
 	existing, err := scanSchedule(tx.QueryRow(ctx, "SELECT "+scheduleFields+" FROM phebs.generation_schedule WHERE digest=$1", digest))
 	if err == nil {

@@ -5109,13 +5109,19 @@ exercise this sequence with `make ci-postgres`.
 
 ### PostgreSQL typed indexing intent
 
-Run `make ci-postgres` to exercise the offline upgrade from schema 14
-to 15 on a disposable database. The [typed indexing tests](../../PLAN.md#phebs-91-typed-indexing-intent)
+Run `make ci-postgres` to exercise the offline upgrade to schema 16
+on a disposable database. The [typed indexing tests](../../PLAN.md#phebs-91-typed-indexing-intent)
 reopen the saved profile and reject installs against a superseded source
 or profile epoch. A restored profile still needs operator revalidation.
 Deleting a repository removes its profile. Recreating the repository
-requires a fresh install. This fixture does not enable PostgreSQL for
-navigation or change the server default.
+requires a fresh install.
+
+An identical planning request reuses the pending job. After cancellation,
+submit a new request key. A replacement worker must claim a fresh lease
+before recording preflight. Earlier requests and attempts still count
+toward the limits of 64 requests per repository and 64 attempts per
+request, even after repository recreation. The fixture stops at preflight.
+PostgreSQL navigation remains disabled and the server default is unchanged.
 
 ### Generation scheduler boundary
 

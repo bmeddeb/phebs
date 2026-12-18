@@ -345,8 +345,8 @@ func (s *Store) DeleteRepo(ctx context.Context, name string) error {
 		}
 		now := time.Now()
 		if _, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled', error='repository deleting',
- finished_at=$2,not_before=NULL WHERE target=$1 AND status='pending' AND kind IN ($3,$4,$5,$6)`,
-			name, instant(&now), store.JobCandidate, store.JobExtract, store.JobResolverCatalog, store.JobCallerLeaf); err != nil {
+ finished_at=$2,not_before=NULL WHERE target=$1 AND status='pending' AND kind IN ($3,$4,$5,$6,$7)`,
+			name, instant(&now), store.JobCandidate, store.JobExtract, store.JobResolverCatalog, store.JobCallerLeaf, store.JobTypedIndex); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "DELETE FROM phebs.repo WHERE name=$1", name)

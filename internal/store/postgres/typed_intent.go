@@ -116,51 +116,73 @@ func (s *Store) CancelTypedIndex(ctx context.Context, repo, expected string) err
 	})
 }
 
+type typedAuthority struct {
+	source  typedindex.Source
+	epoch   int64
+	intent  store.TypedIndexIntent
+	profile typedindex.Profile
+}
+
+func lockTypedAuthority(ctx context.Context, tx pgx.Tx, repo string) (typedAuthority, error) {
+	if reponame.Validate(repo) != nil || len(repo) > 512 {
+		return typedAuthority{}, typedindex.Invalid
+	}
+	// Serialize with HEAD changes, deletion and competing first installs.
+	// Read intent in a fresh statement after acquiring the repository lock.
+	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
+		return typedAuthority{}, err
+	}
+	var r typedRepo
+	err := tx.QueryRow(ctx, `SELECT incarnation,head,source_epoch FROM phebs.repo
+ WHERE name=$1 AND NOT deleting FOR NO KEY UPDATE`, repo).Scan(&r.Incarnation, &r.Head, &r.Epoch)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return typedAuthority{}, store.ErrNotFound
+	}
+	if err != nil {
+		return typedAuthority{}, failure(ctx, errRepository)
+	}
+	source, err := r.source(repo)
+	if err != nil {
+		return typedAuthority{}, err
+	}
+	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
+		return typedAuthority{}, err
+	}
+	err = tx.QueryRow(ctx, "SELECT body FROM phebs.typed_index_intent WHERE repo=$1 FOR UPDATE", repo).Scan(&r.Body)
+	a := typedAuthority{source: source, epoch: r.Epoch}
+	if err == nil {
+		a.intent, a.profile, err = store.DecodeTypedIndexIntent(ctx, repo, string(r.Body))
+		if err != nil {
+			return typedAuthority{}, err
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return typedAuthority{}, failure(ctx, errRepository)
+	}
+	return a, nil
+}
+
+func saveTypedIntent(ctx context.Context, tx pgx.Tx, repo, body string) error {
+	if err := readaccounting.Charge(ctx, readaccounting.StoreWriteAttempt, 1); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO phebs.typed_index_intent(repo,body) VALUES($1,$2)
+ ON CONFLICT(repo) DO UPDATE SET body=excluded.body`, repo, []byte(body))
+	if err != nil {
+		return failure(ctx, errRepository)
+	}
+	return nil
+}
+
 func (s *Store) changeTypedIntent(ctx context.Context, repo string, change func(typedindex.Source, store.TypedIndexIntent) (string, error)) error {
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		// Serialize with HEAD changes, deletion and competing first installs.
-		// Read intent in a fresh statement after acquiring the repository lock.
-		if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
-			return err
-		}
-		var r typedRepo
-		err := tx.QueryRow(ctx, `SELECT incarnation,head,source_epoch FROM phebs.repo
- WHERE name=$1 AND NOT deleting FOR NO KEY UPDATE`, repo).Scan(&r.Incarnation, &r.Head, &r.Epoch)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return store.ErrNotFound
-		}
-		if err != nil {
-			return failure(ctx, errRepository)
-		}
-		source, err := r.source(repo)
+		a, err := lockTypedAuthority(ctx, tx, repo)
 		if err != nil {
 			return err
 		}
-		if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
-			return err
-		}
-		err = tx.QueryRow(ctx, "SELECT body FROM phebs.typed_index_intent WHERE repo=$1 FOR UPDATE", repo).Scan(&r.Body)
-		var current store.TypedIndexIntent
-		if err == nil {
-			current, _, err = store.DecodeTypedIndexIntent(ctx, repo, string(r.Body))
-			if err != nil {
-				return err
-			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return failure(ctx, errRepository)
-		}
-		body, err := change(source, current)
+		body, err := change(a.source, a.intent)
 		if err != nil || body == "" {
 			return err
 		}
-		if err := readaccounting.Charge(ctx, readaccounting.StoreWriteAttempt, 1); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO phebs.typed_index_intent(repo,body) VALUES($1,$2)
- ON CONFLICT(repo) DO UPDATE SET body=excluded.body`, repo, []byte(body))
-		if err != nil {
-			return failure(ctx, errRepository)
-		}
-		return nil
+		return saveTypedIntent(ctx, tx, repo, body)
 	})
 }

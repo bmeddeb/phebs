@@ -41,6 +41,7 @@ var migrations = []string{
 	callerSchema,
 	serviceSchema,
 	typedIntentSchema,
+	typedRequestSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -136,9 +137,12 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_table_privilege('phebs_runtime','phebs.usage_event','INSERT')
    AND has_table_privilege('phebs_runtime','phebs.usage_event','DELETE')
    AND NOT has_table_privilege('phebs_runtime','phebs.usage_event','UPDATE,TRUNCATE')
+   AND has_table_privilege('phebs_runtime','phebs.typed_index_request','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.typed_index_request','INSERT')
+   AND NOT has_table_privilege('phebs_runtime','phebs.typed_index_request','UPDATE,DELETE,TRUNCATE')
    AND NOT EXISTS (
      SELECT FROM (VALUES ('phebs.generation_repo'), ('phebs.generation_schedule'), ('phebs.generation_chunk'),
-                         ('phebs.typed_index_intent')) t(name)
+                         ('phebs.typed_index_intent'), ('phebs.typed_index_attempt'), ('phebs.typed_index_state')) t(name)
      WHERE NOT has_table_privilege('phebs_runtime',name,'SELECT')
         OR NOT has_table_privilege('phebs_runtime',name,'INSERT')
         OR NOT has_table_privilege('phebs_runtime',name,'UPDATE')

@@ -55,7 +55,10 @@ type typedIndexPlan struct {
 	Digest    string `json:"digest"`
 	Successor string `json:"successor"`
 }
-type typedIndexAttempt struct {
+type typedIndexAttempt = TypedIndexAttemptRecord
+
+// TypedIndexAttemptRecord is the bounded durable state of one execution lease.
+type TypedIndexAttemptRecord struct {
 	ChunkIdentity string                     `json:"chunk_identity"`
 	Root          string                     `json:"root"`
 	Request       string                     `json:"request"`
@@ -366,14 +369,11 @@ func (s *Surreal) EnqueueTypedIndex(ctx context.Context, repository string, raw 
 	if err != nil {
 		return TypedIndexStatus{}, err
 	}
-	admission, err := a.admit(ctx, string(raw), typedIndexPlan{}, "")
+	source, err := typedSource(a.source)
 	if err != nil {
 		return TypedIndexStatus{}, err
 	}
-	if admission.Request().Action != typedindex.Plan {
-		return TypedIndexStatus{}, typedindex.Invalid
-	}
-	canonical, err := typedEncode(admission.Request(), typedindex.MaxRequestBytes)
+	admission, canonical, err := a.intent.AdmitPlanningRequest(ctx, source, a.profile, raw)
 	if err != nil {
 		return TypedIndexStatus{}, err
 	}
@@ -408,10 +408,7 @@ func (s *Surreal) EnqueueTypedIndex(ctx context.Context, repository string, raw 
 	if err != nil {
 		return TypedIndexStatus{}, typedError(ctx, err)
 	}
-	next := a.intent
-	next.Desired = digest
-	next.Canceled = false
-	intentBody, err := typedEncode(next, maxTypedIntentBytes)
+	intentBody, err := a.intent.EncodeDesired(digest)
 	if err != nil {
 		return TypedIndexStatus{}, err
 	}
@@ -493,7 +490,7 @@ func (s *Surreal) typedSchedule(ctx context.Context, repository string) (typedAu
 	if err := s.typedLiveRoot(ctx, repository, request.Root); err != nil {
 		return typedAuthority{}, GenerationScheduleSpec{}, err
 	}
-	return a, typedIndexScheduleSpec(repository, request.Root), nil
+	return a, TypedIndexScheduleSpec(repository, request.Root), nil
 }
 
 type typedExecution struct {
@@ -508,7 +505,8 @@ type typedExecution struct {
 	vars          map[string]any
 }
 
-func typedIndexScheduleSpec(repository, root string) GenerationScheduleSpec {
+// TypedIndexScheduleSpec fixes the scheduler policy for one planning root.
+func TypedIndexScheduleSpec(repository, root string) GenerationScheduleSpec {
 	return GenerationScheduleSpec{Repository: repository, Stage: TypedIndexScheduleStage, Generation: root, ResourceClass: GenerationResourceTypedIndex, TotalItems: 1, ChunkItems: 1, MaxAttempts: 3, RepositoryTokens: 1}
 }
 
@@ -561,7 +559,7 @@ func (s *Surreal) typedExecution(ctx context.Context, chunk GenerationChunk, req
 	}
 	x.work.RootDigest = chunk.Generation
 	x.work.PlanDigest = x.plan.Digest
-	x.work.AttemptDigest = typedDigest([]byte(chunk.Identity + "\x00" + chunk.LeaseToken))
+	x.work.AttemptDigest = TypedAttemptDigest(chunk)
 	x.vars["chunk"] = generationChunkRecordID(chunk)
 	x.vars["lease_scope"] = generationLeaseScope(chunk)
 	x.vars["lease"] = chunk.LeaseToken
@@ -625,7 +623,7 @@ func (s *Surreal) BeginTypedIndex(ctx context.Context, chunk GenerationChunk) (T
 		}
 		return x.work, nil
 	}
-	x.attempt = typedIndexAttempt{ChunkIdentity: chunk.Identity, Root: chunk.Generation, Request: x.authority.intent.Desired, Lease: GenerationLeaseTokenDigest(chunk.LeaseToken), Stage: TypedPreflight, States: [5]string{"running", "pending", "pending", "pending", "pending"}}
+	x.attempt = NewTypedPreflight(chunk, x.authority.intent.Desired)
 	body, _ := typedEncode(x.attempt, maxTypedControlBytes)
 	stateBody, _ := typedEncode(x.work.AttemptDigest, maxTypedControlBytes)
 	x.vars["body"] = body
@@ -838,13 +836,10 @@ func (s *Surreal) FailTypedIndex(ctx context.Context, chunk GenerationChunk, rea
 	if err != nil {
 		return err
 	}
-	index := typedStageIndex(x.attempt.Stage)
-	if index < 0 {
-		return typedindex.Stale
+	next, err := x.attempt.Failed(reason)
+	if err != nil {
+		return err
 	}
-	next := x.attempt
-	next.Reason = reason
-	next.States[index] = "failed"
 	return s.typedSaveAttempt(ctx, x, next, "", 0)
 }
 

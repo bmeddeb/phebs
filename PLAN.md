@@ -22733,3 +22733,22 @@ for the first service, none for the second and a missing-service error.
   Keep plans, attempts, selections and local artifacts separate. The
   integration fixture compares restart and stale installs across stores.
   This step leaves execution and server backend selection unchanged.
+
+- **2026-12-18.** Schema 16 separates planning requests and preflight
+  attempts from administrator intent. Store the canonical request, pending
+  job link and desired digest atomically. Replaying an identical request
+  keeps its job and cannot revive a superseded or canceled request. Check
+  the source, profile and exact one-item schedule again under lock before
+  scheduling. For preflight, verify the current scheduler lease too.
+  A new lease on the same chunk gets a distinct attempt. Only the current
+  lease can report failure. Replaying a settled schedule leaves it settled.
+- **2026-12-18.** Serialize requests on the repository row. Scheduler
+  writes take the generation token lock first, as deletion and settlement
+  do. The request and attempt scans each read at most 64 rows plus one
+  overflow sentinel using the repository or root key. The payload limits
+  are 8 KiB per request and 4 KiB per attempt. Replays consume no slots.
+  Deletion clears the active pointer and cancels pending typed jobs.
+  Retain earlier requests and attempts for custody checks across name
+  reuse. Status reads join one repository to its intent and current
+  attempt. This adds no startup or sync scan and starts no native process.
+  Preflight grants no authority to execute a plan or publish an index.
