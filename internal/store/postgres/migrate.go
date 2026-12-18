@@ -43,6 +43,7 @@ var migrations = []string{
 	typedIntentSchema,
 	typedRequestSchema,
 	typedExecutionSchema,
+	proofSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -138,6 +139,12 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_table_privilege('phebs_runtime','phebs.usage_event','INSERT')
    AND has_table_privilege('phebs_runtime','phebs.usage_event','DELETE')
    AND NOT has_table_privilege('phebs_runtime','phebs.usage_event','UPDATE,TRUNCATE')
+   AND has_table_privilege('phebs_runtime','phebs.proof_bundle','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.proof_bundle','INSERT')
+   AND has_table_privilege('phebs_runtime','phebs.proof_bundle','DELETE')
+   AND NOT has_table_privilege('phebs_runtime','phebs.proof_bundle','UPDATE,TRUNCATE')
+   AND has_column_privilege('phebs_runtime','phebs.proof_bundle','retained_sec','UPDATE')
+   AND has_column_privilege('phebs_runtime','phebs.proof_bundle','retained_ns','UPDATE')
    AND has_table_privilege('phebs_runtime','phebs.typed_index_plan','SELECT')
    AND has_table_privilege('phebs_runtime','phebs.typed_index_plan','INSERT')
    AND NOT has_table_privilege('phebs_runtime','phebs.typed_index_plan','UPDATE,DELETE,TRUNCATE')

@@ -10,8 +10,18 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
+type proofContract interface {
+	evidenceContract
+	store.ProofBundleStore
+	store.ProofBundleRetentionStore
+}
+
 func TestProofBundleImmutablePersistencePinsRuns(t *testing.T) {
-	s := newTestStore(t)
+	checkProofImmutablePersistencePinsRuns(t, newTestStore(t))
+}
+
+func checkProofImmutablePersistencePinsRuns(t *testing.T, s proofContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo, commit, domain := "github.com/proof/visible", "aaaaaaaa", "grpc-consumer"
 	seedEvidenceRepo(t, s, repo, commit)
@@ -64,7 +74,11 @@ func TestProofBundleImmutablePersistencePinsRuns(t *testing.T) {
 }
 
 func TestProofBundleRejectsInvalidOrUnavailableContent(t *testing.T) {
-	s := newTestStore(t)
+	checkProofRejectsInvalidOrUnavailableContent(t, newTestStore(t))
+}
+
+func checkProofRejectsInvalidOrUnavailableContent(t *testing.T, s proofContract) {
+	t.Helper()
 	ctx := context.Background()
 	content := `{"schema_version":"proof-bundle-v1"}`
 	validID := store.ComputeProofBundleID(content)
@@ -93,7 +107,11 @@ func TestProofBundleRejectsInvalidOrUnavailableContent(t *testing.T) {
 }
 
 func TestProofBundleExpiryReleasesOnlyOwnedPins(t *testing.T) {
-	s := newTestStore(t)
+	checkProofExpiryReleasesOnlyOwnedPins(t, newTestStore(t))
+}
+
+func checkProofExpiryReleasesOnlyOwnedPins(t *testing.T, s proofContract) {
+	t.Helper()
 	ctx := context.Background()
 	repo, commit, domain := "github.com/proof/retention", "bbbbbbbb", "grpc-consumer"
 	seedEvidenceRepo(t, s, repo, commit)

@@ -22783,3 +22783,22 @@ for the first service, none for the second and a missing-service error.
   metadata on each open, with the existing cache keyed by owner and epoch.
   The workspace and host budgets still bound the single growing attempt.
   Retained workspaces continue to count against disk capacity.
+
+### PHEBS-92 Proof bundles and retention
+
+- **2026-12-18.** Schema 18 stores exact proof bytes and ordered scope
+  arrays. Keep seconds and nanoseconds separate so expiration agrees with
+  the API at the cutoff. Only retention time can change on an identical
+  put. The API rechecks every repository before returning stored content.
+  Use the evidence pin table with a nullable bundle foreign key. Deleting a
+  proof cascades only to its own pins, leaving checkpoint and other bundle
+  pins in place. Collectors still recheck protection under the run lock.
+- **2026-12-18.** One point lookup reads and validates up to 64 MiB of
+  content and up to 10,000 identities per scope list. A put or refresh
+  takes one bundle statement and one pin statement for nonempty run
+  lists. Lock the bundle first and referenced runs in ID order. Roll
+  back both writes on a missing run or conflicting scope. One indexed
+  expiry statement removes at most one bundle and its up to 10,000
+  pins. Evidence cleanup stays separate. These are application SQL
+  bounds excluding ownership checks. No new startup or sync scan,
+  background worker, persistent cache or child process is introduced.

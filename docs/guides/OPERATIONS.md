@@ -5109,7 +5109,7 @@ exercise this sequence with `make ci-postgres`.
 
 ### PostgreSQL typed indexing intent
 
-Run `make ci-postgres` to exercise the offline upgrade to schema 17
+Run `make ci-postgres` to exercise the offline upgrade to schema 18
 on a disposable database. The [typed indexing tests](../../PLAN.md#phebs-91-typed-indexing-intent)
 reopen the saved profile and reject installs against a superseded source
 or profile epoch. A restored profile still needs operator revalidation.
@@ -5133,6 +5133,19 @@ cancellation and requires verified cleanup before release.
 
 PostgreSQL server selection and automatic collection remain disabled.
 The default server backend is unchanged.
+
+### PostgreSQL proof bundles
+
+The PostgreSQL integration fixture stores proof bundles and their evidence
+pins together. The API checks every referenced repository on each read.
+A revoked grant hides a retained proof even for a client that knows its ID.
+Disabling expiry leaves the access check in place.
+
+An expiry sweep removes at most one eligible bundle and only its own pins.
+The separate evidence sweep decides when an unpinned run can be reclaimed.
+Run `make ci-postgres` to check restart, permission revocation, transaction
+rollback, shared pins and a refresh racing expiry. These tests do not
+enable automatic PostgreSQL retention in the server.
 
 ### Generation scheduler boundary
 
