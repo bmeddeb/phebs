@@ -136,10 +136,14 @@ func TestCIContractPinsToolsAndNamedGates(t *testing.T) {
 	if strings.Contains(workflow, `sha256sum "dist/release/`) {
 		t.Error("release checksum records a CI-internal path instead of the adjacent archive basename")
 	}
-	for _, job := range []string{"go-test", "race", "screenshots", "release"} {
+	surrealJobs := []string{"go-test", "race", "postgres", "screenshots", "release"}
+	for _, job := range surrealJobs {
 		jobBody := regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(job) + `:\n(?:[ ]{4,}[^\n]*\n|\n)*`).FindString(workflow)
 		if count := strings.Count(jobBody, `sh scripts/install-surreal-ci.sh "$RUNNER_TEMP"`); count != 1 {
 			t.Errorf("job %s pinned SurrealDB installer calls = %d, want 1", job, count)
+		}
+		if job == "postgres" && !strings.Contains(jobBody, "run: make ci-postgres\n") {
+			t.Error("postgres job must run make ci-postgres")
 		}
 		if job == "screenshots" {
 			for _, required := range []string{"apt-get update", "apt-get install --yes --no-install-recommends make"} {
@@ -149,8 +153,8 @@ func TestCIContractPinsToolsAndNamedGates(t *testing.T) {
 			}
 		}
 	}
-	if count := strings.Count(workflow, `sh scripts/install-surreal-ci.sh "$RUNNER_TEMP"`); count != 4 {
-		t.Errorf("pinned SurrealDB installer calls = %d, want 4", count)
+	if count := strings.Count(workflow, `sh scripts/install-surreal-ci.sh "$RUNNER_TEMP"`); count != len(surrealJobs) {
+		t.Errorf("pinned SurrealDB installer calls = %d, want %d", count, len(surrealJobs))
 	}
 	installerBytes, err := os.ReadFile(filepath.Join(root, "scripts", "install-surreal-ci.sh"))
 	if err != nil {

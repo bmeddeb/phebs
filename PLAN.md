@@ -22712,3 +22712,10 @@ publishes and queries the same relationship files on both stores. The
 fixture supplies an extraction-run pin and controlled resolver, RPC and
 Kafka inputs. Both stores return the same generation, one RPC reference
 for the first service, none for the second and a missing-service error.
+
+- **2026-12-18 — PostgreSQL CI contract.** Include the PostgreSQL job in
+  the named jobs that install the pinned SurrealDB binary for cross-store
+  comparisons. Require its `make ci-postgres` step and derive the total
+  installer count from the same list. A missing, duplicate or misplaced
+  installer still fails the contract. Run Linux tests under a private
+  temporary directory so typed workspace ownership checks remain in force.
