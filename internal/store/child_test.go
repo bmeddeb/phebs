@@ -686,3 +686,180 @@ func TestLocalRuntimeDescriptorRefusesBadPassword(t *testing.T) {
 		t.Fatal("published over an untrusted predecessor")
 	}
 }
+
+// publishedTestStore returns a store whose local publication is runtime,
+// without starting a child, so the digest rewrite can be exercised alone.
+func publishedTestStore(t *testing.T, runtime LocalRuntime) (*Surreal, string) {
+	t.Helper()
+	dataDir := t.TempDir()
+	cleanup, err := PublishLocalRuntime(dataDir, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	return &Surreal{local: &publishedLocalRuntime{dataDir: dataDir, token: runtime.Token}}, dataDir
+}
+
+func TestUpdateLocalConfigDigestRepublishesAndPreservesTheRest(t *testing.T) {
+	runtime := testLocalRuntime(os.Getpid(), "a")
+	s, dataDir := publishedTestStore(t, runtime)
+	next := "sha256:" + strings.Repeat("e", 64)
+	if err := s.UpdateLocalConfigDigest(next); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ConfigSHA256 = next
+	got, err := ReadLocalRuntime(dataDir)
+	if err != nil || got != runtime {
+		t.Fatalf("ReadLocalRuntime = %+v, %v", got, err)
+	}
+	info, err := os.Stat(filepath.Join(dataDir, localRuntimeName))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("descriptor mode after rewrite = %v, %v", info, err)
+	}
+	for _, entry := range stagedRuntimeLeftovers(t, dataDir) {
+		t.Fatalf("staged descriptor %q survived the rewrite", entry)
+	}
+}
+
+// stagedRuntimeLeftovers names temporary descriptor files a rewrite should
+// have renamed away or removed.
+func stagedRuntimeLeftovers(t *testing.T, dataDir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var leftovers []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".surreal-runtime-") {
+			leftovers = append(leftovers, entry.Name())
+		}
+	}
+	return leftovers
+}
+
+func TestUpdateLocalConfigDigestRefusalsLeaveTheDescriptorUntouched(t *testing.T) {
+	runtime := testLocalRuntime(os.Getpid(), "a")
+	before, err := json.Marshal(runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, dataDir := publishedTestStore(t, runtime)
+	path := filepath.Join(dataDir, localRuntimeName)
+	untouched := func(t *testing.T) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != string(before)+"\n" {
+			t.Fatalf("descriptor changed: %q, %v", got, err)
+		}
+	}
+	if err := (&Surreal{}).UpdateLocalConfigDigest("sha256:" + strings.Repeat("e", 64)); err == nil || !strings.Contains(err.Error(), "does not supervise") {
+		t.Fatalf("store without a local child error = %v", err)
+	}
+	if err := s.UpdateLocalConfigDigest("not-a-digest"); err == nil || !strings.Contains(err.Error(), "invalid") {
+		t.Fatalf("invalid digest error = %v", err)
+	}
+	untouched(t)
+	foreign := &publishedLocalRuntime{dataDir: s.local.dataDir, token: strings.Repeat("f", 32)}
+	if err := (&Surreal{local: foreign}).UpdateLocalConfigDigest("sha256:" + strings.Repeat("e", 64)); err == nil || !strings.Contains(err.Error(), "not the one this server published") {
+		t.Fatalf("foreign token error = %v", err)
+	}
+	untouched(t)
+	missing := &Surreal{local: &publishedLocalRuntime{dataDir: t.TempDir(), token: runtime.Token}}
+	if err := missing.UpdateLocalConfigDigest("sha256:" + strings.Repeat("e", 64)); err == nil {
+		t.Fatal("missing descriptor error = nil")
+	}
+	if entries, _ := os.ReadDir(missing.local.dataDir); len(entries) != 0 {
+		t.Fatalf("missing descriptor was created: %d entries", len(entries))
+	}
+	// Directory modes do not bind root, so the staging refusal is only
+	// observable as an unprivileged user.
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(dataDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dataDir, 0o700) })
+		if err := s.UpdateLocalConfigDigest("sha256:" + strings.Repeat("e", 64)); err == nil || !strings.Contains(err.Error(), "stage local runtime") {
+			t.Fatalf("unwritable data dir error = %v", err)
+		}
+		if err := os.Chmod(dataDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	untouched(t)
+	if leftovers := stagedRuntimeLeftovers(t, dataDir); len(leftovers) != 0 {
+		t.Fatalf("a failed rewrite left %v behind", leftovers)
+	}
+}
+
+// TestUpdateLocalConfigDigestReadersNeverSeeAPartialDescriptor pins the
+// atomicity a concurrent phebs backup relies on.
+func TestUpdateLocalConfigDigestReadersNeverSeeAPartialDescriptor(t *testing.T) {
+	runtime := testLocalRuntime(os.Getpid(), "a")
+	s, dataDir := publishedTestStore(t, runtime)
+	digests := []string{"sha256:" + strings.Repeat("1", 64), "sha256:" + strings.Repeat("2", 64)}
+	stop := make(chan struct{})
+	var readers sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				got, err := ReadLocalRuntime(dataDir)
+				if err != nil || got.Token != runtime.Token || got.ConfigSHA256 != runtime.ConfigSHA256 && got.ConfigSHA256 != digests[0] && got.ConfigSHA256 != digests[1] {
+					t.Errorf("reader saw %+v, %v", got, err)
+					return
+				}
+			}
+		}()
+	}
+	for i := 0; i < 200; i++ {
+		if err := s.UpdateLocalConfigDigest(digests[i%2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	readers.Wait()
+}
+
+// TestOpenLocalUpdateConfigDigestRoundTrip needs the pinned surreal binary
+// and covers the real publication path: the descriptor openLocal wrote is the
+// one the reload rewrites.
+func TestOpenLocalUpdateConfigDigestRoundTrip(t *testing.T) {
+	if _, err := exec.LookPath("surreal"); err != nil {
+		t.Skip("surreal binary not on PATH")
+	}
+	dataDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, err := OpenLocalWithConfig(ctx, dataDir, "sha256:"+strings.Repeat("1", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			_ = s.Close(context.Background())
+		}
+	})
+	next := "sha256:" + strings.Repeat("2", 64)
+	if err := s.UpdateLocalConfigDigest(next); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := ReadLocalRuntime(dataDir)
+	if err != nil || runtime.ConfigSHA256 != next {
+		t.Fatalf("ReadLocalRuntime digest = %q, %v", runtime.ConfigSHA256, err)
+	}
+	if err := s.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+	if _, err := os.Stat(filepath.Join(dataDir, localRuntimeName)); !os.IsNotExist(err) {
+		t.Fatalf("descriptor survived Close after a digest rewrite: %v", err)
+	}
+}

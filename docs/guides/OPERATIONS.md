@@ -1734,6 +1734,7 @@ $DATA/                     # server.data_dir, default ~/.phebs
 ├── .surreal-child-pass    # mode-0600 root password bound to this db/; back up with db/
 ├── .surreal-runtime.json  # private, process-owned live-backup rendezvous
 ├── .surreal-runtime.lock  # owner lock a running server holds; empty, never deleted
+├── .surreal-runtime-*   # transient staging file while a reload republishes the digest; a crash can leave one behind, harmless and safe to delete while no server runs
 ├── repos/<host>/<path>.git  # bare mirrors
 ├── candidates/            # derived candidate manifests and NDJSON members
 ├── observation-plans/     # restartable derived Go partition planning state
@@ -1797,6 +1798,51 @@ committed. Startup reports the error without retrying the failed group or
 falling back to individual statements. A transport failure does not establish
 whether the transaction committed; investigate the error before restarting.
 The source-definition guard is not a database-row or memory limit.
+
+### Reloading configuration
+
+A `serve` process started with `-config` re-reads that file on `SIGHUP` and
+activates the result without restarting, so adding a connection or changing the
+`revisions` allowlist no longer interrupts search. Only `connections` and
+`revisions` are reloadable; every other section is restart-bound. Instances
+started from defaults (no `-config`) and exact-mode semantic launches ignore
+the signal and log why, and `backup` and `restore` do not handle it.
+
+Write the new file beside the old one and rename it into place, so a reload
+never reads a half-written file, then signal the process: `kill -HUP <pid>`,
+or `kubectl exec <pod> -- sh -c 'kill -HUP 1'` for the official image,
+where `phebs serve` is PID 1 (the shell builtin avoids depending on a
+`kill` binary in the image). Reloads run one at a time; a signal that arrives while
+one is running leaves a single follow-up attempt, so the final file state is
+always applied. Every outcome is a log line:
+
+- `config reload accepted gen=N <changes> drain=complete|incomplete wait=…` —
+  the new generation is live. The changes name connections, repositories and
+  selectors, never secret values; a comment-only or whitespace-only edit is
+  accepted as `no changes`.
+- `config reload rejected: …` — the candidate failed the same permission
+  check, strict parse and validation as startup, or changed a restart-bound
+  section, which the line names. Nothing was published and the running
+  configuration is unchanged; fix the file and signal again.
+- `config reload ignored: configuration is not file-backed`.
+
+`drain` reports whether readers of the previous generation finished within the
+30-second drain window. A fetch can hold its configuration snapshot while it
+waits for the mirror lock, and an index build runs much longer, so a timeout is
+reported as `incomplete` and never undone: the new generation stays live, those
+operations finish on the snapshot they started with, their completions are
+fenced from the new generation, and the next `SIGHUP` is not queued behind
+them. To roll back, restore the previous file and signal again.
+
+An accepted reload also republishes the raw-config digest that online backup
+binds to (see *Backup & restore* below), including for a
+comment-only edit, so `phebs backup -config <the reloaded file>` keeps
+working. A rejected candidate leaves the digest untouched: a backup made
+against the edited file fails with `backup config digest differs from the live
+server configuration` until the file is fixed and reloaded, or restored. If the
+reload went live but the digest could not be republished, the log carries a
+`WARNING` to that effect and backups fail closed the same way until a later
+reload succeeds.
 
 ### Backup & restore
 

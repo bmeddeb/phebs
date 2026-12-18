@@ -16,6 +16,10 @@ Every referenced environment variable in a secret field must exist and be
 non-empty; this applies to legacy API/webhook secrets, bootstrap passwords,
 OIDC client secrets, PATs, inline App keys, and Git HTTP credentials. A
 missing variable stops startup rather than silently weakening authentication.
+`connections` and `revisions` are the only sections a running `serve` process
+reloads on `SIGHUP`; every other section is restart-bound. The reload
+lifecycle, its log lines and the backup-digest rule are in
+[OPERATIONS.md](OPERATIONS.md) under *Reloading configuration*.
 
 ### Config file permissions
 
