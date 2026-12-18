@@ -88,6 +88,9 @@ func (s *Surreal) DeleteOldestTerminalJobs(
 		AND ($before = NONE OR finished_at < $before)
 	ORDER BY finished_at, id LIMIT $limit`
 	vars := map[string]any{"table": string(kind), "before": before, "limit": limit}
+	if before == nil {
+		vars["before"] = models.None
+	}
 	selected, err := storeQuery[[]models.RecordID](ctx, s.accounting, s.db, selection+";", vars, storeRead())
 	if err != nil {
 		return 0, fmt.Errorf("select terminal jobs: %w", err)

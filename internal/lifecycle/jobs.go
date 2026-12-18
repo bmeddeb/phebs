@@ -108,7 +108,15 @@ func (owner JobOwnerImpl) Sweep(
 		if int64(limit) > state.Remaining {
 			limit = int(state.Remaining)
 		}
-		deleted, deleteErr := owner.Store.DeleteOldestTerminalJobs(ctx, kind, nil, limit)
+		var deleted int
+		var deleteErr error
+		if trimmer, ok := owner.Store.(interface {
+			TrimTerminalJobs(context.Context, store.JobKind, int, string, string) (int, error)
+		}); ok {
+			deleted, deleteErr = trimmer.TrimTerminalJobs(ctx, kind, limit, "owner:"+JobOwner, cursor)
+		} else {
+			deleted, deleteErr = owner.Store.DeleteOldestTerminalJobs(ctx, kind, nil, limit)
+		}
 		if deleteErr != nil {
 			return unavailableOwnerResult(cursor, deleteErr)
 		}

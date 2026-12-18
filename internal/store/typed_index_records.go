@@ -193,3 +193,24 @@ func (a TypedIndexAttemptRecord) MatchesPlan(work TypedIndexWork) bool {
 	}
 	return a.Custody == nil || a.Custody.Revision < 3 || a.Custody.PublicationRequestDigest == work.Admission.Digest() && a.Custody.PublicationPlanDigest == work.PlanDigest
 }
+
+// TypedRetentionSnapshot carries a backend's bounded observation across the
+// workspace drain. It cannot authorize deletion by itself. A writer must
+// repeat and validate the observation with all mutation locks held.
+func TypedRetentionSnapshot(repo, root string, fence [32]byte, current, desired, running, collecting bool) TypedIndexRetirement {
+	return TypedIndexRetirement{repository: repo, root: root, current: current, desired: desired, running: running, collecting: collecting, expected: map[string]any{"snapshot": fence}}
+}
+func (r TypedIndexRetirement) Snapshot() (string, [32]byte) {
+	fence, _ := r.expected["snapshot"].([32]byte)
+	return r.root, fence
+}
+func (r TypedIndexRetirement) CollectionSnapshot(attempts []TypedIndexControl) TypedIndexCollection {
+	return TypedIndexCollection{retirement: r, observation: typedCollectionObservation{Attempts: attempts}}
+}
+func (c TypedIndexCollection) RetirementSnapshot() TypedIndexRetirement { return c.retirement }
+func (c TypedIndexCollection) ExpirySnapshot() TypedIndexTombstoneExpiry {
+	return TypedIndexTombstoneExpiry{collection: c}
+}
+func (e TypedIndexTombstoneExpiry) RetirementSnapshot() TypedIndexRetirement {
+	return e.collection.retirement
+}

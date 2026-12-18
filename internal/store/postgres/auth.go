@@ -388,14 +388,26 @@ func (s *Store) DeleteExpiredAuthSessions(ctx context.Context, now time.Time) (i
 	if err != nil || !expired {
 		return 0, err
 	}
-	var n int
-	err = s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, "DELETE FROM phebs.auth_session WHERE expiry<=$1", cutoff)
-		n = int(tag.RowsAffected())
-		return authError(ctx, err)
-	})
-	if err != nil {
-		return 0, err
+	const batch = 512
+	total := 0
+	for {
+		var n int
+		err = s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, `WITH victims AS MATERIALIZED (
+ SELECT token_hash FROM phebs.auth_session WHERE expiry<=$1 ORDER BY expiry,token_hash LIMIT $2 FOR UPDATE)
+ DELETE FROM phebs.auth_session s USING victims v WHERE s.token_hash=v.token_hash AND s.expiry<=$1`, cutoff, batch)
+			if err != nil {
+				return authError(ctx, err)
+			}
+			n = int(tag.RowsAffected())
+			return nil
+		})
+		if err != nil {
+			return total, err
+		}
+		total += n
+		if n < batch {
+			return total, nil
+		}
 	}
-	return n, nil
 }

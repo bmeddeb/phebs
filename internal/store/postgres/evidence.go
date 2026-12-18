@@ -217,13 +217,13 @@ func (s *Store) stageEvidence(ctx context.Context, runID, id string, facts int, 
 	})
 }
 
+// PostgreSQL locks the conflicting row before evaluating the false filter.
+// This closes the gap between atom insertion and the occurrence FK without
+// rewriting immutable bytes or blocking stages for unrelated repositories.
+const stageAtoms = `INSERT INTO phebs.evidence_atom(id,payload)
+ SELECT * FROM unnest($1::text[],$2::bytea[]) ON CONFLICT(id) DO UPDATE SET guard=true WHERE false`
+
 func stageOccurrences(ctx context.Context, tx pgx.Tx, c *store.PreparedEvidenceChunk) error {
-	// Stagers share this lock. Only the short orphan-atom deletion step
-	// takes it exclusively, so a conflicting atom cannot disappear before
-	// the occurrence foreign key is installed.
-	if err := evidenceExec(ctx, tx, "SELECT pg_advisory_xact_lock_shared(72844080)"); err != nil {
-		return err
-	}
 	// Lock shared atoms in a consistent order across concurrent runs.
 	sort.Slice(c.Atoms, func(i, j int) bool { return c.Atoms[i].ID < c.Atoms[j].ID })
 	ids := make([]string, len(c.Atoms))
@@ -235,8 +235,7 @@ func stageOccurrences(ctx context.Context, tx pgx.Tx, c *store.PreparedEvidenceC
 		}
 		ids[i], data[i] = a.ID, raw
 	}
-	if err := evidenceExec(ctx, tx, `INSERT INTO phebs.evidence_atom(id,payload)
- SELECT * FROM unnest($1::text[],$2::bytea[]) ON CONFLICT DO NOTHING`, ids, data); err != nil {
+	if err := evidenceExec(ctx, tx, stageAtoms, ids, data); err != nil {
 		return err
 	}
 	n := len(c.Occurrences)

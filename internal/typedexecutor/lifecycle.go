@@ -146,6 +146,13 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 		return result
 	}
 	retirement, err := db.InspectTypedIndexRetirement(ctx, cursor.Root)
+	// An expiry may commit just before the controller saves its cursor.
+	// Resume discovery without inferring any authority over workspace files.
+	if errors.Is(err, store.ErrNotFound) {
+		result.Cursor = encodeLifecycleCursor(lifecycleCursor{After: cursor.Root})
+		result.Completeness = lifecycle.LowerBound
+		return result
+	}
 	if err != nil {
 		return held(err)
 	}

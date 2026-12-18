@@ -99,6 +99,19 @@ func TestPostgresServiceRecovery(t *testing.T) {
 	mustService(t, err)
 	// Simulate losing the worker after its prefix committed.
 	restart()
+	// Neither a partial activation nor cleanup can release the selected
+	// historical view, even when there is no additional rollback allowance.
+	cursor := ""
+	for range 6 {
+		done := measureRetention(t, "selected-service")
+		sweep, err := db.SweepServiceCatalogV3Lifecycle(ctx, cursor, 1, 1, 1)
+		mustService(t, err)
+		done(sweep.Deleted)
+		if sweep.Deleted > 1 || sweep.RetiredLogicalBytes != 0 {
+			t.Fatal(sweep)
+		}
+		cursor = sweep.Cursor
+	}
 	assertSelected(first, "Before")
 	replay, err := db.ProcessServiceStateV3Chunk(ctx, *stale)
 	mustService(t, err)

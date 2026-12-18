@@ -28,7 +28,7 @@ type lifecycleCursorRecord struct {
 func (s *Surreal) GetLifecycleCursor(
 	ctx context.Context, key string,
 ) (string, uint64, error) {
-	if err := validateLifecycleCursor(key, ""); err != nil {
+	if err := ValidateLifecycleCursor(key, ""); err != nil {
 		return "", 0, err
 	}
 	results, err := storeQuery[[]lifecycleCursorRecord](ctx, s.accounting, s.db,
@@ -44,7 +44,7 @@ func (s *Surreal) GetLifecycleCursor(
 		}
 		row := result.Result[0]
 		if row.Key != key || row.Revision == 0 ||
-			validateLifecycleCursor(row.Key, row.Cursor) != nil {
+			ValidateLifecycleCursor(row.Key, row.Cursor) != nil {
 			return "", 0, errors.New("get lifecycle cursor: stored row is malformed")
 		}
 		return row.Cursor, row.Revision, nil
@@ -55,7 +55,7 @@ func (s *Surreal) GetLifecycleCursor(
 func (s *Surreal) CompareAndSwapLifecycleCursor(
 	ctx context.Context, key string, expected uint64, cursor string,
 ) error {
-	if err := validateLifecycleCursor(key, cursor); err != nil {
+	if err := ValidateLifecycleCursor(key, cursor); err != nil {
 		return err
 	}
 	results, err := storeQuery[[]bool](ctx, s.accounting, s.db, `
@@ -85,7 +85,7 @@ COMMIT;`, map[string]any{
 	return errors.New("compare and swap lifecycle cursor: result is absent")
 }
 
-func validateLifecycleCursor(key, cursor string) error {
+func ValidateLifecycleCursor(key, cursor string) error {
 	if key == "" || strings.TrimSpace(key) != key || !utf8.ValidString(key) ||
 		len(key) > MaxLifecycleCursorKeyBytes || strings.ContainsAny(key, "\x00\r\n") {
 		return errors.New("lifecycle cursor key is invalid")

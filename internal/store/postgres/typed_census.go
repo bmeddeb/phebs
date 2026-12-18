@@ -22,10 +22,10 @@ func attemptControl(repo, root, id string, body []byte, held bool) store.TypedIn
 
 // Page both request key spaces by their digest indexes before merging.
 // Each side contributes at most one page plus the continuation sentinel.
-const requestPage = `(SELECT repo,root,root AS id,source_epoch,body,true AS parent FROM phebs.typed_index_request
+const requestPage = `(SELECT repo,root,root AS id,source_epoch,body,true AS parent,EXISTS(SELECT FROM phebs.typed_retirement t WHERE t.root=typed_index_request.root) AS collecting FROM phebs.typed_index_request
  WHERE root>$1 ORDER BY root LIMIT $2)
  UNION ALL
- (SELECT p.repo,p.root,p.successor,r.source_epoch,p.body,false FROM phebs.typed_index_plan p
+ (SELECT p.repo,p.root,p.successor,r.source_epoch,p.body,false,false FROM phebs.typed_index_plan p
  JOIN phebs.typed_index_request r USING(repo,root) WHERE p.successor>$1 ORDER BY p.successor LIMIT $2)
  ORDER BY id LIMIT $2`
 
@@ -57,18 +57,22 @@ func (s *Store) ScanTypedIndexControls(ctx context.Context, kind store.TypedInde
 	rows, err := readRows(ctx, s, errRepository, query, func(row pgx.CollectableRow) (store.TypedIndexControl, error) {
 		var repo, id string
 		var r store.TypedPlanRecord
-		var flag bool
+		var flag, collecting bool
 		var raw []byte
 		var err error
 		switch kind {
 		case store.TypedIndexRequests:
-			err = row.Scan(&repo, &r.Root, &id, &r.Epoch, &raw, &flag)
+			err = row.Scan(&repo, &r.Root, &id, &r.Epoch, &raw, &flag, &collecting)
 			if flag {
 				r.Body = raw
 			} else {
 				r.Execution, r.Successor = raw, id
 			}
-			return r.RequestControl(repo, flag), err
+			v := r.RequestControl(repo, flag)
+			if collecting {
+				v.State = "collecting"
+			}
+			return v, err
 		case store.TypedIndexPlans:
 			err = row.Scan(&repo, &r.Root, &r.Plan, &r.Successor)
 			return r.PlanControl(repo), err
@@ -125,7 +129,13 @@ func (s *Store) InspectTypedIndexControlRelations(ctx context.Context, kind stor
 		if err := charge(); err != nil {
 			return err
 		}
-		roots, err := readRows(ctx, s, errRepository, typedRootSQL, pgx.RowToStructByPos[store.TypedPlanRecord], key, intent.Desired)
+		// Cancellation can still point at a collecting root until the last
+		// physical drain. Validate that relation without admitting new work.
+		query := typedRootSQL
+		if intent.Canceled || intent.RestoreRequired {
+			query = retainedTypedRootSQL
+		}
+		roots, err := readRows(ctx, s, errRepository, query, pgx.RowToStructByPos[store.TypedPlanRecord], key, intent.Desired)
 		if err != nil {
 			return err
 		}
@@ -177,39 +187,4 @@ func (s *Store) InspectTypedIndexRetainedLimits(ctx context.Context, repo, root 
 		return typedindex.Capacity
 	}
 	return nil
-}
-
-// No PostgreSQL root can enter collection yet. Report protection for
-// startup inspection without issuing a retirement capability.
-func (s *Store) InspectTypedIndexRetirement(ctx context.Context, root string) (store.TypedIndexRetirement, error) {
-	var empty store.TypedIndexRetirement
-	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
-		return empty, err
-	}
-	type selection struct {
-		Repo, Successor  string
-		Intent           []byte
-		Current, Running bool
-	}
-	rows, err := readRows(ctx, s, errRepository, `SELECT r.repo,coalesce(p.successor,''),i.body,coalesce(c.root=r.root,false),
- EXISTS(SELECT 1 FROM phebs.generation_schedule g WHERE g.repository=r.repo AND g.stage=$2 AND g.generation=r.root AND g.running>0)
- FROM phebs.typed_index_request r LEFT JOIN phebs.typed_index_plan p USING(repo,root)
- LEFT JOIN phebs.typed_index_intent i ON i.repo=r.repo LEFT JOIN phebs.typed_index_current c ON c.repo=r.repo
- WHERE r.root=$1`, pgx.RowToStructByPos[selection], root, store.TypedIndexScheduleStage)
-	if err != nil {
-		return empty, err
-	}
-	if len(rows) != 1 {
-		return empty, store.ErrNotFound
-	}
-	r := rows[0]
-	desired := false
-	if r.Intent != nil {
-		i, _, err := store.DecodeTypedIndexIntent(ctx, r.Repo, string(r.Intent))
-		if err != nil {
-			return empty, err
-		}
-		desired = !i.Canceled && !i.RestoreRequired && i.Desired != "" && (i.Desired == root || i.Desired == r.Successor)
-	}
-	return store.TypedRootProtection(r.Current, desired, r.Running), nil
 }

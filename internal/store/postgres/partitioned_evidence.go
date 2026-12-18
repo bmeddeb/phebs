@@ -142,9 +142,7 @@ func (s *Store) ReleaseOneUnrootedPartitionRun(ctx context.Context) (bool, error
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var id string
 		err := tx.QueryRow(ctx, `
- SELECT id FROM phebs.evidence_run r WHERE seal<>''
- AND NOT EXISTS(SELECT FROM phebs.evidence_pin WHERE run_id=r.id)
- AND NOT EXISTS(SELECT FROM phebs.evidence_root WHERE run_id=r.id OR prior=r.id)
+ SELECT id FROM phebs.evidence_run r WHERE seal<>'' AND pins=0 AND roots=0
  ORDER BY started,id LIMIT 1 FOR UPDATE`).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

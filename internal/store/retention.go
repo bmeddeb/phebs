@@ -229,14 +229,7 @@ func (s *Surreal) CollectCoreRetention(
 	ctx context.Context,
 	requests []RetentionComponentRequest,
 ) ([]RetentionComponentResult, error) {
-	if err := validateRetentionRequests(
-		"core",
-		requests,
-		coreRetentionPlans,
-		maxCoreRetentionRequests,
-		maxCoreRetentionReportedIdentities,
-		maxCoreRetentionScanIdentities,
-	); err != nil {
+	if err := ValidateCoreRetentionRequests(requests); err != nil {
 		return nil, err
 	}
 
@@ -489,4 +482,18 @@ func retentionQueryResultsError[T any](
 		}
 	}
 	return nil
+}
+
+// ValidateCoreRetentionRequests applies the same endpoint budget on every backend.
+func ValidateCoreRetentionRequests(requests []RetentionComponentRequest) error {
+	return validateRetentionRequests("core", requests, coreRetentionPlans, maxCoreRetentionRequests, maxCoreRetentionReportedIdentities, maxCoreRetentionScanIdentities)
+}
+
+// CoreRetentionSummary consumes only scalar projections, including the sentinel.
+func CoreRetentionSummary(request RetentionComponentRequest, metrics []*int64) RetentionComponentSummary {
+	rows := make([]retentionRow, len(metrics))
+	for i, m := range metrics {
+		rows[i].Bytes = m
+	}
+	return summarizeRetentionRows(coreRetentionPlans[request.Component], request, rows)
 }

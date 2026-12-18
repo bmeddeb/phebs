@@ -221,7 +221,7 @@ type derivedRetentionFocusedRow struct {
 	RecID               *models.RecordID    `json:"id"`
 }
 
-func validateDerivedRetentionRequests(requests []RetentionComponentRequest) error {
+func ValidateDerivedRetentionRequests(requests []RetentionComponentRequest) error {
 	if len(requests) > maxDerivedRetentionRequests {
 		return fmt.Errorf(
 			"collect derived retention: %d requests exceed %d",
@@ -286,7 +286,7 @@ func (s *Surreal) CollectDerivedRetention(
 	ctx context.Context,
 	requests []RetentionComponentRequest,
 ) (DerivedRetentionCollection, error) {
-	if err := validateDerivedRetentionRequests(requests); err != nil {
+	if err := ValidateDerivedRetentionRequests(requests); err != nil {
 		return DerivedRetentionCollection{}, err
 	}
 	collection := emptyDerivedRetentionCollection(len(requests))
@@ -748,4 +748,11 @@ func validateDerivedRetentionFocusedRow(row *derivedRetentionFocusedRow) error {
 		return fmt.Errorf("indexed_analysis_unit: %w", err)
 	}
 	return nil
+}
+
+func (a RetentionFocusedRepositoryAuthority) Validate() error {
+	if reponame.Validate(a.Repository) != nil || !validGitObjectID(a.IndexedCommitHash) || a.IndexedAnalysisUnit == nil {
+		return ErrRetentionComponentUnavailable
+	}
+	return a.IndexedAnalysisUnit.Validate(a.Repository)
 }

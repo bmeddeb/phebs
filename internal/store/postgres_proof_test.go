@@ -131,9 +131,11 @@ func TestPostgresProofRefreshDuringExpiry(t *testing.T) {
 			t.Fatal("lost proof pin", n, err)
 		}
 	}
+	measure := measureRetention(t, "proof")
 	if n, err := db.SweepProofBundles(ctx, b.RetainedAt); err != nil || n != 1 {
 		t.Fatal("expiry", n, err)
 	}
+	measure(1)
 	if n, err := sweepEvidenceRun(ctx, db, b.RetainedAt, 0); err != nil || n != 1 {
 		t.Fatal("orphaned pin", n, err)
 	}
