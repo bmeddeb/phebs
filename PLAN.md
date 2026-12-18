@@ -22719,3 +22719,17 @@ for the first service, none for the second and a missing-service error.
   installer count from the same list. A missing, duplicate or misplaced
   installer still fails the contract. Run Linux tests under a private
   temporary directory so typed workspace ownership checks remain in force.
+
+### PHEBS-91 Typed indexing intent
+
+- **2026-12-18.** Schema 15 keeps one bounded, canonical intent per
+  repository. It shares profile validation and source generation hashing
+  with SurrealDB. A repository lock serializes profile installation with
+  deletion and indexed HEAD changes. Under that lock, compare the source
+  generation and operator epoch before replacing the intent. Even an
+  equal profile advances the epoch on explicit reinstallation. Removing a
+  repository removes its intent, so a new incarnation starts empty.
+  Cancellation matches the exact desired digest and survives restart.
+  Keep plans, attempts, selections and local artifacts separate. The
+  integration fixture compares restart and stale installs across stores.
+  This step leaves execution and server backend selection unchanged.

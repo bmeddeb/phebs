@@ -5087,10 +5087,10 @@ uses SurrealDB by default.
 
 ### PostgreSQL service catalog recovery
 
-Upgrade the disposable PostgreSQL fixture to schema 14 before opening
-it. Keep the selected catalog, state summary, relationship reference and
-relationship files together. The candidate can be newer than the serving
-selection. Resume an interrupted plan from its durable cursor. Replaying a
+Schema 14 introduced the service catalog. Keep the selected catalog,
+state summary, relationship reference and relationship files together.
+The candidate can be newer than the serving selection.
+Resume an interrupted plan from its durable cursor. Replaying a
 committed prefix is safe.
 
 After the last retry fails, later chunks are canceled. Begin the same
@@ -5106,6 +5106,16 @@ discards service state newer than the selected revision and clears
 unfinished plans. Rebuild unselected state from the candidate. The
 [service recovery tests](../../PLAN.md#phebs-90-service-catalogs-and-activation)
 exercise this sequence with `make ci-postgres`.
+
+### PostgreSQL typed indexing intent
+
+Run `make ci-postgres` to exercise the offline upgrade from schema 14
+to 15 on a disposable database. The [typed indexing tests](../../PLAN.md#phebs-91-typed-indexing-intent)
+reopen the saved profile and reject installs against a superseded source
+or profile epoch. A restored profile still needs operator revalidation.
+Deleting a repository removes its profile. Recreating the repository
+requires a fresh install. This fixture does not enable PostgreSQL for
+navigation or change the server default.
 
 ### Generation scheduler boundary
 

@@ -246,15 +246,27 @@ func (s *Surreal) readTypedAuthority(ctx context.Context, repository string) (ty
 	if raw == "" {
 		return a, nil
 	}
-	if typedDecode(raw, maxTypedIntentBytes, &a.intent) != nil || a.intent.Repository != repository || a.intent.ProfileEpoch < 1 || (a.intent.Desired != "" && !validSHA256(a.intent.Desired)) || !validSHA256(a.intent.UniverseDigest) {
-		return typedAuthority{}, typedindex.Invalid
-	}
-	a.profile, err = typedindex.DecodeProfile(ctx, []byte(a.intent.ProfileJSON))
-	if err != nil || a.profile.Digest() != a.intent.ProfileDigest {
-		return typedAuthority{}, typedindex.Invalid
+	a.intent, a.profile, err = DecodeTypedIndexIntent(ctx, repository, raw)
+	if err != nil {
+		return typedAuthority{}, err
 	}
 	return a, nil
 }
+
+// DecodeTypedIndexIntent validates the bounded canonical record and binds it
+// to the requested repository and the digest of the embedded profile.
+func DecodeTypedIndexIntent(ctx context.Context, repository, raw string) (TypedIndexIntent, typedindex.Profile, error) {
+	var intent TypedIndexIntent
+	if typedDecode(raw, maxTypedIntentBytes, &intent) != nil || intent.Repository != repository || intent.ProfileEpoch < 1 || (intent.Desired != "" && !validSHA256(intent.Desired)) || !validSHA256(intent.UniverseDigest) {
+		return TypedIndexIntent{}, typedindex.Profile{}, typedindex.Invalid
+	}
+	profile, err := typedindex.DecodeProfile(ctx, []byte(intent.ProfileJSON))
+	if err != nil || profile.Digest() != intent.ProfileDigest {
+		return TypedIndexIntent{}, typedindex.Profile{}, typedindex.Invalid
+	}
+	return intent, profile, nil
+}
+
 func (a typedAuthority) variables() map[string]any {
 	return map[string]any{"repo": repoID(a.source.Name), "repository": a.source.Name, "incarnation": a.source.Incarnation, "source_epoch": a.source.Epoch, "commit": a.source.Commit, "intent": typedID("typed_index_intent", a.source.Name), "intent_before": a.intentRaw}
 }
@@ -298,9 +310,25 @@ func (s *Surreal) InstallTypedProfileExpectedSource(ctx context.Context, source 
 	return s.installTypedProfile(ctx, source.Repository, profile, universe, expectedEpoch, &source)
 }
 
+// EncodeTypedProfileInstall builds the next intent, clearing prior desire,
+// cancellation and restore state. Callers must fence the source and epoch.
+func EncodeTypedProfileInstall(repository string, profile typedindex.Profile, universe string, expectedEpoch int64) (TypedIndexIntent, string, error) {
+	if reponame.Validate(repository) != nil || len(repository) > 512 || profile.Digest() == "" || !validSHA256(universe) || expectedEpoch < 0 || expectedEpoch == math.MaxInt64 {
+		return TypedIndexIntent{}, "", typedindex.Invalid
+	}
+	profileRaw, err := typedEncode(profile.Definition(), typedindex.MaxProfileBytes)
+	if err != nil {
+		return TypedIndexIntent{}, "", err
+	}
+	next := TypedIndexIntent{Repository: repository, ProfileJSON: profileRaw, ProfileEpoch: expectedEpoch + 1, ProfileDigest: profile.Digest(), UniverseDigest: universe}
+	body, err := typedEncode(next, maxTypedIntentBytes)
+	return next, body, err
+}
+
 func (s *Surreal) installTypedProfile(ctx context.Context, repository string, profile typedindex.Profile, universe string, expectedEpoch int64, expectedSource *typedindex.Source) (TypedIndexIntent, error) {
-	if profile.Digest() == "" || !validSHA256(universe) || expectedEpoch < 0 || expectedEpoch == math.MaxInt64 {
-		return TypedIndexIntent{}, typedindex.Invalid
+	next, body, err := EncodeTypedProfileInstall(repository, profile, universe, expectedEpoch)
+	if err != nil {
+		return TypedIndexIntent{}, err
 	}
 	a, err := s.typedAuthority(ctx, repository)
 	if err != nil {
@@ -317,15 +345,6 @@ func (s *Surreal) installTypedProfile(ctx context.Context, repository string, pr
 	}
 	if a.intent.ProfileEpoch != expectedEpoch {
 		return TypedIndexIntent{}, typedindex.Stale
-	}
-	profileRaw, err := typedEncode(profile.Definition(), typedindex.MaxProfileBytes)
-	if err != nil {
-		return TypedIndexIntent{}, err
-	}
-	next := TypedIndexIntent{Repository: repository, ProfileJSON: profileRaw, ProfileEpoch: expectedEpoch + 1, ProfileDigest: profile.Digest(), UniverseDigest: universe}
-	body, err := typedEncode(next, maxTypedIntentBytes)
-	if err != nil {
-		return next, err
 	}
 	vars := a.variables()
 	vars["body"] = body
@@ -828,20 +847,29 @@ func (s *Surreal) FailTypedIndex(ctx context.Context, chunk GenerationChunk, rea
 	next.States[index] = "failed"
 	return s.typedSaveAttempt(ctx, x, next, "", 0)
 }
+
+// CancelDesired encodes an idempotent cancellation of the exact desired request.
+// An empty body indicates the matching request was already canceled.
+func (intent TypedIndexIntent) CancelDesired(expected string) (string, error) {
+	if intent.Desired != expected || expected == "" {
+		return "", typedindex.Stale
+	}
+	if intent.Canceled {
+		return "", nil
+	}
+	intent.Canceled = true
+	return typedEncode(intent, maxTypedIntentBytes)
+}
+
 func (s *Surreal) CancelTypedIndex(ctx context.Context, repository, expected string) error {
 	a, err := s.typedAuthority(ctx, repository)
 	if err != nil {
 		return err
 	}
-	if a.intent.Desired != expected || expected == "" {
-		return typedindex.Stale
+	body, err := a.intent.CancelDesired(expected)
+	if err != nil || body == "" {
+		return err
 	}
-	if a.intent.Canceled {
-		return nil
-	}
-	next := a.intent
-	next.Canceled = true
-	body, _ := typedEncode(next, maxTypedIntentBytes)
 	vars := a.variables()
 	vars["body"] = body
 	return s.typedWrite(ctx, typedSourceFenceSQL+typedIntentFenceSQL+`UPDATE $intent SET body=$body RETURN NONE;`, vars, 1)
