@@ -149,38 +149,8 @@ func (s *Store) EnqueueGenerationSchedule(ctx context.Context, spec store.Genera
 	}
 	var result *store.GenerationSchedule
 	err = s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO phebs.generation_repo(repository) VALUES($1) ON CONFLICT DO NOTHING`, spec.Repository); err != nil {
-			return failure(ctx, errGeneration)
-		}
-		if err := lockGenerationRepo(ctx, tx, spec.Repository); err != nil {
-			return err
-		}
-		existing, err := scanSchedule(tx.QueryRow(ctx, "SELECT "+scheduleFields+" FROM phebs.generation_schedule WHERE digest=$1", digest))
-		if err == nil {
-			if existing.Status != store.GenerationScheduleActive {
-				return store.ErrGenerationStale
-			}
-			result = existing
-			return nil
-		}
-		if !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		var active int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM phebs.generation_schedule WHERE repository=$1 AND stage<>$2 AND status='active'`, spec.Repository, spec.Stage).Scan(&active); err != nil {
-			return failure(ctx, errGeneration)
-		}
-		if active >= store.MaxGenerationActiveStagesPerRepository {
-			return errors.New("generation repository active-stage limit exceeded")
-		}
-		if _, err := tx.Exec(ctx, retireGeneration+"repository=$1 AND stage=$2", spec.Repository, spec.Stage); err != nil {
-			return failure(ctx, errGeneration)
-		}
-		chunks := (spec.TotalItems + int64(spec.ChunkItems) - 1) / int64(spec.ChunkItems)
-		result, err = scanSchedule(tx.QueryRow(ctx, `INSERT INTO phebs.generation_schedule
- (digest,repository,stage,generation,class,total_items,chunk_items,total_chunks,max_attempts,tokens)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+scheduleFields, digest, spec.Repository, spec.Stage,
-			spec.Generation, spec.ResourceClass, spec.TotalItems, spec.ChunkItems, chunks, spec.MaxAttempts, spec.RepositoryTokens))
+		var err error
+		result, err = enqueueScheduleTx(ctx, tx, spec, digest)
 		return err
 	})
 	if err != nil {
@@ -267,4 +237,38 @@ func (s *Store) expandPage(ctx context.Context, query, generation string, args .
 		return nil, err
 	}
 	return result, nil
+}
+
+func enqueueScheduleTx(ctx context.Context, tx pgx.Tx, spec store.GenerationScheduleSpec, digest string) (*store.GenerationSchedule, error) {
+	if _, err := tx.Exec(ctx, `INSERT INTO phebs.generation_repo(repository) VALUES($1) ON CONFLICT DO NOTHING`, spec.Repository); err != nil {
+		return nil, failure(ctx, errGeneration)
+	}
+	if err := lockGenerationRepo(ctx, tx, spec.Repository); err != nil {
+		return nil, err
+	}
+	existing, err := scanSchedule(tx.QueryRow(ctx, "SELECT "+scheduleFields+" FROM phebs.generation_schedule WHERE digest=$1", digest))
+	if err == nil {
+		if existing.Status != store.GenerationScheduleActive {
+			return nil, store.ErrGenerationStale
+		}
+		return existing, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	var active int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM phebs.generation_schedule WHERE repository=$1 AND stage<>$2 AND status='active'`, spec.Repository, spec.Stage).Scan(&active); err != nil {
+		return nil, failure(ctx, errGeneration)
+	}
+	if active >= store.MaxGenerationActiveStagesPerRepository {
+		return nil, errors.New("generation repository active-stage limit exceeded")
+	}
+	if _, err := tx.Exec(ctx, retireGeneration+"repository=$1 AND stage=$2", spec.Repository, spec.Stage); err != nil {
+		return nil, failure(ctx, errGeneration)
+	}
+	chunks := (spec.TotalItems + int64(spec.ChunkItems) - 1) / int64(spec.ChunkItems)
+	return scanSchedule(tx.QueryRow(ctx, `INSERT INTO phebs.generation_schedule
+ (digest,repository,stage,generation,class,total_items,chunk_items,total_chunks,max_attempts,tokens)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+scheduleFields, digest, spec.Repository, spec.Stage,
+		spec.Generation, spec.ResourceClass, spec.TotalItems, spec.ChunkItems, chunks, spec.MaxAttempts, spec.RepositoryTokens))
 }

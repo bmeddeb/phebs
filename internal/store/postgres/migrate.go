@@ -39,6 +39,7 @@ var migrations = []string{
 	publicationSchema,
 	evidenceSchema,
 	callerSchema,
+	serviceSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -158,7 +159,10 @@ func checkSchema(ctx context.Context, q querier) error {
         OR has_table_privilege('phebs_runtime',name,'TRUNCATE'))
    AND NOT EXISTS (
      SELECT FROM (VALUES ('phebs.caller_outcome',false),('phebs.caller_admission',false),
-       ('phebs.caller_publication',true)) t(name,mutable)
+       ('phebs.caller_publication',true), ('phebs.service_object',false),
+       ('phebs.service_authority',false), ('phebs.service_candidate',true), ('phebs.service_plan',true),
+       ('phebs.service_summary',false), ('phebs.service_state',false), ('phebs.service_reference',false),
+       ('phebs.service_selector',true)) t(name,mutable)
      WHERE NOT has_table_privilege('phebs_runtime',name,'SELECT')
         OR NOT has_table_privilege('phebs_runtime',name,'INSERT')
         OR NOT has_table_privilege('phebs_runtime',name,'DELETE')

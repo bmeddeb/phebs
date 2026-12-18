@@ -22640,3 +22640,82 @@ fixture does not exercise partition inventory and observation file reads.
   connections segment (Ben's #223 review follow-up).** Guarding the first
   segment on `len(c.Connections) > 0` keeps a precedence-only change to
   `connections order: <names>`; the test now asserts the exact line.
+### PHEBS-90 Service catalogs and activation
+
+**2026-12-16.** Schema 14 stores canonical catalog objects, authority
+bindings, candidate revisions, service plans and runtime selectors in
+PostgreSQL. The server still defaults to SurrealDB. The offline migration
+from schema 13 and the integration fixture use the same tables.
+
+- Store only changed service rows. For each key, read the newest revision
+  at or below the requested summary. Reconciliation keeps its partial
+  result above the visible revision. Each activation prefix publishes
+  matching counts, then the final step records the repository search
+  generation. Refuse to finish activation while a live accepted row is
+  pending. Unchanged services need no search-only rewrite in v3.
+- In v2, a search change updates accepted services. Remove their unpinned
+  predecessors and obsolete summaries in the write transaction. After a
+  v3 plan completes, remove obsolete versions in turns of at most 16 rows,
+  releasing the repository lock between turns. Replay can resume cleanup.
+  Selector replacement releases the old pin in its transaction. PostgreSQL
+  needs no preimage backlog signal to start pruning. A private prefix
+  cannot release an earlier committed version.
+- For new reconcile plans, compare candidate keys with prior live keys
+  under the repository lock. Skip removal pages only with full coverage.
+  Repairs retain the original removal layout.
+- Serialize service chunks by offset within a schedule. A lease can only
+  complete after its prefix commits. Replaying a committed prefix changes
+  no rows. Catalog changes supersede activation under the repository lock.
+  On terminal failure, cancel later chunks and remove the schedule from
+  active queues. Keep the failed schedule available for repair. Beginning
+  the same plan resumes at its durable cursor. A different catalog may
+  replace a failed reconcile only after discarding its unpublished rows
+  in the same transaction. A running repair still blocks replacement.
+- Switching the runtime selector checks its previous value, the catalog,
+  active summary and relationship reference. The selected summary stays
+  pinned through later builds. Startup refuses a damaged selection.
+  Offline restore discards newer v3 state and retires the associated
+  schedules. General artifact retention follows in PHEBS-92.
+- PHEBS-93 owns PostgreSQL server wiring, including
+  `PublishServiceCatalogV3Holding` and `ReadServiceStateV3ActivationTransition`
+  for v2 to v3 crash recovery. Add the compile-time assertion
+  `var _ serviceRuntimeStore = (*postgres.Store)(nil)` with that integration.
+  Until then, only the integration fixture exercises this PostgreSQL path.
+
+Run `make ci-postgres`. `TestPostgresServiceCatalog` compares canonical
+catalogs, source census, service lists, details and accepted state with
+SurrealDB. Three services give summary revision 3 and one rename gives
+revision 6. `TestPostgresServiceLegacy` exercises v2 reconciliation,
+incarnations and activation. `TestPostgresServiceRecovery` reopens after
+an interrupted prefix and on both sides of selector replacement, replays
+an obsolete lease after recreation and checks restore and damaged state.
+
+`TestPostgresServiceDelta` counts physical rows across the 512-row page
+boundary. Loading 513 services writes 1,026 rows, an identical sync writes
+zero and each of three single-service changes writes two. Automatic
+cleanup leaves 514 rows with an old selection and 513 after handoff.
+`TestPostgresServiceLegacyHistory` checks six v2 index cycles.
+`TestPostgresServiceExhaustion` exhausts eight attempts at offset one,
+starts repair there and replaces the failed repair with a new catalog.
+`TestPostgresServiceActivationFence` restores a pending service under an
+otherwise complete summary and checks that the final step refuses it.
+
+A PostgreSQL 18.7 `EXPLAIN (ANALYZE, BUFFERS)` probe used 12,500 synthetic
+keys with two 850-byte versions each. A warm 512-key page used the primary
+key plus incremental sort (1,035 buffer hits, 0.338 ms). The descending
+index avoided the sort (1,033 hits, 0.211 ms). Keep the primary key alone
+to avoid maintaining a second index for this small absolute difference.
+These timings describe the local synthetic fixture.
+
+`TestPostgresServiceRelationships`
+publishes and queries the same relationship files on both stores. The
+fixture supplies an extraction-run pin and controlled resolver, RPC and
+Kafka inputs. Both stores return the same generation, one RPC reference
+for the first service, none for the second and a missing-service error.
+
+- **2026-12-18 — PostgreSQL CI contract.** Include the PostgreSQL job in
+  the named jobs that install the pinned SurrealDB binary for cross-store
+  comparisons. Require its `make ci-postgres` step and derive the total
+  installer count from the same list. A missing, duplicate or misplaced
+  installer still fails the contract. Run Linux tests under a private
+  temporary directory so typed workspace ownership checks remain in force.

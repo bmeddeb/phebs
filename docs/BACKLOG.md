@@ -20957,6 +20957,16 @@ and Thrift results, abstentions and source citations on both stores.
 Reopen with missing files and require recovery. Run the
 [Caller Map fixtures](../PLAN.md#phebs-89-caller-map-publication).
 
+**PHEBS-90 · Service catalogs and activation.** Compare canonical
+catalogs, source census, current state and relationship queries on both
+stores. Interrupt activation and selector replacement. Verify that
+restart preserves a complete selected generation or refuses damaged
+state. Replay a lease after removal and recreation. Exhaust one chunk
+and check repair and replacement. Refuse incomplete activation. Check
+automatic v2 and v3 cleanup across multiple syncs, measure unchanged
+and single-service writes and bound each cleanup turn with the
+[service fixtures](../PLAN.md#phebs-90-service-catalogs-and-activation).
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
