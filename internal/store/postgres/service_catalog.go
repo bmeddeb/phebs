@@ -107,6 +107,45 @@ func setServiceCandidate(ctx context.Context, tx pgx.Tx, repo, backend, digest s
 }
 
 func (s *Store) PublishServiceCatalogV3Candidate(ctx context.Context, g v3.Generation) error {
+	return s.publishServiceCatalogV3(ctx, g, nil)
+}
+
+// PublishServiceCatalogV3Holding restores the selected V2 catalog after a crash,
+// even when indexing has advanced beyond its commit.
+func (s *Store) PublishServiceCatalogV3Holding(ctx context.Context, sel store.ServiceRuntimeSelector, g v3.Generation) error {
+	if sel.Validate() != nil || sel.Backend != legacy || sel.Repository != g.Root.Binding.Repository || g.Root.MappedV2Digest == "" {
+		return store.ErrInvalidServiceRuntimeSelector
+	}
+	return s.publishServiceCatalogV3(ctx, g, &sel)
+}
+
+func checkHolding(ctx context.Context, tx pgx.Tx, sel store.ServiceRuntimeSelector, root v3.Root) error {
+	current, err := getSelector(ctx, tx, sel.Repository)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if current != sel {
+		return store.ErrConflict
+	}
+	if err := validateServiceTarget(ctx, tx, sel.Repository, legacy, serviceTarget(sel), true); err != nil {
+		return err
+	}
+	p, err := legacyCatalog(ctx, tx, sel.Repository, sel.CatalogGenerationDigest)
+	if err != nil {
+		return err
+	}
+	catalog, err := sc.Decode(p.Canonical)
+	if err != nil {
+		return store.ErrConflict
+	}
+	expected, err := v3.FromV2(*p, catalog)
+	if err != nil || expected.Root.Digest != root.Digest {
+		return store.ErrConflict
+	}
+	return nil
+}
+
+func (s *Store) publishServiceCatalogV3(ctx context.Context, g v3.Generation, holding *store.ServiceRuntimeSelector) error {
 	if err := v3.ValidateGeneration(g); err != nil {
 		return err
 	}
@@ -121,8 +160,19 @@ func (s *Store) PublishServiceCatalogV3Candidate(ctx context.Context, g v3.Gener
 	}
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		repo, err := lockPublicationRepo(ctx, tx, b.Repository)
-		if err != nil || repo.Deleting || repo.IndexedCommitHash != b.Source.Commit {
+		if errors.Is(err, store.ErrNotFound) {
 			return store.ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		if repo.Deleting || holding == nil && repo.IndexedCommitHash != b.Source.Commit {
+			return store.ErrConflict
+		}
+		if holding != nil {
+			if err := checkHolding(ctx, tx, *holding, r); err != nil {
+				return err
+			}
 		}
 		old, err := servicePointer(ctx, tx, b.Repository)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {

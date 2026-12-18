@@ -105,3 +105,41 @@ func applyJobs(st *store.RepoStatus, data []byte) error {
 	}
 	return nil
 }
+
+// Point reads use the creation link, including after retention severs it.
+// An older job must never stand in for a missing current projection.
+func (s *Store) currentProjection(ctx context.Context, repo string, kind store.JobKind) (store.JobProjectionState, *store.CallerJobProjection, error) {
+	rows, err := readRows(ctx, s, errJob, `SELECT j.id IS NOT NULL, coalesce(j.status,''), coalesce(j.attempts,0)
+ FROM phebs.repo r LEFT JOIN phebs.current_job c ON c.repo=r.name AND c.kind=$2
+ LEFT JOIN phebs.job j ON j.kind=c.kind AND j.id=c.id AND j.target=r.name AND length(j.target)<=$3
+ WHERE r.name=$1`, func(row pgx.CollectableRow) (*store.CallerJobProjection, error) {
+		var present bool
+		var p store.CallerJobProjection
+		if err := row.Scan(&present, &p.Status, &p.Attempts); err != nil {
+			return nil, err
+		}
+		if !present {
+			return nil, nil
+		}
+		return &p, nil
+	}, repo, kind, store.MaxJobHistoryTargetCharacters)
+	if err != nil {
+		return store.JobProjectionUnavailable, nil, err
+	}
+	if len(rows) == 0 {
+		return store.JobProjectionUnavailable, nil, store.ErrNotFound
+	}
+	if rows[0] == nil {
+		return store.JobProjectionUnavailable, nil, nil
+	}
+	return store.JobProjectionExact, rows[0], nil
+}
+
+func (s *Store) GetCallerJobProjection(ctx context.Context, repo string) (store.JobProjectionState, *store.CallerJobProjection, error) {
+	return s.currentProjection(ctx, repo, store.JobCallerLeaf)
+}
+
+func (s *Store) GetResolverJobProjection(ctx context.Context, repo string) (store.JobProjectionState, *store.ResolverJobProjection, error) {
+	state, p, err := s.currentProjection(ctx, repo, store.JobResolverCatalog)
+	return state, (*store.ResolverJobProjection)(p), err
+}

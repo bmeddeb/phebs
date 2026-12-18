@@ -404,37 +404,20 @@ SELECT * FROM service_state_v3_plan
 		return ServiceStateV3ActivationAuthority{}, ErrInvalidServiceStateV3
 	}
 	plan := plans[0].plan()
-	if validateServiceStateV3Plan(plan) != nil ||
-		!validServiceCatalogV3RecordID(
-			plans[0].RecID, "service_state_v3_plan", strings.TrimPrefix(plan.Digest, "sha256:"),
-		) || plan.Repository != selector.Repository || plan.Phase != serviceStateV3Activate ||
-		plan.State != serviceStateV3Activated || plan.CatalogRoot != selector.CatalogRootDigest ||
-		plan.CatalogControlRevision != selector.CatalogControlRevision ||
-		plan.SearchGeneration != selector.SearchGenerationDigest ||
-		plan.SummaryControlRevision != selector.StateControlRevision ||
-		plan.SummaryDigest != selector.StateSummaryDigest || plan.Repair != 0 ||
-		plan.BaseChunk != 0 ||
-		plan.ServiceMemberChunks <= int(ServiceStateV3ActivationTransitionTargetOffset) ||
-		plan.NextChunk != plan.TotalChunks {
+	if plan.checkAuthoritySelector(selector) != nil || !validServiceCatalogV3RecordID(
+		plans[0].RecID, "service_state_v3_plan", strings.TrimPrefix(plan.Digest, "sha256:"),
+	) {
 		return ServiceStateV3ActivationAuthority{}, ErrInvalidServiceStateV3
 	}
-
 	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
 		return ServiceStateV3ActivationAuthority{}, fmt.Errorf(
 			"read service state v3 activation schedule: %w", err,
 		)
 	}
 	schedule, err := s.generationScheduleByDigest(ctx, plan.ScheduleDigest)
-	if err != nil || schedule == nil || ValidateGenerationSchedule(*schedule) != nil ||
-		schedule.Digest != plan.ScheduleDigest || schedule.Repository != selector.Repository ||
-		schedule.Stage != ServiceStateV3ActivateStage || schedule.Generation != plan.Digest ||
-		schedule.ResourceClass != GenerationResourceCPU || schedule.TotalItems != int64(plan.TotalChunks) ||
-		schedule.ChunkItems != 1 || schedule.TotalChunks != plan.TotalChunks ||
-		schedule.Status != GenerationScheduleSettled || schedule.Succeeded != schedule.TotalChunks ||
-		schedule.Failed != 0 {
+	if err != nil || schedule == nil || plan.checkAuthoritySchedule(*schedule) != nil {
 		return ServiceStateV3ActivationAuthority{}, errors.Join(err, ErrInvalidServiceStateV3)
 	}
-
 	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
 		return ServiceStateV3ActivationAuthority{}, fmt.Errorf(
 			"read service state v3 activation unit: %w", err,
@@ -459,8 +442,51 @@ SELECT * FROM generation_schedule_chunk
 		return ServiceStateV3ActivationAuthority{}, ErrInvalidServiceStateV3
 	}
 	unit, err := units[0].chunk()
+	if err != nil {
+		return ServiceStateV3ActivationAuthority{}, errors.Join(err, ErrInvalidServiceStateV3)
+	}
+	return plan.ActivationAuthority(selector, *schedule, unit)
+}
+
+func (plan ServiceStateV3Plan) checkAuthoritySelector(selector ServiceRuntimeSelector) error {
+	if selector.Validate() != nil || selector.Backend != ServiceRuntimeV3 || validateServiceStateV3Plan(plan) != nil ||
+		plan.Repository != selector.Repository || plan.Phase != serviceStateV3Activate ||
+		plan.State != serviceStateV3Activated || plan.CatalogRoot != selector.CatalogRootDigest ||
+		plan.CatalogControlRevision != selector.CatalogControlRevision ||
+		plan.SearchGeneration != selector.SearchGenerationDigest ||
+		plan.SummaryControlRevision != selector.StateControlRevision ||
+		plan.SummaryDigest != selector.StateSummaryDigest || plan.Repair != 0 ||
+		plan.BaseChunk != 0 ||
+		plan.ServiceMemberChunks <= int(ServiceStateV3ActivationTransitionTargetOffset) ||
+		plan.NextChunk != plan.TotalChunks {
+		return ErrInvalidServiceStateV3
+	}
+
+	return nil
+}
+
+func (plan ServiceStateV3Plan) checkAuthoritySchedule(schedule GenerationSchedule) error {
+	if ValidateGenerationSchedule(schedule) != nil ||
+		schedule.Digest != plan.ScheduleDigest || schedule.Repository != plan.Repository ||
+		schedule.Stage != ServiceStateV3ActivateStage || schedule.Generation != plan.Digest ||
+		schedule.ResourceClass != GenerationResourceCPU || schedule.TotalItems != int64(plan.TotalChunks) ||
+		schedule.ChunkItems != 1 || schedule.TotalChunks != plan.TotalChunks ||
+		schedule.Status != GenerationScheduleSettled || schedule.Succeeded != schedule.TotalChunks ||
+		schedule.Failed != 0 {
+		return ErrInvalidServiceStateV3
+	}
+
+	return nil
+}
+
+// ActivationAuthority checks a completed plan against the exact selected state.
+// Both a clean completion and a released then reclaimed unit are valid.
+func (plan ServiceStateV3Plan) ActivationAuthority(selector ServiceRuntimeSelector, schedule GenerationSchedule, unit GenerationChunk) (ServiceStateV3ActivationAuthority, error) {
+	if plan.checkAuthoritySelector(selector) != nil || plan.checkAuthoritySchedule(schedule) != nil {
+		return ServiceStateV3ActivationAuthority{}, ErrInvalidServiceStateV3
+	}
 	_, cleanCompletion, recoveredCompletion := serviceStateV3ActivationUnitShape(unit)
-	if err != nil || unit.Identity != generationChunkID(
+	if unit.Identity != generationChunkID(
 		schedule.Digest, ServiceStateV3ActivationTransitionTargetOffset, 0,
 	) ||
 		unit.ScheduleDigest != schedule.Digest || unit.Repository != selector.Repository ||
@@ -468,71 +494,48 @@ SELECT * FROM generation_schedule_chunk
 		unit.ResourceClass != GenerationResourceCPU ||
 		unit.Offset != ServiceStateV3ActivationTransitionTargetOffset || unit.Length != 1 ||
 		unit.Attempt != 0 || (!cleanCompletion && !recoveredCompletion) {
-		return ServiceStateV3ActivationAuthority{}, errors.Join(err, ErrInvalidServiceStateV3)
+		return ServiceStateV3ActivationAuthority{}, ErrInvalidServiceStateV3
 	}
 	return ServiceStateV3ActivationAuthority{
 		PlanDigest: plan.Digest, ScheduleDigest: schedule.Digest, UnitDigest: unit.Identity,
 	}, nil
 }
 
-// ReadServiceStateV3ActivationTransition validates one exact snapshot at the
-// committed ninth activation unit or after its schedule recovers. The five
-// bounded queries are charged separately and never mutate scheduler state.
-func (s *Surreal) ReadServiceStateV3ActivationTransition(
-	ctx context.Context,
-	request ServiceStateV3ActivationTransitionRequest,
-) (ServiceStateV3ActivationTransition, error) {
-	if ctx == nil || validateServiceRuntimeSelector(request.ExpectedSelector) != nil ||
+func (request ServiceStateV3ActivationTransitionRequest) Validate() error {
+	if validateServiceRuntimeSelector(request.ExpectedSelector) != nil ||
 		request.ExpectedSelector.Backend != ServiceRuntimeV3 ||
 		!validSHA256Digest(request.PlanDigest) ||
 		!validSHA256Digest(request.ScheduleDigest) ||
 		!validSHA256Digest(request.UnitDigest) ||
 		(request.Point != ServiceStateV3ActivationTransitionHit &&
 			request.Point != ServiceStateV3ActivationTransitionRecovered) {
-		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
+		return ErrInvalidServiceStateV3
 	}
-	selector, err := s.GetServiceRuntimeSelector(ctx, request.ExpectedSelector.Repository)
-	if err != nil {
-		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
-			"read service state v3 activation transition selector: %w", err,
-		)
-	}
-	if selector != request.ExpectedSelector {
-		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
-	}
+	return nil
+}
 
-	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
-		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
-			"read service state v3 activation transition plan: %w", err,
-		)
-	}
-	plan, err := s.getServiceStateV3Plan(ctx, request.PlanDigest)
-	if err != nil {
-		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
-			"read service state v3 activation transition plan: %w", err,
-		)
-	}
+// CheckPlan rejects a stale activation before charging for schedule or unit reads.
+func (request ServiceStateV3ActivationTransitionRequest) CheckPlan(plan ServiceStateV3Plan) error {
+	selector := request.ExpectedSelector
 	if plan.Digest != request.PlanDigest || plan.Repository != selector.Repository ||
 		plan.Phase != serviceStateV3Activate || plan.Repair != 0 || plan.BaseChunk != 0 ||
 		plan.ScheduleDigest != request.ScheduleDigest ||
 		plan.SearchGeneration != selector.SearchGenerationDigest ||
 		plan.ServiceMemberChunks <= int(ServiceStateV3ActivationTransitionTargetOffset) ||
 		plan.TotalChunks <= int(ServiceStateV3ActivationTransitionTargetOffset)+1 {
-		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
+		return ErrInvalidServiceStateV3
 	}
 
-	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
-		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
-			"read service state v3 activation transition schedule: %w", err,
-		)
+	return nil
+}
+
+// Resolve checks the same plan, scheduler counters and lease shape for both stores.
+// Only identities from the validated transition may leave the adapter.
+func (request ServiceStateV3ActivationTransitionRequest) Resolve(selector ServiceRuntimeSelector, plan ServiceStateV3Plan, schedule GenerationSchedule, unit GenerationChunk) (ServiceStateV3ActivationTransition, error) {
+	if request.Validate() != nil || selector != request.ExpectedSelector || plan.Validate() != nil || request.CheckPlan(plan) != nil {
+		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
 	}
-	schedule, err := s.generationScheduleByDigest(ctx, request.ScheduleDigest)
-	if err != nil {
-		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
-			"read service state v3 activation transition schedule: %w", err,
-		)
-	}
-	if ValidateGenerationSchedule(*schedule) != nil || schedule.Digest != request.ScheduleDigest ||
+	if ValidateGenerationSchedule(schedule) != nil || schedule.Digest != request.ScheduleDigest ||
 		schedule.Repository != plan.Repository || schedule.Stage != ServiceStateV3ActivateStage ||
 		schedule.Generation != plan.Digest || schedule.ResourceClass != GenerationResourceCPU ||
 		schedule.TotalItems != int64(plan.TotalChunks) || schedule.ChunkItems != 1 ||
@@ -542,33 +545,6 @@ func (s *Surreal) ReadServiceStateV3ActivationTransition(
 		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
 	}
 
-	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
-		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
-			"read service state v3 activation transition unit: %w", err,
-		)
-	}
-	unitResults, err := storeQuery[[]generationChunkRec](ctx, s.accounting, s.db, `
-SELECT * FROM generation_schedule_chunk
-	WHERE schedule_digest = $schedule AND repository = $repository
-		AND stage = $stage AND generation = $generation AND offset = $offset
-	ORDER BY attempt LIMIT 2`, map[string]any{
-		"schedule": schedule.Digest, "repository": plan.Repository,
-		"stage": ServiceStateV3ActivateStage, "generation": plan.Digest,
-		"offset": ServiceStateV3ActivationTransitionTargetOffset,
-	}, storeRead())
-	if err != nil {
-		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
-			"read service state v3 activation transition unit: %w", err,
-		)
-	}
-	units := generationChunkRows(unitResults)
-	if len(units) != 1 {
-		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
-	}
-	unit, err := units[0].chunk()
-	if err != nil {
-		return ServiceStateV3ActivationTransition{}, errors.Join(err, ErrInvalidServiceStateV3)
-	}
 	if unit.Identity != request.UnitDigest ||
 		unit.Identity != generationChunkID(
 			schedule.Digest, ServiceStateV3ActivationTransitionTargetOffset, 0,
@@ -602,16 +578,95 @@ SELECT * FROM generation_schedule_chunk
 			return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
 		}
 	}
-	if err := s.ConfirmServiceRuntimeSelector(ctx, request.ExpectedSelector); err != nil {
-		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
-			"confirm service state v3 activation transition selector: %w", err,
-		)
-	}
 	return ServiceStateV3ActivationTransition{
 		Point: request.Point, SelectorDigest: selector.Digest,
 		CatalogRootDigest: plan.CatalogRoot, SearchGenerationDigest: plan.SearchGeneration,
 		PlanDigest: plan.Digest, ScheduleDigest: schedule.Digest, UnitDigest: unit.Identity,
 	}, nil
+}
+
+// ReadServiceStateV3ActivationTransition validates one exact snapshot at the
+// committed ninth activation unit or after its schedule recovers. The five
+// bounded queries are charged separately and never mutate scheduler state.
+func (s *Surreal) ReadServiceStateV3ActivationTransition(
+	ctx context.Context,
+	request ServiceStateV3ActivationTransitionRequest,
+) (ServiceStateV3ActivationTransition, error) {
+	if ctx == nil || request.Validate() != nil {
+		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
+	}
+	selector, err := s.GetServiceRuntimeSelector(ctx, request.ExpectedSelector.Repository)
+	if err != nil {
+		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
+			"read service state v3 activation transition selector: %w", err,
+		)
+	}
+	if selector != request.ExpectedSelector {
+		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
+	}
+
+	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
+		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
+			"read service state v3 activation transition plan: %w", err,
+		)
+	}
+	plan, err := s.getServiceStateV3Plan(ctx, request.PlanDigest)
+	if err != nil {
+		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
+			"read service state v3 activation transition plan: %w", err,
+		)
+	}
+	if err := request.CheckPlan(*plan); err != nil {
+		return ServiceStateV3ActivationTransition{}, err
+	}
+	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
+		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
+			"read service state v3 activation transition schedule: %w", err,
+		)
+	}
+	schedule, err := s.generationScheduleByDigest(ctx, request.ScheduleDigest)
+	if err != nil {
+		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
+			"read service state v3 activation transition schedule: %w", err,
+		)
+	}
+	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
+		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
+			"read service state v3 activation transition unit: %w", err,
+		)
+	}
+	unitResults, err := storeQuery[[]generationChunkRec](ctx, s.accounting, s.db, `
+SELECT * FROM generation_schedule_chunk
+	WHERE schedule_digest = $schedule AND repository = $repository
+		AND stage = $stage AND generation = $generation AND offset = $offset
+	ORDER BY attempt LIMIT 2`, map[string]any{
+		"schedule": request.ScheduleDigest, "repository": selector.Repository,
+		"stage": ServiceStateV3ActivateStage, "generation": request.PlanDigest,
+		"offset": ServiceStateV3ActivationTransitionTargetOffset,
+	}, storeRead())
+	if err != nil {
+		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
+			"read service state v3 activation transition unit: %w", err,
+		)
+	}
+	units := generationChunkRows(unitResults)
+	if len(units) != 1 {
+		return ServiceStateV3ActivationTransition{}, ErrInvalidServiceStateV3
+	}
+	unit, err := units[0].chunk()
+	if err != nil {
+		return ServiceStateV3ActivationTransition{}, errors.Join(err, ErrInvalidServiceStateV3)
+	}
+	snapshot, err := request.Resolve(selector, *plan, *schedule, unit)
+	if err != nil {
+		return ServiceStateV3ActivationTransition{}, err
+	}
+	if err := s.ConfirmServiceRuntimeSelector(ctx, request.ExpectedSelector); err != nil {
+		return ServiceStateV3ActivationTransition{}, fmt.Errorf(
+			"confirm service state v3 activation transition selector: %w", err,
+		)
+	}
+	return snapshot, nil
 }
 
 // serviceStateV3ActivationUnitShape accepts only row shapes written by claim,

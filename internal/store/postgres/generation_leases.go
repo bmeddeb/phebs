@@ -244,6 +244,10 @@ func (s *Store) settle(ctx context.Context, claim store.GenerationChunk, t trans
 		case t.status == store.GenerationChunkPending:
 			pending = 1
 		case t.status == store.GenerationChunkDone:
+			// A reclaimed activation retains its bounded release reason as recovery evidence.
+			if c.Stage == store.ServiceStateV3ActivateStage && c.Priority == store.GenerationPriorityStale {
+				t.message = c.Error
+			}
 			done = 1
 		case !t.retryAt.IsZero() && c.Attempt+1 < maxAttempts:
 			successor, err = insertRetry(ctx, tx, *c, t.retryAt)

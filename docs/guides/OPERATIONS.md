@@ -5147,6 +5147,16 @@ Run `make ci-postgres` to check restart, permission revocation, transaction
 rollback, shared pins and a refresh racing expiry. These tests do not
 enable automatic PostgreSQL retention in the server.
 
+### PostgreSQL service recovery checks
+
+Run `make ci-postgres` to exercise a restart after indexing advances
+beyond the selected V2 catalog. Recovery rebuilds the V3 candidate
+from the selected publication and leaves the selection unchanged.
+The fixture also interrupts a V3 activation and checks its identity
+after reclaiming the work and retiring the schedule pointer. These
+checks run in disposable databases. The server still starts with
+the supervised SurrealDB profile.
+
 ### PostgreSQL retention and restart
 
 Run the offline migration before opening a schema 19 store. Allow time

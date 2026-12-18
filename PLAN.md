@@ -22840,3 +22840,21 @@ for the first service, none for the second and a missing-service error.
   Inventory reads use the existing per-component limits and one
   sentinel, with caller authority revalidation. No new serving worker,
   cache, sync poll or installation-wide request scan is introduced.
+
+### PHEBS-93 Single-node server integration
+
+- **2026-12-18.** Check the PostgreSQL adapter against both
+  `serviceRuntimeStore` and the complete `serveStore` at compile time.
+  Keep the shipped SurrealDB selection unchanged during integration.
+  Caller and resolver progress use one repository and its creation-linked
+  job. A removed link yields unavailable progress even if older jobs exist.
+- **2026-12-18.** The selected V2 generation can rebuild its V3 holding
+  candidate after indexing advances. Lock the repository and recheck
+  selector identity, catalog, state and the deterministic V2 mapping
+  before writing. Ordinary candidates still require the indexed commit.
+  Read the activation plan, schedule by digest and unique attempt at the
+  frozen offset in one read-only repeatable-read transaction. Check the
+  selector on both sides for transition reads. Preserve the bounded
+  release reason when a reclaimed activation completes. Only identities
+  leave the store. Charge three logical reads for authority and five
+  for a transition, including selector confirmation.

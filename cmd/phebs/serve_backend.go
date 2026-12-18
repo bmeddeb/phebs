@@ -9,7 +9,11 @@ import (
 	"github.com/bmeddeb/phebs/internal/relationshippublication"
 	"github.com/bmeddeb/phebs/internal/resolvermaterialize"
 	"github.com/bmeddeb/phebs/internal/store"
+	"github.com/bmeddeb/phebs/internal/store/postgres"
 )
+
+var _ serviceRuntimeStore = (*postgres.Store)(nil)
+var _ serveStore = (*postgres.Store)(nil)
 
 // Only the composition root needs all capabilities. Workers and handlers
 // continue to take their own smaller interfaces.

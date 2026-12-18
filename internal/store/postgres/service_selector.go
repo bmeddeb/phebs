@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/bmeddeb/phebs/internal/readaccounting"
 	sc "github.com/bmeddeb/phebs/internal/servicecatalog"
 	v3 "github.com/bmeddeb/phebs/internal/servicecatalogv3"
 	"github.com/bmeddeb/phebs/internal/store"
@@ -40,6 +41,9 @@ func getSelector(ctx context.Context, q querier, repo string) (store.ServiceRunt
 	return s, serviceErr(ctx, err)
 }
 func (s *Store) GetServiceRuntimeSelector(ctx context.Context, repo string) (store.ServiceRuntimeSelector, error) {
+	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
+		return store.ServiceRuntimeSelector{}, err
+	}
 	return serviceRead(ctx, s, func(ctx context.Context, q querier) (store.ServiceRuntimeSelector, error) {
 		return getSelector(ctx, q, repo)
 	})
