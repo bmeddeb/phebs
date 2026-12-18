@@ -33,10 +33,11 @@ var schema string
 // Surreal implements Store over the official SDK (WebSocket RPC).
 type Surreal struct {
 	db               *surrealdb.DB
-	stop             func()          // non-nil when we supervise a local child
-	engine           *localEngine    // exact unreaped child, never recovered from a runtime file
-	accounting       *storeCallOwner // captured for selected background calls; ordinary opens leave nil
-	boundedJobClaims bool            // immutable opt-in; captured before the store is exposed
+	stop             func()                 // non-nil when we supervise a local child
+	engine           *localEngine           // exact unreaped child, never recovered from a runtime file
+	accounting       *storeCallOwner        // captured for selected background calls; ordinary opens leave nil
+	boundedJobClaims bool                   // immutable opt-in; captured before the store is exposed
+	local            *publishedLocalRuntime // the descriptor a supervised local child published; nil otherwise
 }
 
 var _ Store = (*Surreal)(nil)
@@ -129,6 +130,7 @@ func openLocal(ctx context.Context, dataDir, configSHA256 string, memory bool) (
 	engine.removeRuntime = removeRuntime
 	s.engine = engine
 	s.stop = stop
+	s.local = &publishedLocalRuntime{dataDir: dataDir, token: runtime.Token}
 	return s, nil
 }
 
