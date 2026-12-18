@@ -68,6 +68,11 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 		return result
 	}
 	c := owner.Controller
+	db, ok := c.config.Store.(store.TypedExecutorStore)
+	if !ok {
+		result.Err = ErrUnavailable
+		return result
+	}
 	release, err := c.enter(ctx)
 	if err != nil {
 		result.Err = err
@@ -86,7 +91,7 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 
 	// Hard death can lose the scheduler callback. Reconcile exactly one retained
 	// holder first; release itself is this turn's sole database mutation.
-	holder, err := c.config.Store.GetTypedIndexGrowth(ctx)
+	holder, err := db.GetTypedIndexGrowth(ctx)
 	if err == nil {
 		result.Scanned = 1
 		result.More = true
@@ -103,7 +108,7 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 		return result
 	}
 	if cursor.Root == "" {
-		page, e := c.config.Store.ScanTypedIndexRoots(ctx, cursor.After, 1)
+		page, e := db.ScanTypedIndexRoots(ctx, cursor.After, 1)
 		if e != nil {
 			result.Err = e
 			return result
@@ -140,7 +145,7 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 		result.AdvanceOnError = result.Cursor != raw
 		return result
 	}
-	retirement, err := c.config.Store.InspectTypedIndexRetirement(ctx, cursor.Root)
+	retirement, err := db.InspectTypedIndexRetirement(ctx, cursor.Root)
 	if err != nil {
 		return held(err)
 	}
@@ -150,14 +155,14 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 		return result
 	}
 	if !retirement.Collecting() {
-		if err = c.config.Store.BeginTypedIndexRetirement(ctx, retirement); err != nil {
+		if err = db.BeginTypedIndexRetirement(ctx, retirement); err != nil {
 			return held(err)
 		}
 		result.Deleted = 3 // exact three supplied operands, including conditional schedule retirement
 		result.Completeness = lifecycle.LowerBound
 		return result
 	}
-	selected, err := c.config.Store.InspectTypedIndexCollection(ctx, cursor.Root)
+	selected, err := db.InspectTypedIndexCollection(ctx, cursor.Root)
 	if err != nil {
 		return held(err)
 	}
@@ -182,7 +187,7 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 			}
 			entries = []typedworkspace.OwnerCensusEntry{{Name: attempts[0][7:], Directory: true}}
 		}
-		attempt, err := c.config.Store.InspectTypedIndexAttempt(ctx, "sha256:"+entries[0].Name)
+		attempt, err := db.InspectTypedIndexAttempt(ctx, "sha256:"+entries[0].Name)
 		if err != nil || attempt.Custody == nil || attempt.Growth == nil || attempt.Growth.State != "released" {
 			return held(err)
 		}
@@ -207,7 +212,7 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 		return result
 	}
 	// A fresh complete physical-root absence observation precedes EVERY batch.
-	batch, err := c.config.Store.CollectDrainedTypedIndexControlsBatch(ctx, selected, attempts)
+	batch, err := db.CollectDrainedTypedIndexControlsBatch(ctx, selected, attempts)
 	if err != nil {
 		return held(err)
 	}
@@ -216,7 +221,7 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 		result.Completeness = lifecycle.LowerBound
 		return result
 	}
-	expiry, err := c.config.Store.InspectTypedIndexTombstoneExpiry(ctx, cursor.Root)
+	expiry, err := db.InspectTypedIndexTombstoneExpiry(ctx, cursor.Root)
 	if errors.Is(err, typedindex.Stale) {
 		result.Cursor = encodeLifecycleCursor(lifecycleCursor{After: cursor.Root})
 		result.Completeness = lifecycle.LowerBound
@@ -225,7 +230,7 @@ func (owner LifecycleOwner) Sweep(ctx context.Context, _ time.Time, raw string, 
 	if err != nil {
 		return held(err)
 	}
-	if err = c.config.Store.ExpireDrainedTypedIndexTombstone(ctx, expiry); err != nil {
+	if err = db.ExpireDrainedTypedIndexTombstone(ctx, expiry); err != nil {
 		return held(err)
 	}
 	result.Deleted = 1

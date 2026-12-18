@@ -248,7 +248,11 @@ func (s *Surreal) inspectTypedIndexAttempt(ctx context.Context, digest string, b
 	if len(observed) != 1 || len(observed[0].Attempt) != 1 || observed[0].Attempt[0] != selected || len(observed[0].Plan) != len(initialPlan) || len(initialPlan) == 1 && observed[0].Plan[0] != initialPlan[0] {
 		return out, typedindex.Stale
 	}
-	out, err = inspectTypedRequestRelations(ctx, selected.Repository, attempt.Root, attempt.Request, observed[0])
+	return inspectAttempt(ctx, selected.Repository, digest, attempt, observed[0])
+}
+
+func inspectAttempt(ctx context.Context, repo, digest string, attempt typedIndexAttempt, observed typedAttemptObservation) (TypedIndexAttemptInspection, error) {
+	out, err := inspectTypedRequestRelations(ctx, repo, attempt.Root, attempt.Request, observed)
 	if err != nil {
 		return out, err
 	}

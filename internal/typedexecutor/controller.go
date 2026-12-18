@@ -22,7 +22,7 @@ var ErrUnavailable = errors.New("typed preparation startup unavailable")
 // shared lifecycle-mutation guard. Both filesystem bases and their locks must
 // already be provisioned; construction and startup create nothing.
 type Config struct {
-	Store     store.TypedExecutorStore
+	Store     store.TypedExecutionStore
 	Workspace string
 	Acquire   func(context.Context) (func(), error)
 	// Socket/Image are fixed trusted installation identities, not request fields.

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 
 	"github.com/bmeddeb/phebs/internal/typedindex"
 )
@@ -92,4 +93,103 @@ func (a TypedIndexAttemptRecord) Failed(reason typedindex.Refusal) (TypedIndexAt
 	a.Reason = reason
 	a.States[index] = "failed"
 	return a, nil
+}
+
+// TypedPlanRecord represents one immutable parent and its optional sealed
+// successor. Inspection checks historical relations without live authority.
+type TypedPlanRecord struct {
+	Root            string
+	Epoch           int64
+	Body            []byte
+	Plan, Successor string
+	Execution       []byte
+}
+
+func (r TypedPlanRecord) RequestControl(repo string, parent bool) TypedIndexControl {
+	row := TypedIndexControl{Repository: repo, Root: r.Root, ID: r.Successor, Parent: parent}
+	raw := r.Execution
+	if parent {
+		row.ID, row.State, raw = r.Root, "live", r.Body
+	}
+	row.StoredKey = row.ID
+	row.Body, _ = typedEncode(typedIndexRequest{Raw: string(raw), Root: r.Root, SourceEpoch: r.Epoch}, typedindex.MaxRequestBytes+1024)
+	return row
+}
+
+func (r TypedPlanRecord) PlanControl(repo string) TypedIndexControl {
+	body, _ := typedEncode(typedIndexPlan{Digest: r.Plan, Successor: r.Successor}, maxTypedControlBytes)
+	return TypedIndexControl{Repository: repo, Root: r.Root, ID: r.Root, StoredKey: r.Root, Body: body}
+}
+
+func (r TypedPlanRecord) observation(repo, request string) typedAttemptObservation {
+	o := typedAttemptObservation{Parent: []TypedIndexControl{r.RequestControl(repo, true)}}
+	if r.Execution != nil {
+		o.Plan = []TypedIndexControl{r.PlanControl(repo)}
+		o.Successor = []TypedIndexControl{r.RequestControl(repo, false)}
+	}
+	o.Request = o.Parent
+	if request != r.Root {
+		o.Request = o.Successor
+	}
+	return o
+}
+
+func (r TypedPlanRecord) Validate(ctx context.Context, repo, request string) error {
+	_, err := inspectTypedRequestRelations(ctx, repo, r.Root, request, r.observation(repo, request))
+	return err
+}
+
+func (r TypedPlanRecord) Inspect(ctx context.Context, repo, id, raw string) (TypedIndexAttemptInspection, error) {
+	a, err := DecodeTypedAttempt(r.Root, id, raw)
+	if err != nil || a.Request == r.Root && a.Stage != TypedPreflight && a.Stage != TypedPlanning {
+		return TypedIndexAttemptInspection{}, typedindex.Invalid
+	}
+	return inspectAttempt(ctx, repo, id, a, r.observation(repo, a.Request))
+}
+
+// ObserveTypedCurrent requires the completed owner and immutable publication
+// binding, including when that owner belongs to an obsolete source epoch.
+func ObserveTypedCurrent(repo, attempt, raw, owner string, proof TypedIndexAttemptInspection) (TypedIndexReplacement, typedindex.PublicationPointer, error) {
+	out := TypedIndexReplacement{repository: repo, attempt: attempt, valid: true}
+	if raw == "" && owner == "" {
+		return out, out.pointer, nil
+	}
+	c, err := decodeTypedIndexCurrent(raw)
+	p := proof.Parent
+	if err != nil || proof.Stage != TypedComplete || proof.AttemptDigest != c.AttemptDigest || !typedCustodyMatches(proof.Custody, c.Pointer) ||
+		p.Source.Repository != repo || p.Schema != typedindex.RequestSchema && p.Purpose != typedindex.Publish ||
+		c.Pointer.Binding != (typedindex.GenerationBinding{Source: p.Source, RequestDigest: proof.RequestDigest, ProfileDigest: p.ProfileDigest, ToolsDigest: p.ToolsDigest, PlanDigest: proof.PlanDigest}) {
+		return TypedIndexReplacement{}, typedindex.PublicationPointer{}, typedindex.Invalid
+	}
+	out.pointer = c.Pointer
+	out.current = []TypedIndexControl{{Repository: repo, ID: repo, Body: raw}}
+	out.owner = []TypedIndexControl{{Repository: repo, ID: c.AttemptDigest, Root: proof.PlanningDigest, Body: owner}}
+	return out, c.Pointer, nil
+}
+
+func (r TypedIndexReplacement) Matches(other TypedIndexReplacement) bool {
+	return r.valid && other.valid && r.attempt == other.attempt && r.repository == other.repository && r.pointer == other.pointer && slices.Equal(r.current, other.current) && slices.Equal(r.owner, other.owner)
+}
+
+func (a TypedIndexAttemptRecord) EncodeCurrent(id string, p typedindex.PublicationPointer) (string, error) {
+	if !typedCustodyMatches(a.Custody, p) || a.Custody.AttemptDigest != id {
+		return "", typedindex.Unprepared
+	}
+	return typedEncode(typedIndexCurrent{Pointer: p, AttemptDigest: id}, maxTypedControlBytes)
+}
+
+// TypedRootProtection is a read-only observation with no retirement token.
+func TypedRootProtection(current, desired, running bool) TypedIndexRetirement {
+	return TypedIndexRetirement{current: current, desired: desired, running: running}
+}
+
+// MatchesPlan checks the attempt fields that reference the sealed successor.
+func (a TypedIndexAttemptRecord) MatchesPlan(work TypedIndexWork) bool {
+	if !typedCheckRelation(a, work.Parent.Request(), work.PlanDigest) {
+		return false
+	}
+	if a.Growth != nil && a.Growth.AttemptDigest != work.AttemptDigest {
+		return false
+	}
+	return a.Custody == nil || a.Custody.Revision < 3 || a.Custody.PublicationRequestDigest == work.Admission.Digest() && a.Custody.PublicationPlanDigest == work.PlanDigest
 }

@@ -704,21 +704,29 @@ func (s *Surreal) AdvanceTypedIndex(ctx context.Context, chunk GenerationChunk, 
 	if err != nil {
 		return err
 	}
+	next, err := x.attempt.Advanced(x.work, expected)
+	if err != nil {
+		return err
+	}
+	return s.typedSaveAttempt(ctx, x, next, "", 0)
+}
+
+func (a TypedIndexAttemptRecord) Advanced(work TypedIndexWork, expected TypedIndexStage) (TypedIndexAttemptRecord, error) {
 	index := typedStageIndex(expected)
-	if x.attempt.Stage != expected || index < 0 || index == 1 || index >= 4 {
-		return typedindex.Stale
+	if a.Stage != expected || index < 0 || index == 1 || index >= 4 {
+		return a, typedindex.Stale
 	}
-	if index >= 2 && x.work.Admission.Request().Action != typedindex.Execute {
-		return typedindex.Invalid
+	if index >= 2 && work.Admission.Request().Action != typedindex.Execute {
+		return a, typedindex.Invalid
 	}
-	if expected == TypedPreflight && (x.attempt.Custody == nil || x.attempt.Custody.Revision != 2) || expected == TypedValidation && (x.attempt.Custody == nil || x.attempt.Custody.Revision != 3) {
-		return typedindex.Unprepared
+	if expected == TypedPreflight && (a.Custody == nil || a.Custody.Revision != 2) || expected == TypedValidation && (a.Custody == nil || a.Custody.Revision != 3) {
+		return a, typedindex.Unprepared
 	}
-	next := x.attempt
+	next := a
 	next.States[index] = "complete"
 	next.States[index+1] = "running"
 	next.Stage = typedStages[index+1]
-	return s.typedSaveAttempt(ctx, x, next, "", 0)
+	return next, nil
 }
 func (s *Surreal) SealTypedIndexPlan(ctx context.Context, chunk GenerationChunk, plan typedindex.PackagePlan) (typedindex.Admission, error) {
 	x, err := s.typedExecution(ctx, chunk, true)

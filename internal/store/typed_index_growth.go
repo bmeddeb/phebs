@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 
 	"github.com/bmeddeb/phebs/internal/readaccounting"
 	"github.com/bmeddeb/phebs/internal/typedindex"
@@ -201,6 +202,32 @@ func (s *Surreal) InspectTypedIndexGrowthRelease(ctx context.Context, attempt st
 		return out, typedError(ctx, err)
 	}
 	out.chunks = firstDomainRows(cr)
+	return validateGrowthRelease(out, a)
+}
+
+// ObserveTypedGrowthRelease binds an exact held attempt and scheduler
+// observation. The caller must separately prove native quiescence.
+func ObserveTypedGrowthRelease(repo, root, id, body string, chunk *GenerationChunk) (TypedIndexGrowthRelease, error) {
+	out := TypedIndexGrowthRelease{row: TypedIndexControl{Repository: repo, ID: id, StoredKey: id, Root: root, Body: body, GrowthKey: typedGrowthKey}}
+	if validateTypedControl(TypedIndexAttempts, out.row) != nil {
+		return TypedIndexGrowthRelease{}, typedindex.Invalid
+	}
+	a, err := DecodeTypedAttempt(root, id, body)
+	if err != nil || a.Growth == nil || a.Growth.State != "held" {
+		return TypedIndexGrowthRelease{}, typedindex.Stale
+	}
+	if chunk != nil {
+		out.chunks = []typedGrowthChunk{{Status: string(chunk.Status), Lease: chunk.LeaseToken, LeaseBytes: uint64(len(chunk.LeaseToken)), Identity: chunk.Identity, Root: chunk.Generation, Repository: chunk.Repository}}
+	}
+	return validateGrowthRelease(out, a)
+}
+
+func (r TypedIndexGrowthRelease) AttemptDigest() string { return r.row.ID }
+func (r TypedIndexGrowthRelease) Matches(other TypedIndexGrowthRelease) bool {
+	return r.row.ID != "" && r.row == other.row && slices.Equal(r.chunks, other.chunks)
+}
+
+func validateGrowthRelease(out TypedIndexGrowthRelease, a typedIndexAttempt) (TypedIndexGrowthRelease, error) {
 	if len(out.chunks) > 1 {
 		return out, typedindex.Invalid
 	}

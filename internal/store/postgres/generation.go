@@ -253,7 +253,7 @@ func enqueueScheduleTx(ctx context.Context, tx pgx.Tx, spec store.GenerationSche
 		if err != nil {
 			return nil, err
 		}
-		if spec != store.TypedIndexScheduleSpec(spec.Repository, root.Digest()) {
+		if spec != store.TypedIndexScheduleSpec(spec.Repository, root.RootDigest) {
 			return nil, store.ErrGenerationStale
 		}
 		// Only an exact current terminal schedule can acknowledge a replay.

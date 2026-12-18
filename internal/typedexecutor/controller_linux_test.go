@@ -118,12 +118,37 @@ type fixture struct {
 
 func preparationFixture(t *testing.T, endpoint, database string, corpus ...func(*store.Surreal, string, string) (typedindex.Profile, []byte, string)) fixture {
 	t.Helper()
+	s := openPreparationStore(t, endpoint, database)
+	var build func(string, string) (typedindex.Profile, []byte, string)
+	if len(corpus) > 0 {
+		build = func(repo, dir string) (typedindex.Profile, []byte, string) { return corpus[0](s, repo, dir) }
+	}
+	return prepareWithStore(t, s, build)
+}
+func openPreparationStore(t *testing.T, endpoint, database string) *store.Surreal {
+	t.Helper()
 	ctx := t.Context()
 	s, err := store.Open(ctx, endpoint, "root", "fixture", "executor", database)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	return s
+}
+
+type executionFixtureStore interface {
+	store.TypedExecutionStore
+	UpsertRepo(context.Context, store.Repo) error
+	SetRepoIndexed(context.Context, string, string, time.Time) error
+	InstallTypedProfile(context.Context, string, typedindex.Profile, string, int64) (store.TypedIndexIntent, error)
+	GetTypedSource(context.Context, string) (typedindex.Source, error)
+	EnqueueTypedIndex(context.Context, string, []byte) (store.TypedIndexStatus, error)
+}
+
+func prepareWithStore(t *testing.T, s executionFixtureStore, build func(string, string) (typedindex.Profile, []byte, string)) fixture {
+	t.Helper()
+	ctx := t.Context()
+	var err error
 	// Go's numbered TempDir honors the inherited umask, so a 0002 host
 	// leaves it group-writable and the strict custody checker refuses it.
 	base := t.TempDir()
@@ -165,8 +190,8 @@ func preparationFixture(t *testing.T, endpoint, database string, corpus ...func(
 		t.Fatal(err)
 	}
 	universe := testHash([]byte("universe"))
-	if len(corpus) != 0 {
-		profile, raw, universe = corpus[0](s, repo, source)
+	if build != nil {
+		profile, raw, universe = build(repo, source)
 	}
 	intent, err := s.InstallTypedProfile(ctx, repo, profile, universe, 0)
 	if err != nil {
@@ -205,7 +230,8 @@ func preparationFixture(t *testing.T, endpoint, database string, corpus ...func(
 		o, e := typedworkspace.ObserveCapacity(ctx, host)
 		return typedsandbox.HostObservation{Capacity: typedsandbox.HostCapacity(o)}, e
 	}
-	return fixture{c, s, *chunk, source, raw}
+	surreal, _ := s.(*store.Surreal)
+	return fixture{c, surreal, *chunk, source, raw}
 }
 func TestTypedExecutorPreparation(t *testing.T) {
 	endpoint := testServer(t)

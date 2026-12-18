@@ -5109,7 +5109,7 @@ exercise this sequence with `make ci-postgres`.
 
 ### PostgreSQL typed indexing intent
 
-Run `make ci-postgres` to exercise the offline upgrade to schema 16
+Run `make ci-postgres` to exercise the offline upgrade to schema 17
 on a disposable database. The [typed indexing tests](../../PLAN.md#phebs-91-typed-indexing-intent)
 reopen the saved profile and reject installs against a superseded source
 or profile epoch. A restored profile still needs operator revalidation.
@@ -5120,8 +5120,19 @@ An identical planning request reuses the pending job. After cancellation,
 submit a new request key. A replacement worker must claim a fresh lease
 before recording preflight. Earlier requests and attempts still count
 toward the limits of 64 requests per repository and 64 attempts per
-request, even after repository recreation. The fixture stops at preflight.
-PostgreSQL navigation remains disabled and the server default is unchanged.
+request, even after repository recreation.
+
+The Linux fixture seals a plan and publishes a local index. It compares
+definition, references, hover and unavailable results across PostgreSQL
+and SurrealKV after restart. A changed source or profile prevents late
+publication. Missing or mismatched workspace files block navigation.
+The executor tests substitute the native runner. They exercise real
+database transactions, workspace custody, startup checks and settlement.
+Keep the workspace with its database. A held growth reservation survives
+cancellation and requires verified cleanup before release.
+
+PostgreSQL server selection and automatic collection remain disabled.
+The default server backend is unchanged.
 
 ### Generation scheduler boundary
 

@@ -8,12 +8,13 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 	"github.com/bmeddeb/phebs/internal/typedindex"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The generation token lock serializes claim, settlement and stale reaping.
 // A worker name is reusable. Match the persisted lease and chunk as well.
-func lockTypedLease(ctx context.Context, tx pgx.Tx, c store.GenerationChunk) (typedindex.Admission, error) {
-	var empty typedindex.Admission
+func lockTypedLease(ctx context.Context, tx pgx.Tx, c store.GenerationChunk) (typedBinding, error) {
+	var empty typedBinding
 	if !validClaim(c) || c.Stage != store.TypedIndexScheduleStage || c.ResourceClass != store.GenerationResourceTypedIndex || c.Offset != 0 || c.Length != 1 {
 		return empty, typedindex.Stale
 	}
@@ -47,7 +48,7 @@ func lockTypedLease(ctx context.Context, tx pgx.Tx, c store.GenerationChunk) (ty
 	if err != nil {
 		return empty, err
 	}
-	if parent.Digest() != c.Generation {
+	if parent.RootDigest != c.Generation {
 		return empty, typedindex.Stale
 	}
 	return parent, nil
@@ -63,7 +64,8 @@ func (s *Store) BeginTypedIndex(ctx context.Context, c store.GenerationChunk) (s
 			return err
 		}
 		id := store.TypedAttemptDigest(c)
-		work = store.TypedIndexWork{RootDigest: c.Generation, AttemptDigest: id, Admission: parent, Parent: parent}
+		work = parent.TypedIndexWork
+		work.AttemptDigest = id
 		if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
 			return err
 		}
@@ -90,7 +92,7 @@ func (s *Store) BeginTypedIndex(ctx context.Context, c store.GenerationChunk) (s
 		if len(records) > store.MaxTypedIndexAttemptsPerRoot {
 			return typedindex.Capacity
 		}
-		initial := store.NewTypedPreflight(c, parent.Digest())
+		initial := store.NewTypedPreflight(c, work.Admission.Digest())
 		work.Stage, work.States = initial.Stage, initial.States
 		replay := false
 		for _, record := range records {
@@ -99,9 +101,10 @@ func (s *Store) BeginTypedIndex(ctx context.Context, c store.GenerationChunk) (s
 				return err
 			}
 			if record.ID == id {
-				if active != id || attempt != initial {
+				if active != id || !ownsAttempt(attempt, initial, work) {
 					return typedindex.Stale
 				}
+				work.Stage, work.States, work.Growth, work.Custody = attempt.Stage, attempt.States, attempt.Growth, attempt.Custody
 				replay = true
 			}
 		}
@@ -140,38 +143,121 @@ func (s *Store) BeginTypedIndex(ctx context.Context, c store.GenerationChunk) (s
 	return work, nil
 }
 
-func (s *Store) FailTypedIndex(ctx context.Context, c store.GenerationChunk, reason typedindex.Refusal) error {
+func ownsAttempt(a, initial store.TypedIndexAttemptRecord, work store.TypedIndexWork) bool {
+	if !a.MatchesPlan(work) {
+		return false
+	}
+	return a.Root == initial.Root && a.Request == initial.Request && a.Lease == initial.Lease && a.ChunkIdentity == initial.ChunkIdentity && a.Reason == "" && (a.Growth == nil || a.Growth.State == "held")
+}
+
+type typedMutation func(context.Context, pgx.Tx, typedBinding, *store.TypedIndexAttemptRecord) error
+
+// Keep the lease, authority and active attempt locked through all writes,
+// including the plan/intent and current/owner transitions.
+func (s *Store) mutateTyped(ctx context.Context, c store.GenerationChunk, change typedMutation) error {
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		parent, err := lockTypedLease(ctx, tx, c)
+		b, err := lockTypedLease(ctx, tx, c)
 		if err != nil {
 			return err
 		}
-		id := store.TypedAttemptDigest(c)
-		before := store.NewTypedPreflight(c, parent.Digest())
-		after, err := before.Failed(reason)
-		if err != nil {
+		b.AttemptDigest = store.TypedAttemptDigest(c)
+		if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
 			return err
 		}
-		oldBody, err := before.Encode()
-		if err != nil {
-			return err
+		var raw []byte
+		err = tx.QueryRow(ctx, `SELECT a.body FROM phebs.typed_index_attempt a JOIN phebs.typed_index_state s
+ ON (a.repo,a.root,a.id)=(s.repo,s.root,s.attempt) WHERE a.repo=$1 AND a.root=$2 AND a.id=$3 FOR UPDATE OF a,s`, c.Repository, c.Generation, b.AttemptDigest).Scan(&raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return typedindex.Stale
 		}
-		body, err := after.Encode()
-		if err != nil {
-			return err
-		}
-		if err := readaccounting.Charge(ctx, readaccounting.StoreWriteAttempt, 1); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `UPDATE phebs.typed_index_attempt a SET body=$5 FROM phebs.typed_index_state s
- WHERE (a.repo,a.root,a.id)=(s.repo,s.root,s.attempt) AND a.repo=$1 AND a.root=$2 AND a.id=$3 AND a.body=$4`,
-			c.Repository, c.Generation, id, []byte(oldBody), []byte(body))
 		if err != nil {
 			return failure(ctx, errRepository)
 		}
-		if tag.RowsAffected() != 1 {
+		a, err := store.DecodeTypedAttempt(c.Generation, b.AttemptDigest, string(raw))
+		if err != nil {
+			return err
+		}
+		if !ownsAttempt(a, store.NewTypedPreflight(c, b.Admission.Digest()), b.TypedIndexWork) {
 			return typedindex.Stale
 		}
+		b.Stage, b.States, b.Growth, b.Custody = a.Stage, a.States, a.Growth, a.Custody
+		if err := change(ctx, tx, b, &a); err != nil {
+			return err
+		}
+		return saveAttempt(ctx, tx, c.Repository, b.AttemptDigest, raw, a)
+	})
+}
+
+func saveAttempt(ctx context.Context, tx pgx.Tx, repo, id string, raw []byte, a store.TypedIndexAttemptRecord) error {
+	body, err := a.Encode()
+	if err != nil {
+		return err
+	}
+	if body == string(raw) {
+		return nil
+	}
+	if err := readaccounting.Charge(ctx, readaccounting.StoreWriteAttempt, 1); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE phebs.typed_index_attempt SET body=$5,held=$6
+ WHERE repo=$1 AND root=$2 AND id=$3 AND body=$4`, repo, a.Root, id, raw, []byte(body), a.Growth != nil && a.Growth.State == "held")
+	if err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "typed_single_holder" {
+			return typedindex.Capacity
+		}
+		return failure(ctx, errRepository)
+	}
+	if tag.RowsAffected() != 1 {
+		return typedindex.Stale
+	}
+	return nil
+}
+
+func (s *Store) FailTypedIndex(ctx context.Context, c store.GenerationChunk, reason typedindex.Refusal) error {
+	return s.mutateTyped(ctx, c, func(_ context.Context, _ pgx.Tx, _ typedBinding, a *store.TypedIndexAttemptRecord) error {
+		next, err := a.Failed(reason)
+		*a = next
+		return err
+	})
+}
+
+func (s *Store) AdvanceTypedIndex(ctx context.Context, c store.GenerationChunk, stage store.TypedIndexStage) error {
+	return s.mutateTyped(ctx, c, func(_ context.Context, _ pgx.Tx, b typedBinding, a *store.TypedIndexAttemptRecord) error {
+		next, err := a.Advanced(b.TypedIndexWork, stage)
+		*a = next
+		return err
+	})
+}
+
+func (s *Store) SaveTypedIndexCustody(ctx context.Context, c store.GenerationChunk, expected string, next store.TypedIndexCustody) error {
+	return s.mutateTyped(ctx, c, func(_ context.Context, _ pgx.Tx, b typedBinding, a *store.TypedIndexAttemptRecord) error {
+		updated, err := a.WithCustody(b.TypedIndexWork, expected, next)
+		*a = updated
+		return err
+	})
+}
+
+func (s *Store) CompleteTypedIndexCheck(ctx context.Context, c store.GenerationChunk, bundle typedindex.Bundle) (typedindex.CheckedSummary, error) {
+	var summary typedindex.CheckedSummary
+	err := s.mutateTyped(ctx, c, func(ctx context.Context, _ pgx.Tx, b typedBinding, a *store.TypedIndexAttemptRecord) error {
+		proof, err := typedindex.CheckBundle(ctx, b.Admission, bundle)
+		if err != nil {
+			return err
+		}
+		summary = proof
+		if a.Stage == store.TypedChecked && a.Check != nil && *a.Check == proof {
+			return nil
+		}
+		if a.Stage != store.TypedValidation || a.Custody == nil || a.Custody.Revision != 2 {
+			return typedindex.Stale
+		}
+		a.Stage, a.Check = store.TypedChecked, &proof
+		a.States = [5]string{"complete", "complete", "complete", "complete", "not_requested"}
 		return nil
 	})
+	if err != nil {
+		return typedindex.CheckedSummary{}, err
+	}
+	return summary, nil
 }

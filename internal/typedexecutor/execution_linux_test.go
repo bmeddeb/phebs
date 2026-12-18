@@ -184,8 +184,12 @@ type wireFixture struct {
 
 func completeFixture(t *testing.T, endpoint, database string) (fixture, wireFixture) {
 	t.Helper()
+	return executionWithStore(t, openPreparationStore(t, endpoint, database))
+}
+func executionWithStore(t *testing.T, s executionFixtureStore) (fixture, wireFixture) {
+	t.Helper()
 	var w wireFixture
-	f := preparationFixture(t, endpoint, database, func(s *store.Surreal, repo, dir string) (typedindex.Profile, []byte, string) {
+	f := prepareWithStore(t, s, func(repo, dir string) (typedindex.Profile, []byte, string) {
 		if e := os.Remove(filepath.Join(dir, "data")); e != nil {
 			t.Fatal(e)
 		}
@@ -241,7 +245,7 @@ func completeFixture(t *testing.T, endpoint, database string) (fixture, wireFixt
 }
 func (w wireFixture) result(t *testing.T, f fixture, o typedsandbox.Options) []byte {
 	t.Helper()
-	work, e := f.s.BeginTypedIndex(t.Context(), f.chunk)
+	work, e := f.c.config.Store.BeginTypedIndex(t.Context(), f.chunk)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -742,34 +746,40 @@ func checkedFixture(t *testing.T, endpoint, database string, purpose typedindex.
 	if e = f.c.AfterSettlement(ctx, old.AttemptDigest); e != nil {
 		t.Fatal(e)
 	}
-	intent, e := f.s.GetTypedIndexIntent(ctx, f.chunk.Repository)
+	f.chunk = claimChecked(t, f.s, f.chunk.Repository, w.profile, purpose)
+	return f, w, old.Pointer
+}
+func claimChecked(t *testing.T, db executionFixtureStore, repo string, profile typedindex.Profile, purpose typedindex.Purpose) store.GenerationChunk {
+	t.Helper()
+	ctx := t.Context()
+	intent, e := db.GetTypedIndexIntent(ctx, repo)
 	if e != nil {
 		t.Fatal(e)
 	}
-	source, e := f.s.GetTypedSource(ctx, f.chunk.Repository)
+	source, e := db.GetTypedSource(ctx, repo)
 	if e != nil {
 		t.Fatal(e)
 	}
-	request := typedindex.NewManagedRequest(source, w.profile, uint64(intent.ProfileEpoch), intent.UniverseDigest, purpose)
-	if _, e = f.s.EnqueueTypedIndex(ctx, f.chunk.Repository, encode(t, request)); e != nil {
+	request := typedindex.NewManagedRequest(source, profile, uint64(intent.ProfileEpoch), intent.UniverseDigest, purpose)
+	if _, e = db.EnqueueTypedIndex(ctx, repo, encode(t, request)); e != nil {
 		t.Fatal(e)
 	}
-	spec, e := f.s.TypedIndexSchedule(ctx, f.chunk.Repository)
+	spec, e := db.TypedIndexSchedule(ctx, repo)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = f.s.EnqueueGenerationSchedule(ctx, spec); e != nil {
+	if _, e = db.EnqueueGenerationSchedule(ctx, spec); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = f.s.ExpandGenerationSchedule(ctx, spec.Repository, spec.Stage, spec.Generation); e != nil {
+	if _, e = db.ExpandGenerationSchedule(ctx, spec.Repository, spec.Stage, spec.Generation); e != nil {
 		t.Fatal(e)
 	}
-	chunk, e := f.s.ClaimGenerationChunk(ctx, store.GenerationResourceTypedIndex, "check")
+	chunk, e := db.ClaimGenerationChunk(ctx, store.GenerationResourceTypedIndex, "check")
 	if e != nil || chunk == nil {
 		t.Fatal(e)
 	}
-	f.chunk = *chunk
-	return f, w, old.Pointer
+	return *chunk
+
 }
 
 func TestTypedExecutorCheckedTurn(t *testing.T) {

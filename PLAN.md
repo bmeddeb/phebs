@@ -22752,3 +22752,34 @@ for the first service, none for the second and a missing-service error.
   reuse. Status reads join one repository to its intent and current
   attempt. This adds no startup or sync scan and starts no native process.
   Preflight grants no authority to execute a plan or publish an index.
+
+- **2026-12-18.** Schema 17 binds one immutable plan digest and canonical
+  execution request to each planning root. The scheduler keeps the root.
+  Seal the plan, change the desired digest and advance the attempt in one
+  transaction. Recheck the lease, source generation, profile epoch and
+  owner revision before each transition. Publish the new selection and
+  completed attempt together after comparing the previous pointer and its
+  exact owner. A failed replacement leaves the last valid selection usable.
+  Canary and dry-run results record checks without changing that selection.
+- **2026-12-18.** Keep one installation-wide growth reservation in a
+  partial unique index. Release requires exact attempt and settled lease
+  observations after the controller proves physical quiescence. An immutable
+  successor adds at most 8 KiB of request data per root and the current
+  envelope adds at most 4 KiB per repository. Startup checks six control
+  kinds in pages of 64 plus a sentinel, then checks disk ownership in both
+  directions. Each disposition reads at most 65 attempts. Each navigation
+  resolution reads intent and one joined current snapshot. Reopen local
+  artifacts under the existing workspace leases. No new native process,
+  polling loop or cache is required. Execution and startup use a narrower
+  store interface. Destructive collection still requires the complete
+  retention interface. Server selection remains separate.
+- **2026-12-18.** Scheduler mutations hold the generation token, chunk,
+  repository and intent locks through the final attempt update. No file
+  copy or native run holds these locks. The partial running-schedule index
+  bounds startup protection lookups to live workers and adds an index
+  update when a schedule starts or stops running. Retries recheck the same
+  bounded records. An interrupted plan cannot start a second native run.
+  Normal sync adds no scan. Navigation checks bounded request and owner
+  metadata on each open, with the existing cache keyed by owner and epoch.
+  The workspace and host budgets still bound the single growing attempt.
+  Retained workspaces continue to count against disk capacity.

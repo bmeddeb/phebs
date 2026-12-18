@@ -69,38 +69,52 @@ func (s *Surreal) SaveTypedIndexCustody(ctx context.Context, chunk GenerationChu
 	if err != nil {
 		return err
 	}
-	if x.attempt.Growth == nil {
-		return typedindex.Unprepared
+	attempt, err := x.attempt.WithCustody(x.work, expectedManifest, next)
+	if err != nil {
+		return err
 	}
-	if next.PlanningDigest != x.work.RootDigest || next.AttemptDigest != x.work.AttemptDigest {
-		return typedindex.Stale
+	if attempt.Custody == x.attempt.Custody {
+		x.vars["attempt_before"] = x.attemptRaw
+		return s.typedFence(ctx, typedSourceFenceSQL+typedIntentFenceSQL+typedChunkFenceSQL+`IF (SELECT body FROM $attempt WHERE request_root=$root LIMIT 1)[0].body != $attempt_before { THROW 'typed-stale'; };`, x.vars)
 	}
-	old := x.attempt.Custody
+	return s.typedSaveAttempt(ctx, x, attempt, "", 0)
+}
+
+// WithCustody enforces the same owner revision chain on both backends.
+func (a TypedIndexAttemptRecord) WithCustody(work TypedIndexWork, expectedManifest string, next TypedIndexCustody) (TypedIndexAttemptRecord, error) {
+	if !next.valid() || expectedManifest != "" && !validSHA256(expectedManifest) {
+		return a, typedindex.Invalid
+	}
+	if a.Growth == nil {
+		return a, typedindex.Unprepared
+	}
+	if next.PlanningDigest != work.RootDigest || next.AttemptDigest != work.AttemptDigest {
+		return a, typedindex.Stale
+	}
+	old := a.Custody
 	if old == nil {
-		if expectedManifest != "" || next.Revision != 1 || x.attempt.Stage != TypedPreflight {
-			return typedindex.Stale
+		if expectedManifest != "" || next.Revision != 1 || a.Stage != TypedPreflight {
+			return a, typedindex.Stale
 		}
 	} else {
 		if expectedManifest != old.ManifestDigest {
-			return typedindex.Stale
+			return a, typedindex.Stale
 		}
 		if next == *old {
-			x.vars["attempt_before"] = x.attemptRaw
-			return s.typedFence(ctx, typedSourceFenceSQL+typedIntentFenceSQL+typedChunkFenceSQL+`IF (SELECT body FROM $attempt WHERE request_root=$root LIMIT 1)[0].body != $attempt_before { THROW 'typed-stale'; };`, x.vars)
+			return a, nil
 		}
 		if next.Revision != old.Revision+1 || next.ManifestDigest == old.ManifestDigest || next.DirectoryDevice != old.DirectoryDevice || next.DirectoryInode != old.DirectoryInode || old.Revision >= 2 && next.InputReceiptDigest != old.InputReceiptDigest {
-			return typedindex.Stale
+			return a, typedindex.Stale
 		}
 	}
-	if next.Revision <= 2 && x.attempt.Stage != TypedPreflight {
-		return typedindex.Stale
+	if next.Revision <= 2 && a.Stage != TypedPreflight {
+		return a, typedindex.Stale
 	}
-	if next.Revision == 3 && (x.attempt.Stage != TypedValidation || x.work.Admission.Request().Action != typedindex.Execute || next.PublicationRequestDigest != x.work.Admission.Digest() || next.PublicationPlanDigest != x.work.PlanDigest) {
-		return typedindex.Stale
+	if next.Revision == 3 && (a.Stage != TypedValidation || work.Admission.Request().Action != typedindex.Execute || next.PublicationRequestDigest != work.Admission.Digest() || next.PublicationPlanDigest != work.PlanDigest) {
+		return a, typedindex.Stale
 	}
-	attempt := x.attempt
-	attempt.Custody = &next
-	return s.typedSaveAttempt(ctx, x, attempt, "", 0)
+	a.Custody = &next
+	return a, nil
 }
 
 // The private current envelope adds a direct completed-attempt reference while

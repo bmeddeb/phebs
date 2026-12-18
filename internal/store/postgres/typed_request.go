@@ -42,26 +42,6 @@ type typedRoot struct {
 	Body  []byte
 }
 
-func (r typedRoot) admit(ctx context.Context, a typedAuthority) (typedindex.Admission, error) {
-	if a.intent.Canceled || a.intent.RestoreRequired || a.intent.Desired == "" {
-		return typedindex.Admission{}, typedindex.Canceled
-	}
-	if r.Root != a.intent.Desired || r.Epoch != a.epoch {
-		return typedindex.Admission{}, typedindex.Stale
-	}
-	if _, err := store.DecodeTypedPlanningRequest(a.source.Repository, r.Root, string(r.Body), r.Epoch); err != nil {
-		return typedindex.Admission{}, err
-	}
-	admission, _, err := a.intent.AdmitPlanningRequest(ctx, a.source, a.profile, r.Body)
-	if err != nil {
-		return typedindex.Admission{}, err
-	}
-	if admission.Digest() != r.Root {
-		return typedindex.Admission{}, typedindex.Stale
-	}
-	return admission, nil
-}
-
 // The caller holds the repo lock across the bounded census and insert. A
 // replay at capacity succeeds only if the exact request is still desired.
 func admitTypedRoot(ctx context.Context, tx pgx.Tx, a typedAuthority, root, canonical string) (bool, error) {
@@ -96,7 +76,11 @@ func admitTypedRoot(ctx context.Context, tx pgx.Tx, a typedAuthority, root, cano
 		if a.intent.Canceled {
 			return false, typedindex.Canceled
 		}
-		if a.intent.Desired != root {
+		binding, err := readDesired(ctx, tx, a)
+		if err != nil {
+			return false, err
+		}
+		if binding.RootDigest != root {
 			return false, typedindex.Stale
 		}
 		return false, nil
@@ -157,8 +141,6 @@ func (s *Store) EnqueueTypedIndex(ctx context.Context, repo string, raw []byte) 
 	return s.GetTypedIndexStatus(ctx, repo)
 }
 
-const typedRootSQL = `SELECT root,source_epoch,body FROM phebs.typed_index_request WHERE repo=$1 AND root=$2`
-
 func (s *Store) TypedIndexSchedule(ctx context.Context, repo string) (store.GenerationScheduleSpec, error) {
 	r, err := s.readTypedRepo(ctx, repo, true)
 	if err != nil {
@@ -181,41 +163,53 @@ func (s *Store) TypedIndexSchedule(ctx context.Context, repo string) (store.Gene
 	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
 		return store.GenerationScheduleSpec{}, err
 	}
-	roots, err := readRows(ctx, s, errRepository, typedRootSQL, pgx.RowToStructByPos[typedRoot], repo, intent.Desired)
+	roots, err := readRows(ctx, s, errRepository, typedRootSQL, pgx.RowToStructByPos[typedPlanRow], repo, intent.Desired)
 	if err != nil {
 		return store.GenerationScheduleSpec{}, err
 	}
 	if len(roots) != 1 {
 		return store.GenerationScheduleSpec{}, typedindex.Invalid
 	}
-	if _, err := roots[0].admit(ctx, typedAuthority{source: source, epoch: r.Epoch, intent: intent, profile: profile}); err != nil {
+	binding, err := roots[0].bind(ctx, typedAuthority{source: source, epoch: r.Epoch, intent: intent, profile: profile})
+	if err != nil {
 		return store.GenerationScheduleSpec{}, err
 	}
-	return store.TypedIndexScheduleSpec(repo, intent.Desired), nil
+	if binding.Admission.Digest() != intent.Desired {
+		return store.GenerationScheduleSpec{}, typedindex.Stale
+	}
+	return store.TypedIndexScheduleSpec(repo, binding.RootDigest), nil
 }
 
 // Lock in the scheduler's order (generation_repo, then repo) before calling.
 // Re-admit the persisted request under the source and operator epoch locks.
-func lockedTypedRoot(ctx context.Context, tx pgx.Tx, repo string) (typedindex.Admission, error) {
+func lockedTypedRoot(ctx context.Context, tx pgx.Tx, repo string) (typedBinding, error) {
 	a, err := lockTypedAuthority(ctx, tx, repo)
 	if err != nil {
-		return typedindex.Admission{}, err
+		return typedBinding{}, err
 	}
+	return readDesired(ctx, tx, a)
+}
+func readDesired(ctx context.Context, tx pgx.Tx, a typedAuthority) (typedBinding, error) {
+	repo := a.source.Repository
 	if a.intent.Canceled || a.intent.RestoreRequired || a.intent.Desired == "" {
-		return typedindex.Admission{}, typedindex.Canceled
+		return typedBinding{}, typedindex.Canceled
 	}
 	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
-		return typedindex.Admission{}, err
+		return typedBinding{}, err
 	}
-	var r typedRoot
-	err = tx.QueryRow(ctx, typedRootSQL, repo, a.intent.Desired).Scan(&r.Root, &r.Epoch, &r.Body)
+	var r typedPlanRow
+	err := tx.QueryRow(ctx, typedRootSQL, repo, a.intent.Desired).Scan(&r.Root, &r.Epoch, &r.Body, &r.Plan, &r.Successor, &r.Execution)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return typedindex.Admission{}, typedindex.Invalid
+		return typedBinding{}, typedindex.Invalid
 	}
 	if err != nil {
-		return typedindex.Admission{}, failure(ctx, errRepository)
+		return typedBinding{}, failure(ctx, errRepository)
 	}
-	return r.admit(ctx, a)
+	b, err := r.bind(ctx, a)
+	if err == nil && b.Admission.Digest() != a.intent.Desired {
+		return typedBinding{}, typedindex.Stale
+	}
+	return b, err
 }
 
 func (s *Store) GetTypedIndexStatus(ctx context.Context, repo string) (store.TypedIndexStatus, error) {
@@ -246,11 +240,13 @@ func (s *Store) GetTypedIndexStatus(ctx context.Context, repo string) (store.Typ
 		return out, store.ErrNotFound
 	}
 	r := rows[0]
-	if _, err := store.TypedSourceForRepo(repo, r.Incarnation, r.Head, r.Epoch); err != nil {
+	source, err := store.TypedSourceForRepo(repo, r.Incarnation, r.Head, r.Epoch)
+	if err != nil {
 		return out, err
 	}
+	var intent store.TypedIndexIntent
 	if r.Intent != nil {
-		intent, _, err := store.DecodeTypedIndexIntent(ctx, repo, string(r.Intent))
+		intent, _, err = store.DecodeTypedIndexIntent(ctx, repo, string(r.Intent))
 		if err != nil {
 			return out, err
 		}
@@ -263,7 +259,32 @@ func (s *Store) GetTypedIndexStatus(ctx context.Context, repo string) (store.Typ
 		}
 		if a.Request == out.Desired {
 			out.Stage, out.States, out.Reason = a.Stage, a.States, a.Reason
+			if a.Check != nil {
+				proof, err := s.InspectTypedIndexAttempt(ctx, r.Attempt)
+				if err != nil {
+					return out, err
+				}
+				if proof.Check == nil || *proof.Check != *a.Check {
+					return out, typedindex.Stale
+				}
+				if proof.SourceEpoch != r.Epoch || proof.Parent.Source != source || proof.Parent.ProfileEpoch != uint64(intent.ProfileEpoch) || proof.Parent.ProfileDigest != intent.ProfileDigest || proof.Parent.UniverseDigest != intent.UniverseDigest || intent.RestoreRequired {
+					out.Stale = true
+					out.Stage = ""
+					out.States = [5]string{}
+				} else {
+					out.Check = a.Check
+				}
+			}
 		}
+	}
+	current, err := s.ResolveTypedIndexCurrent(ctx, repo)
+	switch {
+	case err == nil:
+		out.Current = &current
+	case errors.Is(err, typedindex.Stale):
+		out.Stale = true
+	case !errors.Is(err, store.ErrNotFound) && !errors.Is(err, typedindex.Disabled):
+		return out, err
 	}
 	return out, nil
 }

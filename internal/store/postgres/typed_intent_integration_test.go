@@ -62,6 +62,12 @@ func TestPostgresTypedIntent(t *testing.T) {
 		if db, err := openPool(t.Context(), cfg); db != nil || !errors.Is(err, errSchema) {
 			t.Fatal("opened before typed request migration")
 		}
+		if err := migrate(t.Context(), cfg, migrations[:16]); err != nil {
+			t.Fatal(err)
+		}
+		if db, err := openPool(t.Context(), cfg); db != nil || !errors.Is(err, errSchema) {
+			t.Fatal("opened before typed execution migration")
+		}
 		if err := Migrate(t.Context(), cfg); err != nil {
 			t.Fatal(err)
 		}
