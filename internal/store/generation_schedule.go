@@ -45,9 +45,11 @@ const (
 const GenerationScheduleSettlementStoreReadAttempts uint64 = 1
 
 var (
-	ErrGenerationStale     = errors.New("generation schedule is stale")
-	ErrGenerationLeaseLost = errors.New("generation chunk lease lost")
-	ErrGenerationExhausted = errors.New("generation chunk attempts exhausted")
+	// ErrGenerationUnsupportedStage means this stage needs a separate admission path.
+	ErrGenerationUnsupportedStage = errors.New("generation stage requires plan admission")
+	ErrGenerationStale            = errors.New("generation schedule is stale")
+	ErrGenerationLeaseLost        = errors.New("generation chunk lease lost")
+	ErrGenerationExhausted        = errors.New("generation chunk attempts exhausted")
 	// ErrGenerationScheduleFailed is terminal for a settlement barrier: the
 	// exact schedule settled, but at least one chunk exhausted its attempts.
 	ErrGenerationScheduleFailed = errors.New("generation schedule settled with failures")

@@ -1,4 +1,4 @@
-// Package postgres implements the integration-only PostgreSQL store bootstrap.
+// Package postgres implements the experimental PostgreSQL store bootstrap.
 package postgres
 
 import (
@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/config"
@@ -113,10 +114,11 @@ func checkSession(ctx context.Context, conn *pgx.Conn, role string) error {
 // Store owns only runtime connections. Migration credentials are never needed
 // to open or reconnect a runtime pool.
 type Store struct {
-	pool   *pgxpool.Pool
-	owner  *ownership
-	once   sync.Once
-	closed chan struct{}
+	pool               *pgxpool.Pool
+	failedTransactions atomic.Uint64
+	owner              *ownership
+	once               sync.Once
+	closed             chan struct{}
 }
 
 func openPool(ctx context.Context, s config.Storage) (*Store, error) {

@@ -13,7 +13,7 @@ import (
 
 type counter struct{}
 
-var queries, pings, rows atomic.Uint64
+var queries, pings, idlePings, rows atomic.Uint64
 
 type returnsRows struct{}
 type observeAtomLock struct{}
@@ -47,7 +47,18 @@ func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQue
 // IntegrationRows counts result rows including owner checks, excluding bare DML counts.
 func IntegrationRows() uint64            { return rows.Load() }
 func integrationTracer() pgx.QueryTracer { return counter{} }
-func observePing()                       { pings.Add(1) }
+func observePing(idle bool) {
+	if idle {
+		idlePings.Add(1)
+	} else {
+		pings.Add(1)
+	}
+}
+
+// IntegrationChecks separates the periodic observer from demand-driven checks.
+func IntegrationChecks() (uint64, uint64, uint64) {
+	return queries.Load(), pings.Load(), idlePings.Load()
+}
 
 // IntegrationQueries separates pgx query attempts from owner checks.
-func IntegrationQueries() (uint64, uint64) { return queries.Load(), pings.Load() }
+func IntegrationQueries() (uint64, uint64) { return queries.Load(), pings.Load() + idlePings.Load() }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -100,6 +101,10 @@ func openLocal(ctx context.Context, dataDir, configSHA256 string, memory bool) (
 	owner, err := claimLocalRuntimeOwner(dataDir)
 	if err != nil {
 		return nil, err
+	}
+	if _, err := os.Lstat(filepath.Join(dataDir, ".phebs-postgres-id")); !errors.Is(err, os.ErrNotExist) {
+		owner.release()
+		return nil, errors.New("local store cannot open a postgresql data directory")
 	}
 	var runtime LocalRuntime
 	var engine *localEngine
@@ -2034,6 +2039,15 @@ func (s *Surreal) Close(ctx context.Context) error {
 		s.stop()
 	}
 	return err
+}
+
+// Probe exercises the live connection without accessing user data.
+func (s *Surreal) Probe(ctx context.Context) error {
+	rows, err := storeQuery[bool](ctx, s.accounting, s.db, "RETURN true", nil, storeRead())
+	if err != nil || rows == nil || len(*rows) != 1 || !(*rows)[0].Result {
+		return errors.New("local store unavailable")
+	}
+	return nil
 }
 
 // --- repos ---

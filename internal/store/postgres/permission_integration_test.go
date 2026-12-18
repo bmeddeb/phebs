@@ -182,6 +182,19 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 
 	// End ownership after the driver receives a matching row, before the
 	// caller can use it. No timing or external server restart is needed.
+	admitted, err := db.Admit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(admitted)
+	cancel()
+	if _, err := db.AuthStats(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled authentication: %v", err)
+	}
+	admitted, err = db.Admit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	config := db.pool.Config()
 	config.ConnConfig.Tracer = loseGrantOwner{db.owner.cancel}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
@@ -190,8 +203,11 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 	}
 	db.pool.Close()
 	db.pool = pool
-	if names, err := db.ListPermittedRepos(ctx, narrow); !errors.Is(err, ErrOwnerLost) || names != nil {
+	if names, err := db.ListPermittedRepos(admitted, narrow); !errors.Is(err, ErrOwnerLost) || names != nil {
 		t.Fatalf("grant read after owner loss = %v, %v", names, err)
+	}
+	if _, err := db.AuthStats(admitted); !errors.Is(err, ErrOwnerLost) {
+		t.Fatalf("authentication after owner loss: %v", err)
 	}
 }
 

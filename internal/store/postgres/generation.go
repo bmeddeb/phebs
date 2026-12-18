@@ -136,10 +136,6 @@ func (s *Store) EnqueueGenerationSchedule(ctx context.Context, spec store.Genera
 	if err != nil {
 		return nil, err
 	}
-	// Service stages require admission through their serial plan.
-	if spec.Stage == store.ServiceStateV3ReconcileStage || spec.Stage == store.ServiceStateV3ActivateStage {
-		return nil, store.ErrGenerationStale
-	}
 	if err := readaccounting.Charge(ctx, readaccounting.StoreWriteAttempt, 1); err != nil {
 		return nil, err
 	}
@@ -149,7 +145,16 @@ func (s *Store) EnqueueGenerationSchedule(ctx context.Context, spec store.Genera
 	var result *store.GenerationSchedule
 	err = s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		result, err = enqueueScheduleTx(ctx, tx, spec, digest)
+		// The serial plan owns creation. A generic dispatch may only replay
+		// the active schedule. Never hide missing admission as replacement.
+		switch spec.Stage {
+		case store.ServiceStateV3ReconcileStage:
+			result, err = replayServiceSchedule(ctx, tx, spec, digest, reconcilePhase)
+		case store.ServiceStateV3ActivateStage:
+			result, err = replayServiceSchedule(ctx, tx, spec, digest, activatePhase)
+		default:
+			result, err = enqueueScheduleTx(ctx, tx, spec, digest)
+		}
 		return err
 	})
 	if err != nil {

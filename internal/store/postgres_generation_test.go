@@ -64,6 +64,13 @@ func TestPostgresGenerationContract(t *testing.T) {
 		db := open()
 		defer func() { requireGeneration(t, db.Close(context.Background())) }()
 		before := rows()
+		q, checks, idle := postgres.IntegrationChecks()
+		started := time.Now()
+		reset := func() {
+			before = rows()
+			q, checks, idle = postgres.IntegrationChecks()
+			started = time.Now()
+		}
 		measure := func(name string, maxRows uint64) {
 			t.Helper()
 			after := rows()
@@ -72,7 +79,11 @@ func TestPostgresGenerationContract(t *testing.T) {
 			if n > maxRows {
 				t.Fatalf("%s returned %d rows, max %d", name, n, maxRows)
 			}
-			before = after
+			if _, pg := db.(*postgres.Store); pg {
+				sql, owner, background := postgres.IntegrationChecks()
+				t.Logf("scheduler %s sql=%d owner=%d idle=%d duration=%s", name, sql-q, owner-checks, background-idle, time.Since(started))
+			}
+			reset()
 		}
 		spec := scheduleSpec("contract", 1)
 		class := spec.ResourceClass
@@ -93,7 +104,7 @@ func TestPostgresGenerationContract(t *testing.T) {
 		measure("expand", 3)
 		claim := func(offset int64, attempt int) store.GenerationChunk {
 			t.Helper()
-			before = rows()
+			reset()
 			c, err := db.ClaimGenerationChunk(ctx, class, "worker")
 			requireGeneration(t, err)
 			id, err := store.GenerationChunkIdentity(g.Digest, offset, attempt)
@@ -154,7 +165,7 @@ func TestPostgresGenerationContract(t *testing.T) {
 			t.Helper()
 			time.Sleep(1100 * time.Millisecond)
 			hits, requeues := 0, 0
-			before = rows()
+			reset()
 			n, err := db.ReapStaleGenerationChunksObserved(ctx, class, time.Millisecond, func(ctx context.Context, tr store.GenerationStaleLeaseTransition) error {
 				if tr.ChunkIdentity != lost.Identity {
 					t.Fatal("wrong reap candidate")
@@ -191,7 +202,7 @@ func TestPostgresGenerationContract(t *testing.T) {
 			t.Fatal("defer consumed attempt")
 		}
 		requireGeneration(t, db.CompleteGenerationChunk(ctx, resumed))
-		before = rows()
+		reset()
 		settled, err := db.GetGenerationScheduleForArchiveTail(ctx, spec.Repository, spec.Stage)
 		requireGeneration(t, err)
 		measure("current", 2)
@@ -254,7 +265,7 @@ func TestPostgresGenerationContract(t *testing.T) {
 		live := scheduleSpec("contract", 132)
 		_, err = db.EnqueueGenerationSchedule(ctx, live)
 		requireGeneration(t, err)
-		before = rows()
+		reset()
 		point, err := db.GetGenerationScheduleForArchiveTail(ctx, live.Repository, live.Stage)
 		requireGeneration(t, err)
 		measure("archive current", 2)

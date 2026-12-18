@@ -37,6 +37,8 @@ type Options struct {
 	Now        func() time.Time
 	// Owners makes the exact-mode expiration loop parkable and joinable.
 	Owners *dispatchadmission.Owners
+	// JoinCleanup lets the server wait for its expiration loop before closing storage.
+	JoinCleanup bool
 	// ArgonConcurrency bounds memory-hard password work. Zero selects the
 	// production default of four concurrent hashes.
 	ArgonConcurrency int
@@ -167,7 +169,7 @@ func New(ctx context.Context, options Options) (*Service, error) {
 		return nil, fmt.Errorf("auth: clean expired sessions: %w", err)
 	}
 	s.owners = options.Owners
-	if s.owners != nil {
+	if s.owners != nil || options.JoinCleanup {
 		s.cleanupDone = make(chan struct{})
 		go func() {
 			defer close(s.cleanupDone)
@@ -329,8 +331,7 @@ func (s *Service) expireSessions(ctx context.Context) bool {
 	return true
 }
 
-// WaitCleanup joins the exact-mode expiration loop after its owning context is
-// canceled. It neither cancels requests nor changes ordinary auth lifecycle.
+// WaitCleanup joins a tracked expiration loop after its owning context is canceled.
 func (s *Service) WaitCleanup() {
 	if s != nil && s.cleanupDone != nil {
 		<-s.cleanupDone

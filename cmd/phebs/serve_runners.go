@@ -61,17 +61,12 @@ func newServeAuth(d *serveDeps) error {
 	auditRecord := auth.AuditRecorder(st)
 	d.auditRecord = auditRecord
 
-	authService, err := auth.New(ctx, auth.Options{Config: cfg.Auth, Store: st, Audit: auditRecord, Owners: owners})
+	authService, err := auth.New(ctx, auth.Options{Config: cfg.Auth, Store: st, Audit: auditRecord, Owners: owners, JoinCleanup: true})
 	if err != nil {
 		return err
 	}
 	d.authService = authService
-	if owners != nil {
-		d.deferFunc(func(*error) {
-			d.cancel()
-			authService.WaitCleanup()
-		})
-	}
+	d.deferFunc(func(*error) { d.cancel(); authService.WaitCleanup() })
 	// T10.1/T10.2 retention sweep: boot, then twice a day
 	auditRetention, usageRetention := cfg.Audit.RetentionFor(), cfg.Analytics.RetentionFor()
 	if auditRetention > 0 || usageRetention > 0 {

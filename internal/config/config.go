@@ -26,6 +26,7 @@ import (
 )
 
 type Config struct {
+	Storage      Storage      `yaml:"storage,omitempty"`
 	Server       Server       `yaml:"server"`
 	Auth         Auth         `yaml:"auth"`
 	Sync         Sync         `yaml:"sync"`
@@ -644,6 +645,17 @@ func parse(data []byte, expandSecrets, literal bool) (*Config, error) {
 	var doc yaml.Node
 	// cannot fail: the strict decode above already parsed the same bytes
 	_ = yaml.Unmarshal(data, &doc)
+	if hasTopLevelKey(&doc, "storage") || cfg.Storage != (Storage{}) {
+		if cfg.Storage.Backend == "" {
+			return nil, errors.New("storage requires an explicit backend")
+		}
+		if literal && cfg.Storage.Backend == "postgresql" {
+			return nil, errors.New("literal launch does not support experimental postgresql")
+		}
+		if err := cfg.Storage.validateServer(); err != nil {
+			return nil, err
+		}
+	}
 	if literal {
 		if err := literalConfigScalars(&doc); err != nil {
 			return nil, err

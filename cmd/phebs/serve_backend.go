@@ -19,6 +19,7 @@ var _ serveStore = (*postgres.Store)(nil)
 // continue to take their own smaller interfaces.
 type serveStore interface {
 	store.Store
+	Probe(context.Context) error
 	store.JobHistoryStore
 
 	store.AuthStore

@@ -325,11 +325,16 @@ func checkGenerationAdmission(t *testing.T, db *Store, spec store.GenerationSche
 		gated := other
 		gated.Stage = stage
 		gated.RepositoryTokens = 1
+		want := store.ErrGenerationUnsupportedStage
 		if stage == store.TypedIndexScheduleStage {
+			want = store.ErrGenerationStale
 			gated.ResourceClass = store.GenerationResourceTypedIndex
 		}
-		if _, err := db.EnqueueGenerationSchedule(ctx, gated); !errors.Is(err, store.ErrGenerationStale) {
+		if _, err := db.EnqueueGenerationSchedule(ctx, gated); !errors.Is(err, want) {
 			t.Fatalf("unfenced stage %s: %v", stage, err)
+		}
+		if _, err := db.GetGenerationSchedule(ctx, gated.Repository, stage); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("refusal left work for %s: %v", stage, err)
 		}
 	}
 }

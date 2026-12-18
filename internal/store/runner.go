@@ -122,6 +122,9 @@ func (r *Runner) Run(ctx context.Context) {
 				turn.End()
 				break // drained, canceled, or store error; next poll retries
 			}
+			if job.ClaimedAt != nil && !job.CreatedAt.IsZero() && !job.ClaimedAt.Before(job.CreatedAt) {
+				jobQueueDelay.Observe(job.ClaimedAt.Sub(job.CreatedAt).Seconds())
+			}
 			r.emitLifecycle("claimed", *job, 0, "claimed", nil)
 			deferredUntil := r.execute(ctx, *job)
 			if !deferredUntil.IsZero() && dependencyDrainDeadline.IsZero() {

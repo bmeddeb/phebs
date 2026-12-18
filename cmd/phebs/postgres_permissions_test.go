@@ -306,7 +306,22 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 			t.Cleanup(svc.WaitCleanup)
 			admin, err := db.GetUserByEmail(ctx, "admin@example.com")
 			requireACL(t, err)
-			server := httptest.NewServer(newHTTPHandler(svc, apiHandler, mcpHandler, http.NotFoundHandler(), http.NotFoundHandler(), config.Server{}))
+			handler := newHTTPHandler(svc, apiHandler, mcpHandler, http.NotFoundHandler(), http.NotFoundHandler(), config.Server{})
+			var baseline *httptest.Server
+			if pg, ok := db.(*postgres.Store); ok {
+				original := handler
+				baseline = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if err := pg.Probe(r.Context()); err != nil {
+						w.WriteHeader(503)
+						return
+					}
+					original.ServeHTTP(w, r)
+				}))
+				t.Cleanup(baseline.Close)
+				deps := &serveDeps{ctx: ctx, cfg: &config.Config{}, st: pg}
+				handler = deps.admitStoreRequests(handler)
+			}
+			server := httptest.NewServer(handler)
 			t.Cleanup(server.Close)
 			user := func(name string) permissionClient {
 				email := name + "@example.com"
@@ -316,6 +331,10 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 				return loginPermissionClient(t, server.URL, email)
 			}
 			alice, bob := user("alice"), user("bob")
+			if baseline != nil {
+				browser, _, _ := loginWithKey(t, server.URL, "admin@example.com")
+				measureAdmission(t, baseline.URL, server.URL, alice, browser)
+			}
 			alice.search(t, alpha, "alphaOnly")
 			bob.search(t, beta, "betaOnly")
 			alice.navigate(t, alpha, "alphaOnly", true)
@@ -341,5 +360,29 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 				t.Fatal("recreated repo inherited grants")
 			}
 		})
+	}
+}
+
+// The cookie jar is shared across loopback ports. Reauthenticate with an
+// existing session so both paths rotate a token and persist a fresh session.
+func measureAdmission(t *testing.T, baseline, admitted string, alice permissionClient, admin *http.Client) {
+	t.Helper()
+	for _, profile := range []struct{ name, base string }{{"separate", baseline}, {"shared", admitted}} {
+		measure := func(label string, client *http.Client, renew bool) {
+			t.Helper()
+			q, p, i := postgres.IntegrationChecks()
+			start := time.Now()
+			if renew {
+				assertStatus(t, client, "POST", profile.base+"/api/auth/login", `{"email":"alice@example.com","password":"integration-password"}`, http.Header{"Content-Type": {"application/json"}}, 200, "csrf_token")
+			} else {
+				assertStatus(t, client, "GET", profile.base+"/api/repos", "", nil, 200, "example.com/alpha")
+			}
+			a, b, c := postgres.IntegrationChecks()
+			t.Logf("admission %s %s sql=%d owner=%d idle=%d duration=%s", profile.name, label, a-q, b-p, c-i, time.Since(start))
+		}
+		measure("renew", alice.browser, true)
+		measure("unchanged", alice.browser, false)
+		measure("named", alice.key, false)
+		measure("admin", admin, false)
 	}
 }

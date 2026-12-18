@@ -45,6 +45,11 @@ func Open(ctx context.Context, s config.Storage, dir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Never open a new database over the artifacts of a local installation.
+	if _, err := os.Lstat(filepath.Join(dir, "db")); !errors.Is(err, os.ErrNotExist) {
+		release()
+		return nil, ErrIdentity
+	}
 	db, err := openPool(ctx, s)
 	if err != nil {
 		release()
@@ -175,7 +180,7 @@ func (o *ownership) watch(conn *pgx.Conn) {
 		case <-ticker.C:
 		}
 		ctx, cancel := context.WithTimeout(o.ctx, 2*time.Second)
-		observePing()
+		observePing(ack == nil)
 		err := conn.Ping(ctx)
 		cancel()
 		if err != nil {
@@ -239,6 +244,10 @@ func (s *Store) write(ctx context.Context, fn func(context.Context, pgx.Tx) erro
 	})
 	if err == nil {
 		return nil
+	}
+	// Empty queue polls intentionally roll back without changing anything.
+	if !errors.Is(callbackErr, store.ErrNotFound) {
+		s.failedTransactions.Add(1)
 	}
 	if s.owner.ctx.Err() != nil {
 		return ErrOwnerLost

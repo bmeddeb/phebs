@@ -5041,6 +5041,62 @@ emitted citations rather than corpus completeness. The walkthrough adds no
 evidence pack, relationship/runtime-use claim, extraction accuracy, supported
 scale, migration/decommission conclusion, or release authority.
 
+### Experimental PostgreSQL server
+
+Omitting `storage` keeps supervised SurrealDB. An explicit
+`storage.backend: surrealdb` also selects it. Use PostgreSQL 18 only on a
+dedicated experimental installation. There is one writer process. The
+database and local data directory form a pair. Keep the directory for
+indexes, manifests, workspaces and the installation marker across restarts.
+Start with an empty directory. Changing the backend is a restart operation
+and does not convert data. Do not remove a marker to bypass a mismatch.
+
+1. Provision two ordinary login roles, `phebs_migrator` and `phebs_runtime`.
+   Give both CONNECT on the dedicated database. The migrator owns schema
+   `phebs`. Grant the runtime role USAGE on that schema. Neither role should
+   have CREATE on the database or public schema, elevated server privileges,
+   or access to server files. See the grants in
+   [the integration setup](../../scripts/test-postgres.sh).
+2. Copy the storage block from [the example](../config.example.yaml) into
+   separate mode 0600 migration and server configurations. Set
+   `storage.backend: postgresql`. For TCP use one host, a trusted PEM
+   `root_ca_file` with an absolute path and a `password_env` naming the
+   appropriate role's environment variable. Use SCRAM authentication and a
+   server certificate valid for that host. Keep the migration secret out of
+   the server environment. For local peer authentication set `host` to an
+   absolute private socket directory (0700), configure the role mapping and
+   omit both TLS fields. Supply a port, database and `max_conns` from 1 to
+   64. Reserve one more connection for the runtime owner.
+3. Stop the server. Run `phebs migrate-postgres -config migrate.yaml` to
+   initialize or upgrade to schema 19. Then run
+   `phebs serve -config server.yaml` with the runtime configuration.
+   Startup checks the schema and installation before taking traffic.
+   It never migrates or switches to another database after a failure.
+
+Probe `GET /readyz` for an empty 200. The existing `GET /api/health`
+success response stays unchanged. PostgreSQL checks the owner and reads
+the installation epoch through the worker pool with a one-second budget
+on each request. During a transient failure new requests, including MCP,
+receive 503. Retry after the database recovers. A lost owner session or
+replaced epoch stops the process with an error. Have the supervisor restart
+it with backoff after connectivity returns. Restart with the same pair to
+recover interrupted publications and leases. SIGTERM stops admission and
+drains workers before releasing ownership.
+
+Read authenticated `GET /metrics` for `phebs_storage_info` and
+`phebs_job_queue_delay_seconds` (age at claim, including retries).
+Compare `phebs_postgres_pool_acquired` to `phebs_postgres_pool_limit`.
+Rising `phebs_postgres_pool_wait_seconds_total` and
+`phebs_postgres_pool_canceled_total` indicate contention or timeouts.
+`phebs_postgres_failed_transactions_total` counts unsuccessful runtime
+write transactions excluding ordinary empty polls. Scrapes use the same
+admission gate, so monitor 503 responses independently during outages.
+
+The existing backup and restore commands and exact accounting launches
+reject this profile. Cross-engine transfer and release qualification are
+separate work. Run `make ci-postgres` to exercise both server profiles,
+owner loss, restart and blocked database requests in disposable fixtures.
+
 ### Candidate and resolver recovery
 
 A publication marker keeps candidate or resolver files unavailable until
@@ -5050,8 +5106,7 @@ shutdown, recovery can reuse its revision. A damaged resolver manifest
 requires a forced replacement for that repository.
 
 The [PostgreSQL recovery tests](../../PLAN.md#phebs-87-candidate-manifests-and-resolver-catalogs)
-run on a disposable cluster through `make ci-postgres`. Server storage
-selection is unchanged.
+run on a disposable cluster through `make ci-postgres`.
 
 ### Evidence replay after an interruption
 
@@ -5131,8 +5186,7 @@ database transactions, workspace custody, startup checks and settlement.
 Keep the workspace with its database. A held growth reservation survives
 cancellation and requires verified cleanup before release.
 
-PostgreSQL server selection and automatic collection remain disabled.
-The default server backend is unchanged.
+The experimental server uses the same typed workspace retention policy.
 
 ### PostgreSQL proof bundles
 
@@ -5144,8 +5198,7 @@ Disabling expiry leaves the access check in place.
 An expiry sweep removes at most one eligible bundle and only its own pins.
 The separate evidence sweep decides when an unpinned run can be reclaimed.
 Run `make ci-postgres` to check restart, permission revocation, transaction
-rollback, shared pins and a refresh racing expiry. These tests do not
-enable automatic PostgreSQL retention in the server.
+rollback, shared pins and a refresh racing expiry.
 
 ### PostgreSQL service recovery checks
 
@@ -5154,8 +5207,7 @@ beyond the selected V2 catalog. Recovery rebuilds the V3 candidate
 from the selected publication and leaves the selection unchanged.
 The fixture also interrupts a V3 activation and checks its identity
 after reclaiming the work and retiring the schedule pointer. These
-checks run in disposable databases. The server still starts with
-the supervised SurrealDB profile.
+checks run in disposable databases on both profiles.
 
 ### PostgreSQL retention and restart
 
@@ -5182,9 +5234,8 @@ bundles and their pins indefinitely. Evidence maintenance remains independent.
 
 ### Generation scheduler boundary
 
-The PostgreSQL scheduler is available in the local integration fixture
-through `make ci-postgres`. It uses a disposable database. SurrealDB remains
-the server default. No operator configuration changes are required. The
+Both backends run the generation scheduler. Use `make ci-postgres` to
+exercise the PostgreSQL path on a disposable database. The
 [scheduler comparison](../../PLAN.md#phebs-86-generation-scheduling-and-recovery)
 covers restart between pages, lease recovery and lost commit responses.
 

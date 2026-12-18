@@ -6,6 +6,10 @@ import (
 )
 
 var (
+	jobQueueDelay = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name: "phebs_job_queue_delay_seconds", Help: "Age at job claim, including any scheduled deferral and retry time.",
+		Buckets: prometheus.ExponentialBuckets(0.01, 4, 11),
+	})
 	jobsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "phebs_jobs_total",
 		Help: "Job executions by final disposition (done, failed, requeued, reaped).",

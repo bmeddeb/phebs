@@ -19,6 +19,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/observationpublication"
 	"github.com/bmeddeb/phebs/internal/recovery"
 	"github.com/bmeddeb/phebs/internal/relationshippublication"
+	"github.com/bmeddeb/phebs/internal/store/postgres"
 )
 
 // newServeExactScaffolding wires the exact-report and exact-read failure
@@ -102,6 +103,14 @@ func openServeStore(d *serveDeps) error {
 			log.Printf("WARNING: %s", code)
 		},
 		func() (serveStore, error) {
+			selected, err := cfg.Storage.ResolveServer()
+			if err != nil {
+				return nil, err
+			}
+			if selected.Backend == "postgresql" {
+				log.Print("WARNING: experimental PostgreSQL storage selected")
+				return postgres.Open(d.ctx, selected, cfg.Server.DataDir)
+			}
 			bounded := d.semanticLaunch != nil && d.semanticLaunch.request.LogicalStoreWork != ""
 			return openLocalServeStore(d.ctx, cfg.Server.DataDir, recovery.ConfigDigest(d.rawConfig), bounded)
 		},
@@ -112,6 +121,13 @@ func openServeStore(d *serveDeps) error {
 	reportT4013Startup("store_opened")
 	d.st = st
 	d.deferFunc(func(retErr *error) {
+		if pg, ok := st.(*postgres.Store); ok {
+			select {
+			case <-pg.Done():
+				*retErr = errors.Join(*retErr, postgres.ErrOwnerLost)
+			default:
+			}
+		}
 		*retErr = errors.Join(*retErr, st.Close(context.Background()))
 	})
 	return bindServeCallerReader(d)

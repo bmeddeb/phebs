@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
+
 	"golang.org/x/text/unicode/norm"
 
 	documentation "github.com/bmeddeb/phebs"
@@ -631,6 +631,6 @@ func newServeHTTPHandlers(d *serveDeps, apiOpts api.Options, finalAuthority, tai
 		return nil, err
 	}
 	uiHandler := documentationAndUI(d.authService, docsHandler, http.FileServerFS(d.dist))
-	handler := t422OwnerHTTPHandler(d.startup.Owners(), newHTTPHandler(d.authService, apiHandler, mcpHandler, promhttp.Handler(), uiHandler, d.cfg.Server), d.semanticLaunch)
+	handler := t422OwnerHTTPHandler(d.startup.Owners(), newHTTPHandler(d.authService, apiHandler, mcpHandler, d.storageMetrics(), uiHandler, d.cfg.Server), d.semanticLaunch)
 	return handler, nil
 }

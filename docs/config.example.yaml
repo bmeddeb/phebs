@@ -10,12 +10,25 @@
 # auth.oidc.client_secret, webhook.secret, connections[].token,
 # connections[].app.private_key, and connections[].http_auth username/password.
 
+# Experimental PostgreSQL 18. Omit storage to keep supervised SurrealDB.
+# Use a dedicated database and a fresh data directory. See guides/OPERATIONS.md.
+# With a private Unix socket directory as host, omit both TLS settings below.
+# storage:
+#   backend: postgresql
+#   postgresql:
+#     host: db.example.invalid
+#     port: 5432
+#     database: phebs
+#     max_conns: 8
+#     root_ca_file: /etc/phebs/root.pem
+#     password_env: PHEBS_DATABASE_PASSWORD
+
 server:
   # Listen address. Default "127.0.0.1:3070". Expose phebs only through a
   # trusted TLS reverse proxy unless this is an isolated development host.
   addr: "127.0.0.1:3070"
-  # All state lives here: shards at <data_dir>/index, bare repos at
-  # <data_dir>/repos/<host>/<path>.git, supervised DB at <data_dir>/db
+  # Local state includes shards at <data_dir>/index, bare repos at
+  # <data_dir>/repos/<host>/<path>.git, default supervised DB at <data_dir>/db
   # (including users, API-key hashes, and sessions).
   # Default "~/.phebs". `~` is expanded and the result must be an absolute,
   # literal path without glob metacharacters (*, ?, [, or backslash).

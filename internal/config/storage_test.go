@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -56,5 +58,54 @@ func TestPostgresRedacted(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprintf("%v %+v %#v %+v %#v %s", p, &p, p, s, s, b), p.Password) {
 		t.Fatal("connection secret disclosed")
+	}
+}
+
+func TestStorageSelectionServer(t *testing.T) {
+	legacy, err := Parse([]byte("server: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backend, err := legacy.Storage.Selected(); err != nil || backend != "surrealdb" {
+		t.Fatal(backend, err)
+	}
+	const socket = "storage:\n  backend: postgresql\n  postgresql:\n    host: /private\n    port: 5432\n    database: phebs\n    max_conns: 4\n"
+	cfg, err := Parse([]byte(socket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := Diff(legacy, cfg).String(); !strings.Contains(diff, "storage") || strings.Contains(diff, "/private") {
+		t.Fatal(diff)
+	}
+	for _, bad := range []string{"storage:\n", "storage: {}", "storage: {backend: mysql}", "<<: {storage: {backend: mysql}}", strings.Replace(socket, "backend: postgresql", "backend: surrealdb", 1), socket + "    password: no\n", socket + "    password_env: TEST_PG\n", strings.Replace(socket, "/private", "localhost", 1), socket + "    dsn: invalid\n"} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Fatal("accepted invalid storage")
+		}
+	}
+	if _, err := ParseLiteral([]byte("server: {data_dir: /tmp/test}\n" + socket)); err == nil {
+		t.Fatal("accepted PostgreSQL literal launch")
+	}
+	ca := filepath.Join(t.TempDir(), "root.pem")
+	require := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	require(os.WriteFile(ca, []byte("fixture trust anchor"), 0600))
+	tls, err := Parse([]byte(strings.Replace(socket, "/private", "db.example.invalid", 1) + "    password_env: PHEBS_TEST_SECRET\n    root_ca_file: " + ca + "\n"))
+	require(err)
+	t.Setenv("PHEBS_TEST_SECRET", "")
+	if _, err = tls.Storage.ResolveServer(); err == nil {
+		t.Fatal("missing secret accepted")
+	}
+	t.Setenv("PHEBS_TEST_SECRET", "password-marker")
+	resolved, err := tls.Storage.ResolveServer()
+	require(err)
+	if resolved.Postgres.Password != "password-marker" || len(resolved.Postgres.RootCA) == 0 || tls.Storage.Postgres.Password != "" || tls.Storage.Postgres.RootCA != nil {
+		t.Fatal("credential lifetime")
+	}
+	if _, err := resolved.Selected(); err != nil {
+		t.Fatal(err)
 	}
 }

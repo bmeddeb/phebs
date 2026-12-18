@@ -351,6 +351,7 @@ var restartSections = []struct {
 	{"release_selection", func(c *Config) any { return c.ReleaseSelection }},
 	{"server", func(c *Config) any { return c.Server }},
 	{"service_catalogs", func(c *Config) any { return c.ServiceCatalogs }},
+	{"storage", func(c *Config) any { return c.Storage }},
 	{"sync", func(c *Config) any { return c.Sync }},
 	{"webhook", func(c *Config) any { return c.Webhook }},
 }

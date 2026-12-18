@@ -331,3 +331,27 @@ func finishServicePlan(ctx context.Context, tx pgx.Tx, p store.ServiceStateV3Pla
 	}
 	return saveServicePlan(ctx, tx, p)
 }
+
+func replayServiceSchedule(ctx context.Context, tx pgx.Tx, spec store.GenerationScheduleSpec, digest, phase string) (*store.GenerationSchedule, error) {
+	// A single statement observes the plan and current pointer together.
+	g, err := scanSchedule(tx.QueryRow(ctx, currentSchedule+` AND digest IN
+        (SELECT schedule FROM phebs.service_plan WHERE repo=$1 AND phase=$3)`, spec.Repository, spec.Stage, phase))
+	if errors.Is(err, store.ErrNotFound) {
+		var known bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM phebs.service_plan WHERE repo=$1 AND phase=$2)
+            OR EXISTS(SELECT FROM phebs.generation_schedule WHERE digest=$3)`, spec.Repository, phase, digest).Scan(&known); err != nil {
+			return nil, errService
+		}
+		if !known {
+			return nil, store.ErrGenerationUnsupportedStage
+		}
+		return nil, store.ErrGenerationStale
+	}
+	if err != nil {
+		return nil, err
+	}
+	if g.Digest != digest || g.Status != store.GenerationScheduleActive || g.Failed != 0 {
+		return nil, store.ErrGenerationStale
+	}
+	return g, nil
+}

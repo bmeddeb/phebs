@@ -80,6 +80,13 @@ func TestPostgresServiceActivationTransition(t *testing.T) {
 	mustService(t, db.PublishServiceCatalogV3Candidate(ctx, g))
 	runServices(t, db, "")
 	b := startServices(t, db, search)
+	active := b.Schedule
+	spec := store.GenerationScheduleSpec{Repository: active.Repository, Stage: active.Stage, Generation: active.Generation, ResourceClass: active.ResourceClass, TotalItems: active.TotalItems, ChunkItems: active.ChunkItems, MaxAttempts: active.MaxAttempts, RepositoryTokens: active.RepositoryTokens}
+	replay, err := db.EnqueueGenerationSchedule(ctx, spec)
+	mustService(t, err)
+	if replay.Digest != active.Digest {
+		t.Fatal("dispatch replaced an active plan")
+	}
 	r := store.ServiceStateV3ActivationTransitionRequest{Point: store.ServiceStateV3ActivationTransitionHit, ExpectedSelector: prior, PlanDigest: b.Plan.Digest, ScheduleDigest: b.Schedule.Digest}
 	check := func() {
 		t.Helper()
@@ -137,6 +144,9 @@ func TestPostgresServiceActivationTransition(t *testing.T) {
 	sched, err := db.GetGenerationSchedule(ctx, serviceRepo, store.ServiceStateV3ActivateStage)
 	mustService(t, err)
 	mustService(t, db.RetireCurrentGenerationSchedule(ctx, *sched))
+	if _, err := db.EnqueueGenerationSchedule(ctx, spec); !errors.Is(err, store.ErrGenerationStale) {
+		t.Fatalf("retired plan dispatch: %v", err)
+	}
 	check()
 	read, ledger, err := readaccounting.Start(ctx, readaccounting.Counts{StoreReadAttempts: 3})
 	mustService(t, err)

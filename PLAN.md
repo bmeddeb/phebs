@@ -22858,3 +22858,20 @@ for the first service, none for the second and a missing-service error.
   release reason when a reclaimed activation completes. Only identities
   leave the store. Charge three logical reads for authority and five
   for a transition, including selector confirmation.
+- **2026-12-18.** Select one store for the server lifetime. Keep supervised
+  SurrealDB as the default. Require explicit experimental PostgreSQL 18
+  selection, a separately migrated schema and a matching local directory.
+  Reject configuration reload across storage settings, incompatible launch
+  modes and use of local backup tooling on the PostgreSQL profile.
+- **2026-12-18.** Gate PostgreSQL requests on the dedicated session and a
+  worker epoch read. Fail temporarily with 503 on pool or query timeout.
+  On owner loss cancel admission, join workers and exit for supervised
+  recovery. Keep transaction and grant fences. Only the first immediate
+  authentication read can reuse the same request's successful owner probe.
+  Count on-demand and idle probes separately in the integration fixture.
+- **2026-12-18.** Exercise the real listener on both profiles with the same
+  Git, SCIP, proto and service fixtures. Check HTTP and MCP authorization,
+  navigation, proof, Atlas, Caller Map, services, sync and job visibility.
+  Compare immutable proof content after restart. Distinguish an unsupported
+  direct service submission from replay and stale dispatch. Keep storage,
+  queue and pool metrics behind authentication with bounded labels.

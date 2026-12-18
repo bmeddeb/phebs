@@ -67,7 +67,7 @@ func authError(ctx context.Context, err error) error {
 func (s *Store) authRead(ctx context.Context, read func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	if err := s.Ready(ctx); err != nil {
+	if err := s.checkAuthOwner(ctx); err != nil {
 		return err
 	}
 	if err := read(ctx); err != nil {
