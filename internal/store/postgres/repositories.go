@@ -158,6 +158,10 @@ func readRows[T any](ctx context.Context, s *Store, operationErr error, query st
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
 	}
+	return collectRows(ctx, s, operationErr, query, scan, args...)
+}
+
+func collectRows[T any](ctx context.Context, s *Store, operationErr error, query string, scan pgx.RowToFunc[T], args ...any) ([]T, error) {
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, failure(ctx, operationErr)
