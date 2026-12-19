@@ -80,6 +80,8 @@ func TestPostgresTransferPreflight(t *testing.T) {
 	must(err)
 	_, err = db.ClaimJob(ctx, store.JobIndex, "worker")
 	must(err)
+	_, err = db.BeginExtractionRun(ctx, store.ExtractionScope{Repository: repo, Commit: strings.Repeat("a", 40), Domain: "proto-contract"}, "fixture")
+	must(err)
 	backupDir := filepath.Join(t.TempDir(), "snapshot")
 	m, err := recovery.Create(ctx, recovery.BackupOptions{Options: recovery.Options{DataDir: source.Server.DataDir, Config: raw, PhebsVersion: version}, Output: backupDir})
 	must(err)
@@ -244,6 +246,9 @@ func TestPostgresTransferPreflight(t *testing.T) {
 	t.Log("second grant page failure and silent key mutation rolled back, identical retry verified OIDC, credentials, sessions and retired lease")
 	var result transferPreflight
 	must(json.Unmarshal(output.Bytes(), &result))
+	if result.TransferReport == nil || result.Rewrites != (postgres.TransferRewrites{JobsCanceled: 1, RunsAborted: 1, AttemptsAborted: 1}) {
+		t.Fatalf("missing or incorrect transfer rewrites: %+v", result.TransferReport)
+	}
 	if result.Operation != "rehearse-rollback" || len(result.Owners) != 29 || len(result.Pending) == 0 || len(result.Excluded) == 0 {
 		t.Fatal("missing owner report")
 	}

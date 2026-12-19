@@ -21,6 +21,14 @@ func TestOfflineCloneCustody(t *testing.T) {
 	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	m := Manifest{Inventory: []Artifact{{Size: 11}, {Size: 12}}}
+	const required = 11 + 12 + len("fixture") + len("original")
+	if err := checkScratchBytes(t.Context(), src, m, int64(required-1)); err == nil {
+		t.Fatal("admitted insufficient scratch capacity")
+	}
+	if err := checkScratchBytes(t.Context(), src, m, int64(required)); err != nil {
+		t.Fatal(err)
+	}
 	dest := t.TempDir()
 	if err := cloneOfflineSource(t.Context(), src, dest); err != nil {
 		t.Fatal(err)

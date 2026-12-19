@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/surrealdb/surrealdb.go/pkg/models"
@@ -72,11 +73,15 @@ func (s *Surreal) VisitOfflineEvidence(ctx context.Context, w OfflineEvidence) e
 	if err := offlinePages(ctx, s, "extraction_run", func(r sourceRun) *models.RecordID { return r.RecID }, func(r sourceRun, id string) (OfflineRun, error) {
 		run := r.ExtractionRun
 		run.ID = id
-		if r.RunID != id || r.Quarantined || run.Scope().Validate() != nil || (run.PartitionSealed && (run.Status != "staged" || !validSHA256Digest(r.Root))) {
-			return OfflineRun{}, errOfflineRow
-		}
-		if run.Status == "staged" && !run.PartitionSealed {
-			run.Status = "aborted"
+		switch {
+		case r.RunID != id:
+			return OfflineRun{}, errors.New("run identity mismatch")
+		case r.Quarantined:
+			return OfflineRun{}, errors.New("retention quarantine")
+		case run.Scope().Validate() != nil:
+			return OfflineRun{}, errors.New("invalid extraction scope")
+		case run.PartitionSealed && (run.Status != "staged" || !validSHA256Digest(r.Root)):
+			return OfflineRun{}, errors.New("invalid sealed status or root digest")
 		}
 		run.PartitionActive = false
 		return OfflineRun{run, r.Root, r.Facts, r.Rows, r.Refs, r.Chunks}, nil

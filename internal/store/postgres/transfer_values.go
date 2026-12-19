@@ -34,10 +34,10 @@ func transferStrings(values []string) any {
 	return values
 }
 
-func transferWriters(ctx context.Context, tx pgx.Tx, t map[string]*transferTable, at time.Time) store.OfflineRows {
+func transferWriters(ctx context.Context, tx pgx.Tx, t map[string]*transferTable, at time.Time, changes *TransferRewrites) store.OfflineRows {
 	return store.OfflineRows{
-		Setup: transferWriter(ctx, tx, t["auth_setup"], func(at time.Time) ([]any, error) {
-			return []any{true, instant(&at)}, nil
+		Setup: transferWriter(ctx, tx, t["auth_setup"], func(completed time.Time) ([]any, error) {
+			return []any{true, instant(&completed)}, nil
 		}),
 		Users: transferWriter(ctx, tx, t["auth_user"], func(u store.User) ([]any, error) {
 			var issuer, subject any
@@ -76,6 +76,7 @@ func transferWriters(ctx context.Context, tx pgx.Tx, t map[string]*transferTable
 			// repeated rehearsals of the same archive reconcile identically.
 			if j.Status == store.StatusRunning || j.Status == store.StatusClaimed ||
 				(j.Status == store.StatusPending && j.Kind != store.JobSync && j.Kind != store.JobFetch && j.Kind != store.JobIndex) {
+				changes.JobsCanceled++
 				j.Status, j.Error, j.FinishedAt = store.StatusCanceled, "interrupted by transfer", &at
 			}
 			return []any{string(j.Kind), j.ID, j.Target, string(j.Status), j.Attempts, j.Error, instant(&j.CreatedAt), instant(j.NotBefore), instant(j.ClaimedAt), instant(j.HeartbeatAt), instant(j.FinishedAt), j.ClaimedBy, "", "", j.Force}, nil

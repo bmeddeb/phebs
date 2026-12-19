@@ -5215,7 +5215,11 @@ backup. Keep the original installation authoritative.
 Keep writes stopped throughout backup, rehearsal and transfer. Use a
 dedicated target. Protect its parent directory and allow space beside
 the target for a cold copy of SurrealKV, another database export, five
-file archives and their extracted contents. Budget for the complete
+file archives and their extracted contents. Preflight, rehearsal and
+transfer check free bytes on the parent volume against the cold files
+and all six backup inventory sizes. This lower bound excludes extraction,
+filesystem overhead and concurrent growth. Check those separately.
+Check the PostgreSQL host separately too. Budget for the complete
 PostgreSQL import, indexes and WAL in **one transaction**. Page limits
 bound application batches. They do not bound disk usage or downtime.
 Treat scratch space, reports, WAL and database logs as sensitive.
@@ -5253,7 +5257,18 @@ checks target emptiness and leaves the source available.
   state revisions, tombstones, relationship references and selectors.
   Only the recovered service snapshot is imported. Typed profiles keep
   their epochs and require revalidation before a new request.
+- Review `rewrites` before committing. It counts jobs canceled by transfer,
+  staged runs and attempts changed to aborted, and sealed runs imported
+  without a replay witness. These are subsets of the corresponding owner
+  totals. Previously aborted work does not count as newly aborted.
+- Review `excluded_rows` on the stopped clone. Counts include typed jobs
+  and requests, generation and publication tables, and retired outcomes.
+  V3 state and summary counts are net removals across current rows and
+  preimages, so restoring a preimage alone does not count as losing it.
+  These row counts do not measure files or workspace bytes.
 - Inspect `verified_relationships`, `excluded`, `rebuild` and `pending`.
+  Repository memberships are copied and compared as rows. A membership
+  can refer to a repository that has not been discovered yet.
   Generation workspaces, schedules, typed jobs and requests, retired
   candidate outcomes and derived publication pointers are excluded.
   Candidate manifests, resolver catalogs, caller maps and extraction
@@ -5281,7 +5296,14 @@ it writes and syncs the source fence `.phebs-transferred`, installs the
 verified files by exclusive rename, then commits the imported data,
 epoch 1 and quarantine removal together. The source database stays
 intact. Keep older binaries and direct database writers stopped.
-They cannot enforce the fence.
+They cannot enforce the fence. Once the files are installed, the importer
+allows up to 15 seconds to finish the database transaction even if the
+caller cancels. Treat any uncertain commit as an interruption.
+
+Compare `owners`, `rewrites` and `excluded_rows` with the rehearsal.
+Before first admission run `VACUUM (ANALYZE)` outside a transaction on
+the dedicated PostgreSQL target as the database administrator. Verify
+that planner statistics cover the newly loaded tables.
 
 ##### Roll back before first PostgreSQL startup
 

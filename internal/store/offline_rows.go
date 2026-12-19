@@ -60,6 +60,61 @@ type grantRow struct {
 	OfflineGrant
 }
 
+// Only use internal table names on the quiescent private clone.
+func (s *Surreal) offlineCount(ctx context.Context, table string) (int64, error) {
+	counts, err := storeQuery[[]struct {
+		N int64 `json:"n"`
+	}](ctx, s.accounting, s.db, "SELECT count() AS n FROM "+table+" GROUP ALL", nil, storeRead())
+	if err != nil || counts == nil || len(*counts) != 1 || len((*counts)[0].Result) > 1 {
+		return 0, errOfflineRow
+	}
+	var n int64
+	if len((*counts)[0].Result) == 1 {
+		n = (*counts)[0].Result[0].N
+	}
+	return n, nil
+}
+
+// OfflineExclusions counts source-only owners before native restore clears
+// their rows. Count partially retained families again after repair.
+func (s *Surreal) OfflineExclusions(ctx context.Context) (map[string]int64, error) {
+	rows := make(map[string]int64)
+	for _, table := range []string{
+		string(JobTypedIndex), "typed_index_request", "typed_index_plan", "typed_index_attempt",
+		"typed_index_current", "typed_index_state", "generation_schedule", "generation_schedule_current",
+		"generation_schedule_repository", "generation_schedule_chunk", "service_state_v3_plan",
+		"extraction_domain_root", "caller_leaf_outcome", "caller_generation_admission",
+		"candidate_manifest_publication", "resolver_catalog_publication", "caller_generation_publication",
+	} {
+		n, err := s.offlineCount(ctx, table)
+		if err != nil {
+			return nil, fmt.Errorf("count %s: %w", table, err)
+		}
+		rows[table] = n
+	}
+	return rows, nil
+}
+
+// OfflineRevisionCounts combines current and preimage rows. A preimage
+// promoted back to current during repair must not count as a lost revision.
+func (s *Surreal) OfflineRevisionCounts(ctx context.Context) (map[string]int64, error) {
+	rows := make(map[string]int64)
+	for family, tables := range map[string][]string{
+		"extraction_domain_outcome":  {"extraction_domain_outcome"},
+		"service_state_v3_rows":      {"service_state_v3_current", "service_state_v3_preimage"},
+		"service_state_v3_summaries": {"service_state_v3_repository", "service_state_v3_repository_preimage"},
+	} {
+		for _, table := range tables {
+			n, err := s.offlineCount(ctx, table)
+			if err != nil {
+				return nil, fmt.Errorf("count %s: %w", table, err)
+			}
+			rows[family] += n
+		}
+	}
+	return rows, nil
+}
+
 var errOfflineRow = errors.New("invalid offline source row")
 
 // Seek by physical record ID. In particular, do not paginate the public
@@ -71,15 +126,9 @@ func offlinePages[R, V any](ctx context.Context, s *Surreal, table string, id fu
 		}
 	}()
 	// A separate source count catches a missing page or early end of scan.
-	counts, err := storeQuery[[]struct {
-		N int64 `json:"n"`
-	}](ctx, s.accounting, s.db, "SELECT count() AS n FROM "+table+" GROUP ALL", nil, storeRead())
-	if err != nil || counts == nil || len(*counts) != 1 || len((*counts)[0].Result) > 1 {
-		return errOfflineRow
-	}
-	var remaining int64
-	if len((*counts)[0].Result) == 1 {
-		remaining = (*counts)[0].Result[0].N
+	remaining, err := s.offlineCount(ctx, table)
+	if err != nil {
+		return err
 	}
 	limit := 128
 	switch table {
@@ -115,6 +164,11 @@ func offlinePages[R, V any](ctx context.Context, s *Surreal, table string, id fu
 			}
 			v, err := decode(r, key)
 			if err != nil {
+				// Only expose the generated run ID and a fixed classification.
+				// Other tables can carry credentials or user data in their keys.
+				if table == "extraction_run" {
+					return fmt.Errorf("run %.128q: %w: %w", key, errOfflineRow, err)
+				}
 				return errOfflineRow
 			}
 			previous = key

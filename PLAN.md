@@ -22958,3 +22958,14 @@ for the first service, none for the second and a missing-service error.
   partial rows from surviving a failed transfer. Budget WAL accordingly.
   Rollback quarantines the target before releasing the source and is
   refused after runtime admission. Recover later writes on PostgreSQL.
+- **2026-12-19.** Use implicit column collations for offline page readback.
+  Bind complete primary keys including the binary owner digest for pins
+  and bigint revisions for service rows. Preserve source order and binary
+  digest framing. Test all keyed tables for indexed joins and a 128-key
+  lookup on 200,000 atoms under normal planner settings. Count exclusions
+  on the private clone before clearing rebuildable rows, compare partially
+  retained families after recovery and count rewrites during encoding.
+  Add a read-only source file walk and a local scratch capacity lower bound.
+  After successful file installation, bound database finalization by the
+  startup timeout independently of caller cancellation. Keep quarantine
+  and rollback for errors. These checks add no work on the serving path.

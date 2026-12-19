@@ -23,6 +23,10 @@ func commitTransfer(ctx context.Context, tx pgx.Tx, id string, cut TransferCutov
 	if err := cut.Install(); err != nil {
 		return failure(ctx, errors.New("offline transfer installation failed, check quarantine before rollback"))
 	}
+	// After file installation finish the epoch, quarantine removal and
+	// commit as a unit even if the caller cancels. Bound a stalled server.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), startupTimeout)
+	defer cancel()
 	tag, err := tx.Exec(ctx, `UPDATE phebs.installation SET epoch=1 WHERE singleton AND identity::text=$1 AND epoch=0
  AND EXISTS(SELECT FROM phebs.restore_pending WHERE singleton AND installation=$1 AND manifest=$2 AND target=$3 AND next_page=0)`, id, cut.Binding, cut.Target)
 	if err != nil || tag.RowsAffected() != 1 {

@@ -196,10 +196,16 @@ func TestPostgresTransferCutover(t *testing.T) {
 	fenced()
 	var report transferPreflight
 	must(json.Unmarshal(output.Bytes(), &report))
-	for name, totals := range report.Owners {
-		if totals != rehearsal.Owners[name] {
-			t.Fatalf("rehearsal mismatch for %s", name)
+	if report.TransferReport == nil || !reflect.DeepEqual(report.TransferReport, rehearsal.TransferReport) {
+		t.Fatal("rehearsal and durable transfer reports differ")
+	}
+	for _, name := range []string{"typed_index_job", "typed_index_request", "candidate_manifest_publication"} {
+		if report.ExcludedRows[name] == 0 {
+			t.Fatalf("missing excluded %s", name)
 		}
+	}
+	if report.Rewrites.SealedWithoutWitness == 0 {
+		t.Fatal("missing sealed runs without replay witnesses")
 	}
 	t.Log("cutover report", output.String())
 	if report.Operation != "transferred" || len(report.Owners) != 29 {

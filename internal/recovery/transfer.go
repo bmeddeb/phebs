@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/bmeddeb/phebs/internal/config"
+	"github.com/bmeddeb/phebs/internal/lifecycle"
 	"github.com/bmeddeb/phebs/internal/relationshippublication"
 	"github.com/bmeddeb/phebs/internal/store"
 	"github.com/bmeddeb/phebs/internal/store/postgres"
@@ -75,6 +76,53 @@ func cloneOfflineSource(ctx context.Context, source, dir string) error {
 	return copyOfflineFile(ctx, filepath.Join(source, pass), filepath.Join(dir, pass))
 }
 
+// CheckTransferSpace checks a lower bound beside the target, where both
+// temporary trees live. PostgreSQL data and WAL may be on another host.
+func CheckTransferSpace(ctx context.Context, source, target string, m Manifest) error {
+	capacity, err := lifecycle.ProbeCapacity(ctx, filepath.Dir(target))
+	if err != nil {
+		return errors.Join(ctx.Err(), errors.New("cannot inspect transfer scratch capacity"))
+	}
+	return checkScratchBytes(ctx, source, m, capacity.AvailableBytes)
+}
+
+func checkScratchBytes(ctx context.Context, source string, m Manifest, available int64) error {
+	charge := func(size int64) error {
+		if size < 0 || size > available {
+			return errors.New("insufficient scratch space beside transfer target for cold copy, export and archives")
+		}
+		available -= size
+		return nil
+	}
+	for _, a := range m.Inventory {
+		if err := charge(a.Size); err != nil {
+			return err
+		}
+	}
+	count := func(path string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return errOfflineCopy
+		}
+		return charge(info.Size())
+	}
+	if err := count(filepath.Join(source, ".surreal-child-pass")); err != nil {
+		return err
+	}
+	return filepath.WalkDir(filepath.Join(source, "db"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return errOfflineCopy
+		}
+		if entry.IsDir() {
+			return ctx.Err()
+		}
+		return count(path)
+	})
+}
+
 // WithTransferSource requires a verified v9 manifest and a held offline
 // lock. Compare a fresh export before opening the clone through the store,
 // which applies schema migrations. Never return child output or credentials.
@@ -127,7 +175,7 @@ func WithTransferSource(ctx context.Context, source, target string, m Manifest, 
 
 // TransferPostgres is called with the source locked and a verified v9
 // inventory. Only private copies are opened by the database and repair code.
-func TransferPostgres(ctx context.Context, source, backup, target string, m Manifest, cfg config.Storage, expected postgres.TransferTarget, binding string) (report map[string]postgres.TransferTotals, retErr error) {
+func TransferPostgres(ctx context.Context, source, backup, target string, m Manifest, cfg config.Storage, expected postgres.TransferTarget, binding string) (report *postgres.TransferReport, retErr error) {
 	parent := filepath.Dir(target)
 	scratch, err := os.MkdirTemp(parent, ".phebs-transfer-files-")
 	if err != nil {
@@ -151,6 +199,14 @@ func TransferPostgres(ctx context.Context, source, backup, target string, m Mani
 		return nil, errors.Join(ctx.Err(), errors.New("transfer artifact extraction failed"))
 	}
 	err = WithTransferSource(ctx, source, target, m, func(db *store.Surreal) error {
+		excluded, err := db.OfflineExclusions(ctx)
+		if err != nil {
+			return err
+		}
+		before, err := db.OfflineRevisionCounts(ctx)
+		if err != nil {
+			return err
+		}
 		if _, err := db.RepairServiceCatalogV3Startup(ctx); err != nil {
 			return errors.Join(ctx.Err(), errOfflineCopy)
 		}
@@ -166,6 +222,16 @@ func TransferPostgres(ctx context.Context, source, backup, target string, m Mani
 			ValidateServiceRuntimeSelections(ctx, stage, db) != nil {
 			return errors.Join(ctx.Err(), errors.New("private transfer source recovery failed"))
 		}
+		after, err := db.OfflineRevisionCounts(ctx)
+		if err != nil {
+			return err
+		}
+		for name, count := range before {
+			if after[name] > count {
+				return errors.New("unexpected growth during private transfer recovery")
+			}
+			excluded[name] = count - after[name]
+		}
 		cut := postgres.TransferCutover{Target: target, Stage: stage, Binding: binding, Validate: func(v postgres.ArchiveView) error {
 			return ValidateServiceRuntimeSelections(ctx, stage, v)
 		}}
@@ -178,6 +244,9 @@ func TransferPostgres(ctx context.Context, source, backup, target string, m Mani
 			}
 		}
 		report, err = postgres.TransferOffline(ctx, cfg, expected, db, m.CreatedAt, cut)
+		if err == nil {
+			report.ExcludedRows = excluded
+		}
 		return err
 	})
 	if err != nil {

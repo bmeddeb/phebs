@@ -9,13 +9,18 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func evidenceWriters(ctx context.Context, tx pgx.Tx, t map[string]*transferTable) store.OfflineEvidence {
+func evidenceWriters(ctx context.Context, tx pgx.Tx, t map[string]*transferTable, changes *TransferRewrites) store.OfflineEvidence {
 	return store.OfflineEvidence{
 		Runs: transferWriter(ctx, tx, t["evidence_run"], func(r store.OfflineRun) ([]any, error) {
+			if r.Status == "staged" && !r.PartitionSealed {
+				r.Status = "aborted"
+				changes.RunsAborted++
+			}
 			raw, err := json.Marshal(r.ExtractionRun)
 			var seal string
 			var sealHash []byte
 			if r.PartitionSealed {
+				changes.SealedWithoutWitness++
 				seal = r.Root
 				// Surreal stores the root digest but not the PostgreSQL replay
 				// witness. Preserve pinned reads, never authorize a new publication
@@ -46,6 +51,7 @@ func evidenceWriters(ctx context.Context, tx pgx.Tx, t map[string]*transferTable
 			}
 			return transferWriter(ctx, tx, t["evidence_attempt"], func(a store.ExtractionAttempt) ([]any, error) {
 				if a.Status == "staged" && !sealed[a.RunID] {
+					changes.AttemptsAborted++
 					a.Status = "aborted"
 				}
 				scope := store.ExtractionScope{Repository: a.Repo, Commit: a.Commit, Domain: a.Domain, UnitDigest: a.UnitDigest}

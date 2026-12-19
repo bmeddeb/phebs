@@ -17,17 +17,17 @@ import (
 )
 
 type transferPreflight struct {
-	Relationships []string                           `json:"verified_relationships,omitempty"`
-	Rebuild       []string                           `json:"rebuild,omitempty"`
-	Pending       []string                           `json:"pending,omitempty"`
-	Excluded      []string                           `json:"excluded,omitempty"`
-	Owners        map[string]postgres.TransferTotals `json:"owners,omitempty"`
-	Operation     string                             `json:"operation"`
-	SourceSchema  string                             `json:"source_schema"`
-	Manifest      string                             `json:"manifest_sha256"`
-	Database      string                             `json:"database_sha256"`
-	Artifacts     int                                `json:"artifacts"`
-	Target        postgres.TransferTarget            `json:"target"`
+	Relationships []string `json:"verified_relationships,omitempty"`
+	Rebuild       []string `json:"rebuild,omitempty"`
+	Pending       []string `json:"pending,omitempty"`
+	Excluded      []string `json:"excluded,omitempty"`
+	*postgres.TransferReport
+	Operation    string                  `json:"operation"`
+	SourceSchema string                  `json:"source_schema"`
+	Manifest     string                  `json:"manifest_sha256"`
+	Database     string                  `json:"database_sha256"`
+	Artifacts    int                     `json:"artifacts"`
+	Target       postgres.TransferTarget `json:"target"`
 }
 
 // Resolve aliases before checking for nested targets. Preflight never creates
@@ -163,6 +163,9 @@ func runPostgresTransfer(ctx context.Context, args []string, out io.Writer, dura
 		}
 		return errors.New("transfer requires a verified current SurrealDB backup matching the source configuration and binaries")
 	}
+	if err := recovery.CheckTransferSpace(ctx, dir, destination, m); err != nil {
+		return err
+	}
 	checked, err := postgres.InspectTransferTarget(ctx, cfg)
 	if err != nil {
 		return err
@@ -182,8 +185,8 @@ func runPostgresTransfer(ctx context.Context, args []string, out io.Writer, dura
 		}
 		report.Excluded = []string{"typed jobs and requests", "generation schedules and workspaces", "derived publication pointers", "worker leases", "unselected V3 state revisions"}
 		report.Rebuild = []string{"candidate manifests", "resolver catalogs", "caller maps", "extraction roots", "typed navigation after profile revalidation"}
-		report.Relationships = []string{"API key owners", "repository connections and grants", "evidence accounting and pins", "proof run membership", "catalog members and service runtime selections"}
-		report.Owners, err = recovery.TransferPostgres(ctx, dir, archive, destination, m, cfg, checked, binding)
+		report.Relationships = []string{"API key owners", "evidence accounting and pins", "proof run membership", "catalog members and service runtime selections"}
+		report.TransferReport, err = recovery.TransferPostgres(ctx, dir, archive, destination, m, cfg, checked, binding)
 		if err != nil {
 			return err
 		}

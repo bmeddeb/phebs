@@ -24,6 +24,19 @@ type TransferTotals struct {
 	SHA256 string `json:"sha256"`
 }
 
+type TransferReport struct {
+	Owners       map[string]TransferTotals `json:"owners"`
+	ExcludedRows map[string]int64          `json:"excluded_rows"`
+	Rewrites     TransferRewrites          `json:"rewrites"`
+}
+
+type TransferRewrites struct {
+	JobsCanceled         int64 `json:"jobs_canceled"`
+	RunsAborted          int64 `json:"runs_aborted"`
+	AttemptsAborted      int64 `json:"attempts_aborted"`
+	SealedWithoutWitness int64 `json:"sealed_without_replay_witness"`
+}
+
 type transferTable struct {
 	name    string
 	columns []string
@@ -64,8 +77,8 @@ func transferTables() map[string]*transferTable {
 	add("catalog_history", "digest,repo,backend,recorded,authority,collecting,logical_bytes", 1)
 	add("catalog_edge", "root,member", 2)
 	add("service_candidate", "repo,backend,root,revision,published", 2)
-	add("service_summary", "repo,backend,revision,digest,payload", 2)
-	add("service_state", "repo,backend,service_key,revision,payload", 3)
+	add("service_summary", "repo,backend,revision,digest,payload", 3)
+	add("service_state", "repo,backend,service_key,revision,payload", 4)
 	add("service_reference", "generation,repo,root,payload", 1)
 	add("service_selector", "repo,backend,revision,payload", 1)
 	return tables
@@ -73,7 +86,7 @@ func transferTables() map[string]*transferTable {
 
 // TransferOffline rechecks the target under the installation lock. A
 // rehearsal follows the same import and validation path through rollback.
-func TransferOffline(ctx context.Context, cfg config.Storage, expected TransferTarget, source *store.Surreal, at time.Time, cut TransferCutover) (map[string]TransferTotals, error) {
+func TransferOffline(ctx context.Context, cfg config.Storage, expected TransferTarget, source *store.Surreal, at time.Time, cut TransferCutover) (*TransferReport, error) {
 	c, err := poolConfig(cfg, migrator)
 	if err != nil {
 		return nil, err
@@ -128,10 +141,11 @@ func TransferOffline(ctx context.Context, cfg config.Storage, expected TransferT
 			return nil, errTransfer
 		}
 	}
-	if err := source.VisitOfflineRows(ctx, transferWriters(ctx, tx, tables, at)); err != nil {
+	report := &TransferReport{Owners: make(map[string]TransferTotals, len(tables))}
+	if err := source.VisitOfflineRows(ctx, transferWriters(ctx, tx, tables, at, &report.Rewrites)); err != nil {
 		return nil, failure(ctx, fmt.Errorf("%w: %w", errTransfer, err))
 	}
-	if err := source.VisitOfflineEvidence(ctx, evidenceWriters(ctx, tx, tables)); err != nil {
+	if err := source.VisitOfflineEvidence(ctx, evidenceWriters(ctx, tx, tables, &report.Rewrites)); err != nil {
 		return nil, failure(ctx, fmt.Errorf("%w: %w", errTransfer, err))
 	}
 	if err := reconcileEvidence(ctx, tx); err != nil {
@@ -147,7 +161,6 @@ func TransferOffline(ctx context.Context, cfg config.Storage, expected TransferT
 	if err != nil || !linked {
 		return nil, failure(ctx, errTransfer)
 	}
-	report := make(map[string]TransferTotals, len(tables))
 	for name, t := range tables {
 		var count int64
 		expectedRows := t.totals.Rows
@@ -159,7 +172,7 @@ func TransferOffline(ctx context.Context, cfg config.Storage, expected TransferT
 			return nil, failure(ctx, errTransfer)
 		}
 		t.totals.SHA256 = fmt.Sprintf("sha256:%x", t.digest.Sum(nil))
-		report[name] = t.totals
+		report.Owners[name] = t.totals
 	}
 	if err := cut.Validate(ArchiveView{tx}); err != nil {
 		return nil, failure(ctx, errService)
@@ -179,31 +192,55 @@ func TransferOffline(ctx context.Context, cfg config.Storage, expected TransferT
 	return report, ctx.Err()
 }
 
+// Keep the binary report in its original column order. Pins are keyed by
+// the owner digest, not by the preceding unbounded owner text.
+func (t *transferTable) keyIndex(i int) int {
+	if t.name == "evidence_pin" && i == 1 {
+		return 2
+	}
+	return i
+}
+
 // Fetch only this page by primary key, preserving the source scan order.
 // Keys are always parameters. All identifiers come from transferTables.
-func (t *transferTable) readPage(ctx context.Context, tx pgx.Tx, batch [][]any) (pgx.Rows, error) {
+func (t *transferTable) pageQuery(batch [][]any) (string, []any, error) {
 	args := []any{pgx.QueryResultFormats{pgx.BinaryFormatCode}}
 	if t.name == "auth_setup" {
-		return tx.Query(ctx, "SELECT * FROM phebs.auth_setup", args...)
+		return "SELECT * FROM phebs.auth_setup", args, nil
 	}
 	var arrays, keys, on []string
 	for i := 0; i < t.keys; i++ {
-		vals := make([]string, len(batch))
+		index := t.keyIndex(i)
+		col := t.columns[index]
+		kind := "text"
+		switch col {
+		case "owner_key":
+			kind = "bytea"
+		case "revision":
+			kind = "bigint"
+		}
+		vals := make([]any, len(batch))
 		for j, row := range batch {
-			key, ok := row[i].(string)
-			if !ok || key == "" {
-				return nil, errTransfer
+			if index >= len(row) || row[index] == nil {
+				return "", nil, errTransfer
 			}
-			vals[j] = key
+			if kind == "text" {
+				if key, ok := row[index].(string); !ok || key == "" {
+					return "", nil, errTransfer
+				}
+			}
+			vals[j] = row[index]
 		}
 		args = append(args, vals)
-		col := t.columns[i]
 		keys = append(keys, col)
-		arrays = append(arrays, fmt.Sprintf("$%d::text[]", i+1))
-		on = append(on, "r."+col+"=k."+col+` COLLATE "C"`)
+		arrays = append(arrays, fmt.Sprintf("$%d::%s[]", i+1, kind))
+		// The parameter arrays have default collation. Let each table
+		// column supply its own collation so its index matches the join,
+		// including composite keys with differently collated columns.
+		on = append(on, "r."+col+"=k."+col)
 	}
 	sql := "SELECT r." + strings.Join(t.columns, ",r.") + " FROM unnest(" + strings.Join(arrays, ",") + ") WITH ORDINALITY AS k(" + strings.Join(keys, ",") + ",ord) JOIN phebs." + t.name + " r ON " + strings.Join(on, " AND ") + " ORDER BY k.ord"
-	return tx.Query(ctx, sql, args...)
+	return sql, args, nil
 }
 
 // Compare every field in its PostgreSQL binary representation, distinguishing
@@ -221,7 +258,11 @@ func (t *transferTable) copyPage(ctx context.Context, tx pgx.Tx, batch [][]any) 
 	if err != nil || n != int64(len(batch)) {
 		return errors.New("copy rejected")
 	}
-	rows, err := t.readPage(ctx, tx, batch)
+	sql, args, err := t.pageQuery(batch)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
 		return errTransfer
 	}
