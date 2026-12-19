@@ -244,7 +244,7 @@ func TestPostgresTransferPreflight(t *testing.T) {
 	t.Log("second grant page failure and silent key mutation rolled back, identical retry verified OIDC, credentials, sessions and retired lease")
 	var result transferPreflight
 	must(json.Unmarshal(output.Bytes(), &result))
-	if result.Operation != "rehearse-rollback" || len(result.Owners) != 10 || len(result.Pending) == 0 || len(result.Excluded) == 0 {
+	if result.Operation != "rehearse-rollback" || len(result.Owners) != 29 || len(result.Pending) == 0 || len(result.Excluded) == 0 {
 		t.Fatal("missing owner report")
 	}
 	for _, name := range []string{"auth_setup", "auth_user", "auth_session", "api_key", "repo", "repo_connection", "repo_permission", "audit_event", "usage_event", "job"} {

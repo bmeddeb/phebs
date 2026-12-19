@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var errTransfer = errors.New("PostgreSQL transfer rehearsal failed")
+var errTransfer = errors.New("PostgreSQL transfer failed")
 
 type TransferTotals struct {
 	Rows   int64  `json:"rows"`
@@ -49,13 +49,31 @@ func transferTables() map[string]*transferTable {
 	add("repo_connection", "connection,repo", 2)
 	add("repo_permission", "repo,identity", 2)
 	add("job", "kind,id,target,status,attempts,error,created_at,not_before,claimed_at,heartbeat_at,finished_at,claimed_by,lease,recovery,force", 2)
+	add("typed_index_intent", "repo,body", 1)
+	add("evidence_run", runColumns, 1)
+	add("evidence_atom", "id,payload", 1)
+	add("evidence_occurrence", "run_id,id,atom,payload", 2)
+	add("evidence_assertion", "run_id,id,predicate,subject,object_value,lineage,unresolved,refs,payload", 2)
+	add("evidence_chunk", "run_id,id,digest,facts,rows_count,refs", 2)
+	add("evidence_attempt", "scope,repo,run_id,status,payload", 1)
+	add("evidence_outcome", "repo,domain,scope,repair,payload", 2)
+	add("proof_bundle", "id,content,repositories,run_ids,retained_sec,retained_ns", 1)
+	add("evidence_pin", "run_id,owner,owner_key,partitioned,proof_id", 2)
+	add("service_object", "digest,payload", 1)
+	add("service_authority", "identity,logical_digest", 1)
+	add("catalog_history", "digest,repo,backend,recorded,authority,collecting,logical_bytes", 1)
+	add("catalog_edge", "root,member", 2)
+	add("service_candidate", "repo,backend,root,revision,published", 2)
+	add("service_summary", "repo,backend,revision,digest,payload", 2)
+	add("service_state", "repo,backend,service_key,revision,payload", 3)
+	add("service_reference", "generation,repo,root,payload", 1)
+	add("service_selector", "repo,backend,revision,payload", 1)
 	return tables
 }
 
-// RehearseTransfer always rolls back, including on a successful comparison.
-// Reacquire the installation lock and recheck the identity after the cold copy.
-// The caller must hold source custody through rollback.
-func RehearseTransfer(ctx context.Context, cfg config.Storage, expected TransferTarget, source *store.Surreal, at time.Time) (map[string]TransferTotals, error) {
+// TransferOffline rechecks the target under the installation lock. A
+// rehearsal follows the same import and validation path through rollback.
+func TransferOffline(ctx context.Context, cfg config.Storage, expected TransferTarget, source *store.Surreal, at time.Time, cut TransferCutover) (map[string]TransferTotals, error) {
 	c, err := poolConfig(cfg, migrator)
 	if err != nil {
 		return nil, err
@@ -75,16 +93,51 @@ func RehearseTransfer(ctx context.Context, cfg config.Storage, expected Transfer
 	if got != expected {
 		return nil, ErrIdentity
 	}
+	if cut.Validate == nil {
+		return nil, errTransfer
+	}
+	if cut.Install != nil {
+		if cut.Binding == "" || cut.Target == "" || cut.Stage == "" {
+			return nil, errTransfer
+		}
+		if err := quarantineTarget(ctx, conn, got.Installation, cut.Binding, cut.Target); err != nil {
+			return nil, failure(ctx, errTransfer)
+		}
+		if err := bindDirectory(cut.Stage, got.Installation, 0); err != nil {
+			return nil, ErrIdentity
+		}
+		if err := bindRestoreReceipt(cut.Stage, got.Installation, cut.Binding, cut.Target, true); err != nil {
+			return nil, ErrIdentity
+		}
+	}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return nil, failure(ctx, errTransfer)
 	}
 	// Closing the dedicated session also aborts the transaction on failure.
-	if _, err := tx.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout = 0; SET LOCAL statement_timeout = 0"); err != nil {
+	if _, err := tx.Exec(ctx, "SET LOCAL synchronous_commit = on; SET LOCAL idle_in_transaction_session_timeout = 0; SET LOCAL statement_timeout = 0"); err != nil {
 		return nil, failure(ctx, errTransfer)
 	}
 	tables := transferTables()
+	// Do not silently omit a new durable owner added to native recovery.
+	if len(tables) != len(archiveTables) {
+		return nil, errTransfer
+	}
+	for _, name := range archiveTables {
+		if tables[name] == nil {
+			return nil, errTransfer
+		}
+	}
 	if err := source.VisitOfflineRows(ctx, transferWriters(ctx, tx, tables, at)); err != nil {
+		return nil, failure(ctx, fmt.Errorf("%w: %w", errTransfer, err))
+	}
+	if err := source.VisitOfflineEvidence(ctx, evidenceWriters(ctx, tx, tables)); err != nil {
+		return nil, failure(ctx, fmt.Errorf("%w: %w", errTransfer, err))
+	}
+	if err := reconcileEvidence(ctx, tx); err != nil {
+		return nil, err
+	}
+	if err := source.VisitOfflineServices(ctx, serviceWriters(ctx, tx, tables)); err != nil {
 		return nil, failure(ctx, fmt.Errorf("%w: %w", errTransfer, err))
 	}
 	var linked bool
@@ -107,6 +160,15 @@ func RehearseTransfer(ctx context.Context, cfg config.Storage, expected Transfer
 		}
 		t.totals.SHA256 = fmt.Sprintf("sha256:%x", t.digest.Sum(nil))
 		report[name] = t.totals
+	}
+	if err := cut.Validate(ArchiveView{tx}); err != nil {
+		return nil, failure(ctx, errService)
+	}
+	if cut.Install != nil {
+		if err := commitTransfer(ctx, tx, got.Installation, cut); err != nil {
+			return nil, err
+		}
+		return report, nil
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		return nil, failure(ctx, errTransfer)
@@ -140,7 +202,7 @@ func (t *transferTable) readPage(ctx context.Context, tx pgx.Tx, batch [][]any) 
 		arrays = append(arrays, fmt.Sprintf("$%d::text[]", i+1))
 		on = append(on, "r."+col+"=k."+col+` COLLATE "C"`)
 	}
-	sql := "SELECT r.* FROM unnest(" + strings.Join(arrays, ",") + ") WITH ORDINALITY AS k(" + strings.Join(keys, ",") + ",ord) JOIN phebs." + t.name + " r ON " + strings.Join(on, " AND ") + " ORDER BY k.ord"
+	sql := "SELECT r." + strings.Join(t.columns, ",r.") + " FROM unnest(" + strings.Join(arrays, ",") + ") WITH ORDINALITY AS k(" + strings.Join(keys, ",") + ",ord) JOIN phebs." + t.name + " r ON " + strings.Join(on, " AND ") + " ORDER BY k.ord"
 	return tx.Query(ctx, sql, args...)
 }
 

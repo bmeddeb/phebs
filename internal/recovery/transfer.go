@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/bmeddeb/phebs/internal/config"
+	"github.com/bmeddeb/phebs/internal/relationshippublication"
 	"github.com/bmeddeb/phebs/internal/store"
+	"github.com/bmeddeb/phebs/internal/store/postgres"
 )
 
 var errOfflineCopy = errors.New("cannot verify private copy of stopped SurrealDB source")
@@ -79,7 +82,7 @@ func WithTransferSource(ctx context.Context, source, target string, m Manifest, 
 	if m.Schema != ManifestSchema || len(m.Inventory) != 6 || m.Inventory[0].Path != DatabaseName {
 		return errOfflineCopy
 	}
-	dir, err := os.MkdirTemp(target, ".phebs-transfer-")
+	dir, err := os.MkdirTemp(filepath.Dir(target), ".phebs-transfer-")
 	if err != nil {
 		return errOfflineCopy
 	}
@@ -120,4 +123,65 @@ func WithTransferSource(ctx context.Context, source, target string, m Manifest, 
 		}
 	}()
 	return visit(db)
+}
+
+// TransferPostgres is called with the source locked and a verified v9
+// inventory. Only private copies are opened by the database and repair code.
+func TransferPostgres(ctx context.Context, source, backup, target string, m Manifest, cfg config.Storage, expected postgres.TransferTarget, binding string) (report map[string]postgres.TransferTotals, retErr error) {
+	parent := filepath.Dir(target)
+	scratch, err := os.MkdirTemp(parent, ".phebs-transfer-files-")
+	if err != nil {
+		return nil, errOfflineCopy
+	}
+	defer func() {
+		if os.RemoveAll(scratch) != nil {
+			retErr = errors.New("transfer artifact cleanup failed")
+		}
+	}()
+	stage := filepath.Join(scratch, "installed")
+	if err := os.Mkdir(stage, 0700); err != nil {
+		return nil, errOfflineCopy
+	}
+	for _, a := range m.Inventory[1:] {
+		if err := stagePostgresInput(ctx, backup, scratch, a); err != nil {
+			return nil, errors.Join(ctx.Err(), errOfflineCopy)
+		}
+	}
+	if err := extractPostgresFiles(ctx, scratch, stage); err != nil {
+		return nil, errors.Join(ctx.Err(), errors.New("transfer artifact extraction failed"))
+	}
+	err = WithTransferSource(ctx, source, target, m, func(db *store.Surreal) error {
+		if _, err := db.RepairServiceCatalogV3Startup(ctx); err != nil {
+			return errors.Join(ctx.Err(), errOfflineCopy)
+		}
+		recovered, err := relationshippublication.RecoverAll(ctx, stage, db)
+		if err != nil || recovered.Invalid != 0 {
+			return errors.Join(ctx.Err(), errors.New("invalid relationship generation"))
+		}
+		// Use native recovery order so the selected V3 snapshot survives
+		// partial progress and caller revisions advance exactly once.
+		if db.RestoreSelectedServiceStateV3ForRestore(ctx) != nil || clearGenerationScheduleState(ctx, db) != nil ||
+			db.ClearTypedIndexForRestore(ctx) != nil || clearCallerPublicationState(ctx, db) != nil ||
+			clearCandidateManifestPublications(ctx, db) != nil || clearResolverCatalogPublications(ctx, db) != nil ||
+			ValidateServiceRuntimeSelections(ctx, stage, db) != nil {
+			return errors.Join(ctx.Err(), errors.New("private transfer source recovery failed"))
+		}
+		cut := postgres.TransferCutover{Target: target, Stage: stage, Binding: binding, Validate: func(v postgres.ArchiveView) error {
+			return ValidateServiceRuntimeSelections(ctx, stage, v)
+		}}
+		if binding != "" {
+			cut.Install = func() error {
+				if err := store.FenceTransferSource(source, binding); err != nil {
+					return err
+				}
+				return publishTransferFiles(ctx, stage, target, false)
+			}
+		}
+		report, err = postgres.TransferOffline(ctx, cfg, expected, db, m.CreatedAt, cut)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return report, nil
 }

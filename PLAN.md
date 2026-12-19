@@ -22949,3 +22949,12 @@ for the first service, none for the second and a missing-service error.
   rollback and target emptiness afterward. No live request or worker
   pays the cold copy, full export or per-table reconciliation costs.
   Keep incomplete owners explicit in the report and cutover disabled.
+- **2026-12-18.** Extend the same page reconciliation to evidence,
+  proofs and pins, V2 and V3 catalogs, service state and typed profiles.
+  Reuse native recovery on private copies and validate the selected
+  artifacts against both stores. Commit a quarantine first. Fence the
+  stopped source before installing files, then commit the import, epoch
+  and quarantine removal together. Keep one transaction to prevent
+  partial rows from surviving a failed transfer. Budget WAL accordingly.
+  Rollback quarantines the target before releasing the source and is
+  refused after runtime admission. Recover later writes on PostgreSQL.

@@ -81,7 +81,11 @@ func offlinePages[R, V any](ctx context.Context, s *Surreal, table string, id fu
 	if len((*counts)[0].Result) == 1 {
 		remaining = (*counts)[0].Result[0].N
 	}
-	const limit = 128
+	limit := 128
+	switch table {
+	case "proof_bundle", "service_catalog_generation", "service_catalog_v3_member", "service_catalog_v3_root":
+		limit = 1
+	}
 	from := table
 	var previous string
 	for {
@@ -93,7 +97,7 @@ func offlinePages[R, V any](ctx context.Context, s *Surreal, table string, id fu
 			return errors.New("transfer page unavailable")
 		}
 		batch := (*rows)[0].Result
-		if int64(len(batch)) != min(remaining, limit) {
+		if int64(len(batch)) != min(remaining, int64(limit)) {
 			return errOfflineRow
 		}
 		if len(batch) == 0 {

@@ -124,15 +124,7 @@ func admitRestore(ctx context.Context, c *pgx.Conn, src BackupSource, manifest, 
 	if err := checkEmptyTables(ctx, c); err != nil {
 		return "", 0, err
 	}
-	err = pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `CREATE TABLE phebs.restore_pending(
-        singleton boolean PRIMARY KEY CHECK(singleton), manifest text NOT NULL,
-        target text NOT NULL, installation text NOT NULL, next_page bigint NOT NULL CHECK(next_page>=0))`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "INSERT INTO phebs.restore_pending VALUES(true,$1,$2,$3,0)", manifest, target, id)
-		return err
-	})
+	err = quarantineTarget(ctx, c, id, manifest, target)
 	if err != nil {
 		return "", 0, failure(ctx, errRestore)
 	}
@@ -253,4 +245,17 @@ func RestoreArchive(ctx context.Context, cfg config.Storage, src BackupSource, m
 		return failure(ctx, errRestore)
 	}
 	return nil
+}
+
+func quarantineTarget(ctx context.Context, c *pgx.Conn, id, manifest, target string) error {
+	return pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
+		// Rollback must not release a source until this barrier survives a crash.
+		if _, err := tx.Exec(ctx, `SET LOCAL synchronous_commit = on; CREATE TABLE phebs.restore_pending(
+        singleton boolean PRIMARY KEY CHECK(singleton), manifest text NOT NULL,
+        target text NOT NULL, installation text NOT NULL, next_page bigint NOT NULL CHECK(next_page>=0))`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO phebs.restore_pending VALUES(true,$1,$2,$3,0)", manifest, target, id)
+		return err
+	})
 }

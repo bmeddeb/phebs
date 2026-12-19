@@ -5174,16 +5174,16 @@ Candidate, resolver and caller pointers and schedules rebuild.
 Old leases are invalid. Revalidate typed profiles before requesting
 generated navigation. Check authenticated search and navigation over
 HTTP and MCP after indexing completes. Run `make ci-postgres` for the
-disposable integration tests. Cross-engine transfer and exact accounting
-remain unsupported for this experimental profile.
+disposable integration tests. Exact accounting remains unsupported for this experimental profile.
 
-#### Offline transfer preflight
+#### Offline transfer from SurrealDB
 
 Use `preflight-postgres-transfer` to check a proposed SurrealDB to
 PostgreSQL transfer. By default the command only inspects the source,
 backup and destination. It copies no rows and does not switch backends.
 
-1. With this binary, create a v9 backup of the running SurrealDB source.
+1. Quiesce clients and workers. With this binary, create a v9 backup of
+   the running SurrealDB source. Allow outstanding jobs to settle first.
    Stop the source cleanly and suspend automatic restarts during the check.
    Keep the exact configuration file, backup and original database intact.
 2. Prepare a separate PostgreSQL 18 database with the roles above. Copy
@@ -5212,39 +5212,121 @@ The result describes the instant of inspection. Both locks are released
 on exit. A successful check cannot prove that no writes followed the
 backup. Keep the original installation authoritative.
 
-To rehearse part of the transfer, keep writes stopped from before backup
-through shutdown. Use a dedicated, disposable target. Allow space in its
-private data directory for a complete copy of the stopped SurrealKV
-database and another database export. Treat that copy, PostgreSQL data,
-WAL and database logs as sensitive even after rollback.
+Keep writes stopped throughout backup, rehearsal and transfer. Use a
+dedicated target. Protect its parent directory and allow space beside
+the target for a cold copy of SurrealKV, another database export, five
+file archives and their extracted contents. Budget for the complete
+PostgreSQL import, indexes and WAL in **one transaction**. Page limits
+bound application batches. They do not bound disk usage or downtime.
+Treat scratch space, reports, WAL and database logs as sensitive.
 
 ```sh
+umask 077
 phebs preflight-postgres-transfer -config source.yaml \
-  -backup /backups/source-01 -target-config target-migrate.yaml -rehearse
+  -backup /backups/source-01 -target-config target-migrate.yaml \
+  -rehearse > rehearsal.json
 ```
 
-The rehearsal starts SurrealDB on a private copy under the target and
-requires its new v9 database export to match the backup byte for byte.
-This checks the exported database only. It cannot detect changes to
-excluded tables or independently prove filesystem freshness. If the
-exports differ, quiesce writes and repeat backup and shutdown.
+Rehearsal and transfer start a private SurrealDB copy and require its
+fresh database export to match the backup byte for byte. If it differs,
+repeat backup and clean shutdown after quiescing writes. This check
+cannot detect changes to excluded tables or independently establish
+filesystem freshness. The copied archives are rehashed before extraction.
+Both modes repair the private copy and validate selected services against
+the staged artifacts and the imported rows.
 
-After rechecking the target identity and emptiness under the installation
-lock, the command copies up to 128 rows per page into one PostgreSQL
-transaction. It reads back each page and checks mapped fields, counts,
-API key ownership and retired leases. The JSON report includes row and
-page counts and SHA-256 digests in source record order for authentication,
-audit and usage history, repositories, connections, grants and jobs.
-The command always rolls back. Success requires an unused target after
-rollback. A process kill may leave a sensitive `.phebs-transfer-*`
-directory. Confirm that neither the command nor its private database
-child remains active before removing the abandoned copy.
+Under both ownership locks the importer rechecks the target, copies up
+to 128 records per page (one proof or catalog object at a time), reads
+each page back by key and compares the mapped binary fields. Each owner
+reports rows, pages and SHA-256 over length-prefixed fields in source
+record order. Empty owners are included. Rehearsal rolls back all rows,
+checks target emptiness and leaves the source available.
 
-The `pending` and `excluded` lists distinguish unfinished owners from
-derived state. Evidence, service catalogs, typed intents, file installation
-and cutover remain pending. Resume the original installation after the
-check. Do not start a PostgreSQL server for this installation or direct
-clients to the rehearsal database.
+- Check identity, OIDC, key, session, history, repository, connection,
+  grant and job counts. Active work and pending jobs other than sync,
+  fetch and index are canceled. No lease carries over.
+- Check evidence runs, atoms, occurrences, assertions, accounting,
+  attempts, outcomes, proofs and pins. Unsealed work is aborted. Sealed
+  historical runs retain their root digest and pins. SurrealDB has no
+  PostgreSQL seal replay witness, so rebuilding requires fresh extraction.
+- Check V2 and V3 catalog history, members, authority versions, candidates,
+  state revisions, tombstones, relationship references and selectors.
+  Only the recovered service snapshot is imported. Typed profiles keep
+  their epochs and require revalidation before a new request.
+- Inspect `verified_relationships`, `excluded`, `rebuild` and `pending`.
+  Generation workspaces, schedules, typed jobs and requests, retired
+  candidate outcomes and derived publication pointers are excluded.
+  Candidate manifests, resolver catalogs, caller maps and extraction
+  roots rebuild. The caller revision advances to invalidate old receipts.
+
+##### Commit the transfer
+
+Keep both servers and automatic restarts disabled. Retain the exact
+configuration files, backup, original directories and rehearsal report.
+Use the verified manifest and target installation from that report.
+
+```sh
+manifest=$(jq -er .manifest_sha256 rehearsal.json)
+installation=$(jq -er .target.installation rehearsal.json)
+phebs transfer-postgres -config source.yaml -backup /backups/source-01 \
+  -target-config target-migrate.yaml -manifest "$manifest" \
+  -installation "$installation" > transfer.json
+jq -e '.operation == "transferred"' transfer.json
+diff -u <(jq -S .owners rehearsal.json) <(jq -S .owners transfer.json)
+```
+
+Use Bash for the comparison. Stop on any error or unexpected difference.
+The migrator commits a quarantine before loading rows. After validation
+it writes and syncs the source fence `.phebs-transferred`, installs the
+verified files by exclusive rename, then commits the imported data,
+epoch 1 and quarantine removal together. The source database stays
+intact. Keep older binaries and direct database writers stopped.
+They cannot enforce the fence.
+
+##### Roll back before first PostgreSQL startup
+
+**The last safe rollback point is before the first runtime admission.**
+Even a startup that fails later can advance the installation epoch.
+If the command was interrupted or its commit result is uncertain, keep
+both servers stopped. Check `identity` and `epoch` in `phebs.installation`
+and whether `phebs.restore_pending` exists using the migrator. To return
+to the source for a matching pending transfer or a committed epoch 1
+with its original receipt, run the following command.
+
+```sh
+phebs transfer-postgres -config source.yaml -backup /backups/source-01 \
+  -target-config target-migrate.yaml -manifest "$manifest" \
+  -installation "$installation" -rollback
+```
+
+Rollback quarantines the target before releasing the matching source
+fence. Repeat it after an interrupted rollback. Leave the rejected pair
+isolated. A failure before quarantine leaves an unused epoch 0 target
+and an unfenced source. If the source is fenced and the target cannot
+be verified, keep both offline and investigate. Never remove the fence
+or quarantine manually. After a verified rollback restart only the
+original SurrealDB service. To retry use a fresh database and directory
+and repeat preflight. Transfer has no page resume. After confirming
+that the command and its private child have exited, remove only abandoned
+`.phebs-transfer-*` siblings from this attempt.
+
+##### Verify cutover and recover after new writes
+
+Keep the old source fenced. Start only `phebs serve -config target-server.yaml`
+with PostgreSQL runtime credentials. Check readiness and anonymous access
+denial. Use an existing session and named key to compare a known proof,
+search hits and navigation over HTTP and MCP. Wait for indexing and
+candidate rebuilds to settle. Compare services, Atlas and Caller Map,
+then sync a new commit and verify its HEAD and search results. Take a new
+PostgreSQL backup. The disposable `make ci-postgres` fixture exercises
+these checks and both rollback windows.
+
+Once PostgreSQL has admitted a runtime, treat it as authoritative even
+if no client request was observed. Rollback is refused. Stop traffic,
+preserve the PostgreSQL database and matching artifacts, and repair
+that pair or restore a verified PostgreSQL backup into a fresh pair
+using the procedure above. Reconcile later writes from retained records
+before reopening. There is no reverse synchronization to SurrealDB.
 
 ### Candidate and resolver recovery
 

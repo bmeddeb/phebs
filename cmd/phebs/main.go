@@ -293,7 +293,7 @@ func runPhebs(args []string) (code int, retErr error) {
 		return 1, err
 	}
 	ctx := dispatchadmission.ProcessContext()
-	if len(args) > 0 && (args[0] == "serve" || args[0] == "migrate-postgres" || args[0] == "preflight-postgres-transfer" || args[0] == "backup" || args[0] == "restore") {
+	if len(args) > 0 && (args[0] == "serve" || args[0] == "migrate-postgres" || args[0] == "preflight-postgres-transfer" || args[0] == "transfer-postgres" || args[0] == "backup" || args[0] == "restore") {
 		var cancel, stopSignals context.CancelFunc
 		ctx, cancel, stopSignals = commandSignalContext(ctx)
 		defer stopSignals()
@@ -331,6 +331,8 @@ func runPhebs(args []string) (code int, retErr error) {
 		if errors.Is(err, errServeFlags) {
 			return 2, nil
 		}
+	case "transfer-postgres":
+		err = runPostgresTransfer(ctx, args[1:], os.Stdout, true)
 	case "preflight-postgres-transfer":
 		err = preflightPostgresTransfer(ctx, args[1:], os.Stdout)
 	case "migrate-postgres":
@@ -358,6 +360,7 @@ func runPhebs(args []string) (code int, retErr error) {
 func printUsage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  phebs migrate-postgres -config phebs.yaml (experimental, offline)")
+	fmt.Fprintln(os.Stderr, "  phebs transfer-postgres -config source.yaml -backup /path/to/backup -target-config target.yaml -manifest SHA256 -installation UUID [-rollback]")
 	fmt.Fprintln(os.Stderr, "  phebs preflight-postgres-transfer -config source.yaml -backup /path/to/backup -target-config target.yaml [-rehearse]")
 	fmt.Fprintln(os.Stderr, "  phebs serve [-config phebs.yaml] [-addr 127.0.0.1:3070]")
 	fmt.Fprintln(os.Stderr, "  phebs backup [-config phebs.yaml] -output /path/to/backup")

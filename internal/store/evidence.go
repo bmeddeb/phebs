@@ -181,6 +181,7 @@ func (r extractionAttemptRec) attempt() ExtractionAttempt {
 }
 
 type extractionDomainOutcomeRec struct {
+	RecID                   *models.RecordID             `json:"id"`
 	Repo                    string                       `json:"repo"`
 	Commit                  string                       `json:"commit"`
 	UnitDigest              string                       `json:"unit_digest"`
