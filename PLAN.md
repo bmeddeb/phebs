@@ -22924,3 +22924,16 @@ for the first service, none for the second and a missing-service error.
   counts against PostgreSQL. Exercise the production backup path with
   a short idle limit. Recognize a completed retry by its bound receipt
   and document cleanup of abandoned staging directories.
+
+### PHEBS-95 Offline SurrealDB to PostgreSQL transfer
+
+- **2026-12-18.** Start with a read-only preflight. Acquire the existing
+  local runtime lock without creating a file, adopting credentials or
+  removing a descriptor. Require a stopped source, a matching v9 backup
+  and separate directories. Verify the backup with its original config
+  and binaries. Keep application policy fixed across the backend change.
+- **2026-12-18.** Check the target through a read-only migrator session.
+  Reuse restore's installation lock, schema, epoch, quarantine and empty
+  table checks. Report only archive identities, artifact count and target
+  identity. The checks release both locks on return. A later importer must
+  recheck under lock and prove source freshness before enabling cutover.

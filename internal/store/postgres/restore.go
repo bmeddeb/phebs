@@ -46,9 +46,8 @@ func bindRestoreReceipt(dir, id, manifest, target string, create bool) error {
 	return bindMarker(dir, ".phebs-postgres-restore", fmt.Sprintf("%x", digest), create)
 }
 
-// Only the migrator can create the quarantine record. The same installation
-// lock serializes migration, runtime admission and offline restore.
-func admitRestore(ctx context.Context, c *pgx.Conn, src BackupSource, manifest, target string, resume bool) (string, int64, error) {
+// The caller closes the dedicated session to release the installation lock.
+func lockInstallation(ctx context.Context, c *pgx.Conn) (string, int64, error) {
 	var locked bool
 	if err := c.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", ownershipLock).Scan(&locked); err != nil {
 		return "", 0, failure(ctx, errConnection)
@@ -63,6 +62,39 @@ func admitRestore(ctx context.Context, c *pgx.Conn, src BackupSource, manifest, 
 	var epoch int64
 	if err := c.QueryRow(ctx, "SELECT identity::text,epoch FROM phebs.installation WHERE singleton").Scan(&id, &epoch); err != nil {
 		return "", 0, failure(ctx, errRestore)
+	}
+	return id, epoch, nil
+}
+
+func checkEmptyTables(ctx context.Context, c *pgx.Conn) error {
+	// Check the closed schema inventory, including every table normally
+	// omitted on recovery. The one initial auth_setup row must be pristine.
+	var checks []string
+	for _, group := range [][]string{archiveTables, regeneratedTables} {
+		for _, name := range group {
+			if name != "auth_setup" {
+				checks = append(checks, "NOT EXISTS (SELECT FROM phebs."+name+")")
+			}
+		}
+	}
+	var clean bool
+	if err := c.QueryRow(ctx, `SELECT (SELECT count(*) FROM pg_tables WHERE schemaname='phebs')=$1
+   AND EXISTS (SELECT FROM phebs.auth_setup WHERE singleton AND completed_at IS NULL)
+   AND `+strings.Join(checks, " AND "), len(archiveTables)+len(regeneratedTables)+2).Scan(&clean); err != nil {
+		return failure(ctx, errRestore)
+	}
+	if !clean {
+		return errPopulated
+	}
+	return nil
+}
+
+// Only the migrator can create the quarantine record. The same installation
+// lock serializes migration, runtime admission and offline restore.
+func admitRestore(ctx context.Context, c *pgx.Conn, src BackupSource, manifest, target string, resume bool) (string, int64, error) {
+	id, epoch, err := lockInstallation(ctx, c)
+	if err != nil {
+		return "", 0, err
 	}
 	pending, err := pendingRestore(ctx, c)
 	if err != nil {
@@ -89,24 +121,8 @@ func admitRestore(ctx context.Context, c *pgx.Conn, src BackupSource, manifest, 
 	if resume {
 		return "", 0, errors.New("no matching interrupted PostgreSQL restore")
 	}
-	// Check the closed schema inventory, including every table normally
-	// omitted on recovery. The one initial auth_setup row must be pristine.
-	var checks []string
-	for _, group := range [][]string{archiveTables, regeneratedTables} {
-		for _, name := range group {
-			if name != "auth_setup" {
-				checks = append(checks, "NOT EXISTS (SELECT FROM phebs."+name+")")
-			}
-		}
-	}
-	var clean bool
-	if err := c.QueryRow(ctx, `SELECT (SELECT count(*) FROM pg_tables WHERE schemaname='phebs')=$1
-   AND EXISTS (SELECT FROM phebs.auth_setup WHERE singleton AND completed_at IS NULL)
-   AND `+strings.Join(checks, " AND "), len(archiveTables)+len(regeneratedTables)+2).Scan(&clean); err != nil {
-		return "", 0, failure(ctx, errRestore)
-	}
-	if !clean {
-		return "", 0, errPopulated
+	if err := checkEmptyTables(ctx, c); err != nil {
+		return "", 0, err
 	}
 	err = pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `CREATE TABLE phebs.restore_pending(

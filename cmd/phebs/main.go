@@ -293,7 +293,7 @@ func runPhebs(args []string) (code int, retErr error) {
 		return 1, err
 	}
 	ctx := dispatchadmission.ProcessContext()
-	if len(args) > 0 && (args[0] == "serve" || args[0] == "migrate-postgres" || args[0] == "backup" || args[0] == "restore") {
+	if len(args) > 0 && (args[0] == "serve" || args[0] == "migrate-postgres" || args[0] == "preflight-postgres-transfer" || args[0] == "backup" || args[0] == "restore") {
 		var cancel, stopSignals context.CancelFunc
 		ctx, cancel, stopSignals = commandSignalContext(ctx)
 		defer stopSignals()
@@ -331,6 +331,8 @@ func runPhebs(args []string) (code int, retErr error) {
 		if errors.Is(err, errServeFlags) {
 			return 2, nil
 		}
+	case "preflight-postgres-transfer":
+		err = preflightPostgresTransfer(ctx, args[1:], os.Stdout)
 	case "migrate-postgres":
 		err = migratePostgres(ctx, args[1:])
 	case "backup":
@@ -356,6 +358,7 @@ func runPhebs(args []string) (code int, retErr error) {
 func printUsage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  phebs migrate-postgres -config phebs.yaml (experimental, offline)")
+	fmt.Fprintln(os.Stderr, "  phebs preflight-postgres-transfer -config source.yaml -backup /path/to/backup -target-config target.yaml")
 	fmt.Fprintln(os.Stderr, "  phebs serve [-config phebs.yaml] [-addr 127.0.0.1:3070]")
 	fmt.Fprintln(os.Stderr, "  phebs backup [-config phebs.yaml] -output /path/to/backup")
 	fmt.Fprintln(os.Stderr, "  phebs restore [-config phebs.yaml] -backup /path/to/backup [-target-config target.yaml] [-resume]")
@@ -426,6 +429,14 @@ func backup(ctx context.Context, args []string) error {
 	return nil
 }
 
+func sameRecoveryPolicy(source, target *config.Config) bool {
+	expected := *source
+	expected.Storage = target.Storage
+	expected.Server.DataDir = target.Server.DataDir
+	expected.Server.Addr = target.Server.Addr
+	return reflect.DeepEqual(expected, *target)
+}
+
 func restore(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
 	cfgPath := flags.String("config", "", "path to config file (defaults apply if omitted)")
@@ -460,11 +471,7 @@ func restore(ctx context.Context, args []string) error {
 		}
 		// Preserve application policy. Only connection details, the local
 		// destination and the listening address may differ on the new host.
-		expected := *cfg
-		expected.Storage = target.Storage
-		expected.Server.DataDir = target.Server.DataDir
-		expected.Server.Addr = target.Server.Addr
-		if !reflect.DeepEqual(expected, *target) {
+		if !sameRecoveryPolicy(cfg, target) {
 			return errors.New("restore target configuration mismatch")
 		}
 		selected, err := target.Storage.ResolveServer()

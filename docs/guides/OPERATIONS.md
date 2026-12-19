@@ -5177,6 +5177,42 @@ HTTP and MCP after indexing completes. Run `make ci-postgres` for the
 disposable integration tests. Cross-engine transfer and exact accounting
 remain unsupported for this experimental profile.
 
+#### Offline transfer preflight
+
+Use `preflight-postgres-transfer` to check a proposed SurrealDB to
+PostgreSQL transfer. This experimental command only inspects the source,
+backup and destination. It copies no rows and does not switch backends.
+
+1. With this binary, create a v9 backup of the running SurrealDB source.
+   Stop the source cleanly and suspend automatic restarts during the check.
+   Keep the exact configuration file, backup and original database intact.
+2. Prepare a separate PostgreSQL 18 database with the roles above. Copy
+   the source configuration and change only `storage`, `server.data_dir`
+   and optionally `server.addr`. Use the migrator connection settings.
+   Create a separate empty target directory with mode 0700. Keep the
+   source, backup and target directories outside one another.
+3. Initialize the target schema and run the check with both configurations
+   protected from group and other access.
+
+```sh
+phebs migrate-postgres -config target-migrate.yaml
+phebs preflight-postgres-transfer -config source.yaml \
+  -backup /backups/source-01 -target-config target-migrate.yaml
+```
+
+Success prints a JSON report with the source manifest version, manifest
+and database digests, artifact count, target installation UUID and schema
+version. No connection details or credentials are included. The command
+refuses a running source, a remaining runtime descriptor, a used or
+quarantined target and a mismatched backup. Investigate a descriptor
+through normal source startup and clean shutdown. Do not delete it to
+bypass the check.
+
+The result describes the instant of inspection. Both locks are released
+on exit. A successful check cannot prove that no writes followed the
+backup. Keep the original installation authoritative. Transfer, content
+reconciliation and cutover are still pending.
+
 ### Candidate and resolver recovery
 
 A publication marker keeps candidate or resolver files unavailable until
