@@ -22875,3 +22875,7 @@ for the first service, none for the second and a missing-service error.
   Compare immutable proof content after restart. Distinguish an unsupported
   direct service submission from replay and stale dispatch. Keep storage,
   queue and pool metrics behind authentication with bounded labels.
+- **2026-12-18.** Keep `/api/health` independent of the supervised
+  SurrealDB child so a slow query or child restart cannot fail process
+  liveness. Probe storage on `/readyz`. Keep both routes behind the
+  PostgreSQL owner and epoch checks when that profile is selected.

@@ -5073,14 +5073,19 @@ and does not convert data. Do not remove a marker to bypass a mismatch.
    Startup checks the schema and installation before taking traffic.
    It never migrates or switches to another database after a failure.
 
-Probe `GET /readyz` for an empty 200. The existing `GET /api/health`
-success response stays unchanged. PostgreSQL checks the owner and reads
-the installation epoch through the worker pool with a one-second budget
-on each request. During a transient failure new requests, including MCP,
-receive 503. Retry after the database recovers. A lost owner session or
-replaced epoch stops the process with an error. Have the supervisor restart
-it with backoff after connectivity returns. Restart with the same pair to
-recover interrupted publications and leases. SIGTERM stops admission and
+Use `GET /readyz` to check storage readiness. It returns an empty 200
+on success and 503 when storage is unavailable. With supervised SurrealDB,
+`GET /api/health` checks process liveness and returns `{"status":"ok"}`
+even while the database child restarts.
+
+PostgreSQL gates both endpoints along with other requests. It checks
+the owner and reads the installation epoch through the worker pool with
+a one-second budget on each request. During a transient failure new
+requests, including MCP, receive 503. Retry after the database recovers.
+A lost owner session or replaced epoch stops the process with an error.
+Have the supervisor restart it with backoff after connectivity returns.
+Restart with the same pair to recover interrupted publications and leases.
+SIGTERM stops admission and
 drains workers before releasing ownership.
 
 Read authenticated `GET /metrics` for `phebs_storage_info` and

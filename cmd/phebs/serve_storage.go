@@ -57,7 +57,7 @@ func (d *serveDeps) admitStoreRequests(next http.Handler) http.Handler {
 		if err == nil {
 			if pg != nil {
 				ctx, err = pg.Admit(ctx)
-			} else if r.URL.Path == "/readyz" || r.URL.Path == "/api/health" {
+			} else if r.URL.Path == "/readyz" {
 				err = d.probeStore(ctx)
 			}
 		}
