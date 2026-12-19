@@ -5109,7 +5109,7 @@ exercise this sequence with `make ci-postgres`.
 
 ### PostgreSQL typed indexing intent
 
-Run `make ci-postgres` to exercise the offline upgrade to schema 17
+Run `make ci-postgres` to exercise the offline upgrade to schema 19
 on a disposable database. The [typed indexing tests](../../PLAN.md#phebs-91-typed-indexing-intent)
 reopen the saved profile and reject installs against a superseded source
 or profile epoch. A restored profile still needs operator revalidation.
@@ -5133,6 +5133,42 @@ cancellation and requires verified cleanup before release.
 
 PostgreSQL server selection and automatic collection remain disabled.
 The default server backend is unchanged.
+
+### PostgreSQL proof bundles
+
+The PostgreSQL integration fixture stores proof bundles and their evidence
+pins together. The API checks every referenced repository on each read.
+A revoked grant hides a retained proof even for a client that knows its ID.
+Disabling expiry leaves the access check in place.
+
+An expiry sweep removes at most one eligible bundle and only its own pins.
+The separate evidence sweep decides when an unpinned run can be reclaimed.
+Run `make ci-postgres` to check restart, permission revocation, transaction
+rollback, shared pins and a refresh racing expiry. These tests do not
+enable automatic PostgreSQL retention in the server.
+
+### PostgreSQL retention and restart
+
+Run the offline migration before opening a schema 19 store. Allow time
+for the migration to read existing catalog objects and rebuild pin and
+service references. An interrupted upgrade rolls back with its version.
+Schema 18 did not record historical catalog timestamps. Cleanup keeps
+those generations until enough dated replacements exist to meet the
+rollback policy.
+
+The [retention tests](../../PLAN.md#phebs-92-proof-bundles-and-retention)
+run in the disposable PostgreSQL fixture. Job counts resume from saved
+progress. Schedule cleanup keeps two inactive schedules per repository
+and stage, as well as current work and running leases. Age alone cannot
+expire a schedule. Catalog cleanup checks relationship pins, selected
+service views and shared members. Typed cleanup checks workspace ownership
+and reader locks before removing files or control rows.
+
+A short sweep can mean that a pin, lease or rollback policy still protects
+the remaining records. Review the reported cursor, scanned and deleted
+counts, and logical and physical byte totals separately. Leave the cursor
+and pin tables intact across restarts. A zero proof lifetime keeps proof
+bundles and their pins indefinitely. Evidence maintenance remains independent.
 
 ### Generation scheduler boundary
 

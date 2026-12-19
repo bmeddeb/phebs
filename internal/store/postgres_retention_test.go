@@ -1,0 +1,465 @@
+//go:build postgresintegration
+
+package store_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bmeddeb/phebs/internal/lifecycle"
+	sc "github.com/bmeddeb/phebs/internal/servicecatalog"
+	v3 "github.com/bmeddeb/phebs/internal/servicecatalogv3"
+	"github.com/bmeddeb/phebs/internal/store"
+	"github.com/bmeddeb/phebs/internal/store/postgres"
+	"github.com/jackc/pgx/v5"
+)
+
+type retentionDB interface {
+	GetServiceCatalogGeneration(context.Context, string, string) (*sc.Publication, error)
+	serviceDB
+	lifecycle.CursorStore
+	lifecycle.JobStore
+	lifecycle.CatalogStore
+	lifecycle.CatalogV3Store
+	lifecycle.GenerationScheduleStore
+	store.RetentionStatusStore
+	store.DerivedRetentionStore
+	store.ServiceCatalogV3RelationshipReferenceStore
+}
+
+func retentionPair(t *testing.T, name string, run func(*testing.T, retentionDB)) {
+	t.Helper()
+	t.Run("surreal", func(t *testing.T) { run(t, newTestStore(t)) })
+	t.Run("postgres", func(t *testing.T) { run(t, postgresFixture(t, "phebs_ret_"+name)()) })
+}
+func measureRetention(t *testing.T, owner string) func(int) {
+	start, _ := postgres.IntegrationQueries()
+	before := postgres.IntegrationRows()
+	return func(n int) {
+		end, _ := postgres.IntegrationQueries()
+		if end > start {
+			t.Logf("sweep owner=%s queries=%d returned=%d deleted=%d", owner, end-start, postgres.IntegrationRows()-before, n)
+		}
+	}
+}
+
+func TestPostgresRetentionJobs(t *testing.T) {
+	retentionPair(t, "jobs", func(t *testing.T, db retentionDB) {
+		ctx := t.Context()
+		for i := range 5 {
+			_, err := db.CreateJob(ctx, store.JobSync, fmt.Sprintf("target-%d", i))
+			mustService(t, err)
+			j, err := db.ClaimJob(ctx, store.JobSync, "worker")
+			mustService(t, err)
+			if i < 4 {
+				mustService(t, db.SetJobStatus(ctx, *j, store.StatusRunning, ""))
+				j.Status = store.StatusRunning
+				mustService(t, db.SetJobStatus(ctx, *j, store.StatusDone, ""))
+			}
+		}
+		page, err := db.ScanJobLifecycle(ctx, store.JobSync, "", 2)
+		mustService(t, err)
+		if len(page.Rows) != 2 || page.Next == "" {
+			t.Fatal(page)
+		}
+		mustService(t, db.CompareAndSwapLifecycleCursor(ctx, "jobs", 0, page.Next))
+		if err := db.CompareAndSwapLifecycleCursor(ctx, "jobs", 0, "bad"); !errors.Is(err, store.ErrLifecycleCursorConflict) {
+			t.Fatal(err)
+		}
+		cutoff := time.Now().Add(-time.Hour)
+		if n, e := db.DeleteOldestTerminalJobs(ctx, store.JobSync, &cutoff, 2); e != nil || n != 0 {
+			t.Fatal(n, e)
+		}
+		done := measureRetention(t, "jobs")
+		n, err := db.DeleteOldestTerminalJobs(ctx, store.JobSync, nil, 2)
+		mustService(t, err)
+		done(n)
+		if n != 2 {
+			t.Fatal(n)
+		}
+		page, err = db.ScanJobLifecycle(ctx, store.JobSync, "", 64)
+		mustService(t, err)
+		if len(page.Rows) != 3 {
+			t.Fatal(page)
+		}
+		var live int
+		for _, r := range page.Rows {
+			if r.Status == store.StatusClaimed || r.Status == store.StatusRunning {
+				live++
+			}
+		}
+		if live != 1 {
+			t.Fatal(page)
+		}
+	})
+}
+
+func TestPostgresRetentionSchedules(t *testing.T) {
+	generationFixture(t, "phebs_ret_gen", func(t *testing.T, open func() generationDB, _ func() uint64) {
+		ctx := t.Context()
+		db := open()
+		defer func() { mustService(t, db.Close(ctx)) }()
+		var lease store.GenerationChunk
+		var current string
+		for i := range 5 {
+			spec := scheduleSpec("retained", i+1)
+			g, err := db.EnqueueGenerationSchedule(ctx, spec)
+			mustService(t, err)
+			current = g.Digest
+			_, err = db.ExpandGenerationSchedule(ctx, spec.Repository, spec.Stage, spec.Generation)
+			mustService(t, err)
+			if i == 0 {
+				c, err := db.ClaimGenerationChunk(ctx, spec.ResourceClass, "lease")
+				mustService(t, err)
+				lease = *c
+			}
+		}
+		cursor := ""
+		var total int
+		for turn := range 60 {
+			done := measureRetention(t, "schedule")
+			v, err := db.(lifecycle.GenerationScheduleStore).SweepGenerationScheduleLifecycle(ctx, cursor, 2, 3, 2)
+			mustService(t, err)
+			if v.Deleted > 3 || v.Scanned > 2 {
+				t.Fatal(v)
+			}
+			if v.Deleted > 0 {
+				done(v.Deleted)
+			}
+			total += v.Deleted
+			cursor = v.Cursor
+			if turn == 0 {
+				mustService(t, db.(lifecycle.CursorStore).CompareAndSwapLifecycleCursor(ctx, "gen", 0, cursor))
+				mustService(t, db.Close(ctx))
+				db = open()
+				got, rev, err := db.(lifecycle.CursorStore).GetLifecycleCursor(ctx, "gen")
+				mustService(t, err)
+				if got != cursor || rev != 1 {
+					t.Fatal(got, rev)
+				}
+			}
+		}
+		if total != 6 {
+			t.Fatalf("expected one schedule and five chunks, got %d", total)
+		}
+		g, err := db.GetGenerationSchedule(ctx, lease.Repository, lease.Stage)
+		mustService(t, err)
+		if g.Digest != current {
+			t.Fatal("lost current")
+		}
+	})
+}
+
+func TestPostgresRetentionCatalogs(t *testing.T) {
+	retentionPair(t, "cat", func(t *testing.T, db retentionDB) {
+		ctx := t.Context()
+		seedServices(t, db)
+		var roots []string
+		var gens []v3.Generation
+		for i := range 6 {
+			gens = append(gens, servicesAtCommit(t, 3, "same", "shared", fmt.Sprintf("%040x", i+1)))
+		}
+		slices.SortFunc(gens, func(a, b v3.Generation) int { return strings.Compare(a.Root.Digest, b.Root.Digest) })
+		for _, g := range gens {
+			mustService(t, db.SetRepoIndexed(ctx, serviceRepo, g.Root.Binding.Source.Commit, time.Now()))
+			mustService(t, db.PublishServiceCatalogV3Candidate(ctx, g))
+			roots = append(roots, g.Root.Digest)
+		}
+		cursor := ""
+		total := 0
+		for range 50 {
+			done := measureRetention(t, "catalog-v3")
+			v, err := db.SweepServiceCatalogV3Lifecycle(ctx, cursor, 2, 1, 3)
+			mustService(t, err)
+			if v.Deleted > 1 || v.Scanned > 2 {
+				t.Fatal(v)
+			}
+			if v.DeletedMemberBytes != 0 {
+				t.Fatal("shared member reclaimed")
+			}
+			if v.DeletedRootBytes > 0 {
+				total++
+			}
+			if v.Deleted > 0 {
+				done(v.Deleted)
+			}
+			cursor = v.Cursor
+		}
+		if total != 3 {
+			t.Fatalf("removed %d generations", total)
+		}
+		for i, d := range roots {
+			_, err := db.ReadServiceCatalogV3Root(ctx, serviceRepo, d)
+			if (i >= 3) != (err == nil) {
+				t.Fatal(i, err)
+			}
+		}
+		_, err := db.GetServiceCatalogV3Candidate(ctx, serviceRepo)
+		mustService(t, err)
+	})
+	retentionPair(t, "legacy", func(t *testing.T, db retentionDB) {
+		ctx := t.Context()
+		seedServices(t, db)
+		var digests []string
+		var pubs []sc.Publication
+		for i := range 5 {
+			pubs = append(pubs, testCatalogPublication(t, serviceRepo, serviceHead, fmt.Sprint(i), "orders"))
+		}
+		slices.SortFunc(pubs, func(a, b sc.Publication) int { return strings.Compare(a.GenerationDigest, b.GenerationDigest) })
+		for _, p := range pubs {
+			mustService(t, db.PublishServiceCatalog(ctx, p))
+			digests = append(digests, p.GenerationDigest)
+		}
+		cursor := ""
+		for range 20 {
+			done := measureRetention(t, "catalog-v2")
+			v, err := db.SweepCatalogLifecycle(ctx, cursor, 2, 1, 3)
+			mustService(t, err)
+			if v.Deleted > 1 || v.Scanned > 2 {
+				t.Fatal(v)
+			}
+			if v.Deleted > 0 {
+				done(v.Deleted)
+			}
+			cursor = v.Cursor
+		}
+		for i, d := range digests {
+			_, err := db.GetServiceCatalogGeneration(ctx, serviceRepo, d)
+			if (i >= 2) != (err == nil) {
+				t.Fatal(i, err)
+			}
+		}
+	})
+}
+
+func retentionRequest(k store.RetentionComponent) store.RetentionComponentRequest {
+	return store.RetentionComponentRequest{Component: k, ReportedIdentities: 1, ScanIdentities: 2}
+}
+func TestPostgresRetentionDerived(t *testing.T) {
+	retentionPair(t, "derived", func(t *testing.T, db retentionDB) {
+		ctx := t.Context()
+		for i := range 2 {
+			f := newCallerPublicationFixture(t, db.(callerContract), fmt.Sprintf("github.com/acme/retained-%d", i))
+			mustService(t, db.(callerContract).PublishCallerGeneration(ctx, *f.job, f.publication))
+			mustService(t, db.SetJobStatus(ctx, *f.job, store.StatusDone, ""))
+			_, err := db.CancelPendingJobs(ctx, store.JobCallerLeaf, f.repository)
+			mustService(t, err)
+		}
+		req := []store.RetentionComponentRequest{retentionRequest(store.RetentionCandidatePublication), retentionRequest(store.RetentionResolverPublication), retentionRequest(store.RetentionCallerArtifacts), retentionRequest(store.RetentionFocusedRepositoryState)}
+		done := measureRetention(t, "derived-inventory")
+		v, err := db.CollectDerivedRetention(ctx, req)
+		done(0)
+		mustService(t, err)
+		if len(v.Results) != 3 || len(v.CandidateAuthorities) != 1 || len(v.ResolverAuthorities) != 1 || len(v.CallerAuthorities) != 1 || !v.CallerTruncated || !v.FocusedPartial {
+			t.Fatalf("derived results %+v caller %v", v.Results, v.CallerErr)
+		}
+		kinds := []store.RetentionComponent{store.RetentionExtractionRun, store.RetentionEvidenceChunk, store.RetentionExtractionDomainRoot, store.RetentionSnapshotEvidence, store.RetentionAssertion, store.RetentionEvidenceAtom, store.RetentionExtractionAttempt, store.RetentionExtractionOutcome, store.RetentionProofBundlePin, store.RetentionOtherEvidencePin, store.RetentionProofBundle, store.RetentionCallerPublication, store.RetentionCallerAdmission, store.RetentionCallerLeafOutcome, store.RetentionComponent(store.JobCallerLeaf)}
+		req = nil
+		for _, k := range kinds {
+			req = append(req, retentionRequest(k))
+		}
+		done = measureRetention(t, "core-inventory")
+		results, err := db.CollectCoreRetention(ctx, req)
+		done(0)
+		mustService(t, err)
+		for _, r := range results {
+			if r.Err != nil || r.Summary.ScannedIdentities > 2 || r.Summary.ReportedIdentities > 1 {
+				t.Fatal(r)
+			}
+			if r.Component == store.RetentionCallerPublication && (!r.Summary.Truncated || r.Summary.Bytes == nil || *r.Summary.Bytes == 0) {
+				t.Fatal(r)
+			}
+		}
+	})
+}
+
+// Force the cleaner to wait on a real publisher. The next statement must
+// observe the winner, including pins created after candidate discovery.
+func TestPostgresRetentionPinRace(t *testing.T) {
+	const name = "phebs_ret_pins"
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	open := postgresFixture(t, name)
+	db := open()
+	const repo, commit = "github.com/proof/retention", "12345678"
+	seedEvidenceRepo(t, db, repo, commit)
+	publish := func(version string) string {
+		r, err := beginExtractionRun(db, ctx, repo, commit, "grpc-consumer", version)
+		mustService(t, err)
+		mustService(t, db.PublishExtractionRun(ctx, r.ID, testCoverage(0, 0)))
+		return r.ID
+	}
+	old := publish("grpc-consumer@1")
+	publish("grpc-consumer@2")
+	admin := serviceAdmin(t, name)
+	tx, err := admin.Begin(ctx)
+	mustService(t, err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	_, err = tx.Exec(ctx, "SELECT id FROM phebs.evidence_run WHERE id=$1 FOR UPDATE", old)
+	mustService(t, err)
+	pin := make(chan error, 1)
+	go func() { pin <- db.PinRun(ctx, old, "pinned") }()
+	waitRetentionLocks(t, ctx, tx, 1)
+	sweep := make(chan error, 1)
+	go func() { _, err := db.SweepEvidence(ctx, time.Now(), 0); sweep <- err }()
+	waitRetentionLocks(t, ctx, tx, 2)
+	mustService(t, tx.Commit(ctx))
+	mustService(t, <-pin)
+	mustService(t, <-sweep)
+	mustService(t, db.Close(ctx))
+	db = open()
+	if n, e := sweepEvidenceRun(ctx, db, time.Now(), 0); n != 0 || e != nil {
+		t.Fatal(n, e)
+	}
+	var count int
+	mustService(t, admin.QueryRow(ctx, "SELECT count(*) FROM phebs.evidence_run WHERE status IN ('published','superseded')").Scan(&count))
+	if count != 2 {
+		t.Fatal("pin or current lost")
+	}
+}
+
+func TestPostgresRetentionTrimRestart(t *testing.T) {
+	ctx := t.Context()
+	const name = "phebs_ret_trim"
+	open := postgresFixture(t, name)
+	db := open()
+	admin := serviceAdmin(t, name)
+	_, err := admin.Exec(ctx, `INSERT INTO phebs.job(kind,target,status,created_at,finished_at)
+ SELECT 'connection_sync_job',n::text,'done',ARRAY[n,0],ARRAY[n,0] FROM generate_series(1,32)n`)
+	mustService(t, err)
+	key := "owner:" + lifecycle.JobOwner
+	cursor := `{"kind":0,"phase":"trim","count":100016,"remaining":16}`
+	mustService(t, db.CompareAndSwapLifecycleCursor(ctx, key, 0, cursor))
+	for range 2 {
+		owner := lifecycle.JobOwnerImpl{Store: db, Acquire: func(context.Context) (func(), error) { return func() {}, nil }}
+		done := measureRetention(t, "trim")
+		v := owner.Sweep(ctx, time.Now(), cursor, lifecycle.Limits{Deletes: 16, Candidates: 64})
+		mustService(t, v.Err)
+		if v.Deleted != 16 {
+			t.Fatal(v)
+		}
+		done(v.Deleted)
+		mustService(t, db.Close(ctx))
+		db = open()
+	}
+	page, err := db.ScanJobLifecycle(ctx, store.JobSync, "", 64)
+	mustService(t, err)
+	if len(page.Rows) != 16 {
+		t.Fatalf("replayed count trim removed %d rows", 32-len(page.Rows))
+	}
+	mustService(t, db.CompareAndSwapLifecycleCursor(ctx, key, 1, ""))
+	if _, err = db.TrimTerminalJobs(ctx, store.JobSync, 16, key, cursor); !errors.Is(err, store.ErrLifecycleCursorConflict) {
+		t.Fatal(err)
+	}
+}
+
+func TestPostgresRetentionPublicationRace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const name = "phebs_ret_publish"
+	open := postgresFixture(t, name)
+	db := open()
+	seedServices(t, db)
+	admin := serviceAdmin(t, name)
+	old := servicesFixture(t, 4, "one", "old")
+	next := servicesFixture(t, 4, "two", "next")
+	if old.Root.Digest > next.Root.Digest {
+		old, next = next, old
+	}
+	publish := func() error { return db.PublishServiceCatalogV3Candidate(ctx, old) }
+	advance := func() { mustService(t, db.PublishServiceCatalogV3Candidate(ctx, next)) }
+	mustService(t, publish())
+	advance()
+	sweep := func() (store.ServiceCatalogV3LifecycleSweep, error) {
+		return db.SweepServiceCatalogV3Lifecycle(ctx, "", 1, 1, 1)
+	}
+	race := func(write func() error) {
+		tx, err := admin.Begin(ctx)
+		mustService(t, err)
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		_, err = tx.Exec(ctx, "SELECT name FROM phebs.repo WHERE name=$1 FOR NO KEY UPDATE", serviceRepo)
+		mustService(t, err)
+		writer := make(chan error, 1)
+		go func() { writer <- write() }()
+		waitRetentionLocks(t, ctx, tx, 1)
+		cleaned := make(chan error, 1)
+		go func() {
+			v, e := sweep()
+			if e == nil && (v.RetiredLogicalBytes != 0 || v.Deleted != 0) {
+				e = errors.New("retired a newly protected root")
+			}
+			cleaned <- e
+		}()
+		waitRetentionLocks(t, ctx, tx, 2)
+		mustService(t, tx.Commit(ctx))
+		mustService(t, <-writer)
+		mustService(t, <-cleaned)
+		_, err = db.ReadServiceCatalogV3Root(ctx, serviceRepo, old.Root.Digest)
+		mustService(t, err)
+	}
+	race(publish)
+	advance()
+	ref := store.ServiceCatalogV3RelationshipReference{Repository: serviceRepo, RelationshipGenerationDigest: candidateDigest('a'), RelationshipRootDigest: candidateDigest('b'), CatalogRootDigest: old.Root.Digest, CatalogControlRevision: 1, StateControlRevision: 1, StateSummaryDigest: candidateDigest('c')}
+	recoverPin := func() error { return db.RecoverServiceCatalogV3RelationshipReference(ctx, ref) }
+	race(recoverPin)
+	mustService(t, db.Close(ctx))
+	db = open()
+	v, err := sweep()
+	mustService(t, err)
+	if v.RetiredLogicalBytes != 0 {
+		t.Fatal("lost recovery pin")
+	}
+	mustService(t, db.UnpinServiceCatalogV3RelationshipReference(ctx, ref))
+	v, err = sweep()
+	mustService(t, err)
+	if v.RetiredLogicalBytes == 0 || v.Cursor != "" {
+		t.Fatal(v)
+	}
+	if err := publish(); err == nil {
+		t.Fatal("reopened a collecting root")
+	}
+	if err := recoverPin(); err == nil {
+		t.Fatal("pinned a collecting root")
+	}
+	v, err = sweep()
+	mustService(t, err)
+	if v.Cursor != "" {
+		t.Fatal("first member skipped predecessor")
+	}
+	mustService(t, db.Close(ctx))
+	db = open()
+	for range 8 {
+		v, err = sweep()
+		mustService(t, err)
+		if v.DeletedRootBytes > 0 {
+			break
+		}
+	}
+	if v.DeletedRootBytes == 0 || v.Cursor != old.Root.Digest {
+		t.Fatalf("lost drain progress %+v", v)
+	}
+	current, err := db.GetServiceCatalogV3Candidate(ctx, serviceRepo)
+	mustService(t, err)
+	if current.Generation.Root.Digest != next.Root.Digest {
+		t.Fatal("lost new candidate")
+	}
+}
+
+func waitRetentionLocks(t *testing.T, ctx context.Context, tx pgx.Tx, n int) {
+	t.Helper()
+	for {
+		_, err := tx.Exec(ctx, "SELECT pg_stat_clear_snapshot()")
+		mustService(t, err)
+		var blocked int
+		mustService(t, tx.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0").Scan(&blocked))
+		if blocked >= n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

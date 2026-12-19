@@ -55,7 +55,7 @@ func serviceRead[T any](ctx context.Context, s *Store, read func(context.Context
 }
 func serviceObject(ctx context.Context, q querier, digest string) ([]byte, error) {
 	var raw []byte
-	err := q.QueryRow(ctx, "SELECT payload FROM phebs.service_object WHERE digest=$1", digest).Scan(&raw)
+	err := q.QueryRow(ctx, "SELECT payload FROM phebs.service_object WHERE digest=$1 AND NOT EXISTS(SELECT FROM phebs.catalog_history WHERE digest=$1 AND collecting)", digest).Scan(&raw)
 	return raw, serviceErr(ctx, err)
 }
 
@@ -79,11 +79,10 @@ func putServiceObject(ctx context.Context, tx pgx.Tx, digest string, raw []byte)
 
 // An authority version names one immutable logical catalog across commits.
 func bindAuthority(ctx context.Context, tx pgx.Tx, repo, backend string, a sc.Authority, o *sc.OperatorOverride, logical string) error {
-	key, err := json.Marshal([]any{repo, backend, a.Kind, a.ID, a.Version, o})
+	digest, err := authorityID(repo, backend, a, o)
 	if err != nil {
-		return errService
+		return err
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(key))
 	tag, err := tx.Exec(ctx, "INSERT INTO phebs.service_authority VALUES($1,$2) ON CONFLICT DO NOTHING", digest, logical)
 	if err != nil {
 		return serviceErr(ctx, err)
@@ -143,6 +142,9 @@ func (s *Store) PublishServiceCatalogV3Candidate(ctx context.Context, g v3.Gener
 			}
 		}
 		if err := putServiceObject(ctx, tx, r.Digest, raw); err != nil {
+			return err
+		}
+		if err := recordV3(ctx, tx, r); err != nil {
 			return err
 		}
 		return setServiceCandidate(ctx, tx, b.Repository, segmented, r.Digest)
@@ -250,6 +252,9 @@ func (s *Store) PublishServiceCatalog(ctx context.Context, p sc.Publication) err
 		if err := putServiceObject(ctx, tx, p.GenerationDigest, raw); err != nil {
 			return err
 		}
+		if err := recordCatalog(ctx, tx, p.Repository, legacy, p.GenerationDigest, 0, ""); err != nil {
+			return err
+		}
 		return setServiceCandidate(ctx, tx, p.Repository, legacy, p.GenerationDigest)
 	})
 }
@@ -286,4 +291,12 @@ func (s *Store) GetServiceCatalogGeneration(ctx context.Context, repo, digest st
 	return serviceRead(ctx, s, func(ctx context.Context, q querier) (*sc.Publication, error) {
 		return legacyCatalog(ctx, q, repo, digest)
 	})
+}
+
+func authorityID(repo, backend string, a sc.Authority, o *sc.OperatorOverride) (string, error) {
+	key, err := json.Marshal([]any{repo, backend, a.Kind, a.ID, a.Version, o})
+	if err != nil {
+		return "", errService
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(key)), nil
 }

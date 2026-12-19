@@ -43,6 +43,8 @@ var migrations = []string{
 	typedIntentSchema,
 	typedRequestSchema,
 	typedExecutionSchema,
+	proofSchema,
+	retentionSchema,
 }
 
 // Migrate runs offline on its own connection. The migration and version
@@ -89,6 +91,11 @@ func migrate(ctx context.Context, s config.Storage, steps []string) error {
 	for i := version; i < len(steps); i++ {
 		if _, err = tx.Exec(ctx, steps[i]); err != nil {
 			return failure(ctx, errMigration)
+		}
+		if steps[i] == retentionSchema {
+			if err := indexCatalogHistory(ctx, tx); err != nil {
+				return failure(ctx, errMigration)
+			}
 		}
 		tag, err := tx.Exec(ctx, "UPDATE phebs.schema_version SET version=$1 WHERE singleton AND version=$2", i+1, i)
 		if err != nil || tag.RowsAffected() != 1 {
@@ -138,19 +145,35 @@ func checkSchema(ctx context.Context, q querier) error {
    AND has_table_privilege('phebs_runtime','phebs.usage_event','INSERT')
    AND has_table_privilege('phebs_runtime','phebs.usage_event','DELETE')
    AND NOT has_table_privilege('phebs_runtime','phebs.usage_event','UPDATE,TRUNCATE')
+   AND has_table_privilege('phebs_runtime','phebs.proof_bundle','SELECT')
+   AND has_table_privilege('phebs_runtime','phebs.proof_bundle','INSERT')
+   AND has_table_privilege('phebs_runtime','phebs.proof_bundle','DELETE')
+   AND NOT has_table_privilege('phebs_runtime','phebs.proof_bundle','UPDATE,TRUNCATE')
+   AND has_column_privilege('phebs_runtime','phebs.proof_bundle','retained_sec','UPDATE')
+   AND has_column_privilege('phebs_runtime','phebs.proof_bundle','retained_ns','UPDATE')
    AND has_table_privilege('phebs_runtime','phebs.typed_index_plan','SELECT')
    AND has_table_privilege('phebs_runtime','phebs.typed_index_plan','INSERT')
-   AND NOT has_table_privilege('phebs_runtime','phebs.typed_index_plan','UPDATE,DELETE,TRUNCATE')
+   AND NOT has_table_privilege('phebs_runtime','phebs.typed_index_plan','UPDATE,TRUNCATE')
    AND has_table_privilege('phebs_runtime','phebs.typed_index_request','SELECT')
    AND has_table_privilege('phebs_runtime','phebs.typed_index_request','INSERT')
-   AND NOT has_table_privilege('phebs_runtime','phebs.typed_index_request','UPDATE,DELETE,TRUNCATE')
+   AND NOT has_table_privilege('phebs_runtime','phebs.typed_index_request','UPDATE,TRUNCATE')
    AND NOT EXISTS (
      SELECT FROM (VALUES ('phebs.generation_repo'), ('phebs.generation_schedule'), ('phebs.generation_chunk'),
                          ('phebs.typed_index_intent'), ('phebs.typed_index_attempt'), ('phebs.typed_index_state'), ('phebs.typed_index_current')) t(name)
      WHERE NOT has_table_privilege('phebs_runtime',name,'SELECT')
         OR NOT has_table_privilege('phebs_runtime',name,'INSERT')
         OR NOT has_table_privilege('phebs_runtime',name,'UPDATE')
-        OR has_table_privilege('phebs_runtime',name,'DELETE,TRUNCATE'))
+        OR has_table_privilege('phebs_runtime',name,'TRUNCATE')
+ OR has_table_privilege('phebs_runtime',name,'DELETE')<>(name IN ('phebs.typed_index_attempt','phebs.typed_index_state','phebs.generation_schedule','phebs.generation_chunk')))
+ AND NOT EXISTS(SELECT FROM (VALUES ('phebs.job'),('phebs.typed_index_plan'),('phebs.typed_index_request'),('phebs.catalog_edge')) t(name)
+ WHERE NOT has_table_privilege('phebs_runtime',name,'DELETE'))
+ AND has_table_privilege('phebs_runtime','phebs.lifecycle_cursor','UPDATE')
+ AND has_table_privilege('phebs_runtime','phebs.service_drain','UPDATE')
+ AND has_table_privilege('phebs_runtime','phebs.typed_retirement','INSERT')
+ AND has_column_privilege('phebs_runtime','phebs.catalog_history','collecting','UPDATE')
+ AND has_column_privilege('phebs_runtime','phebs.evidence_run','pins','SELECT')
+ AND has_column_privilege('phebs_runtime','phebs.evidence_atom','guard','UPDATE')
+ AND NOT has_column_privilege('phebs_runtime','phebs.evidence_atom','payload','UPDATE')
    AND NOT EXISTS (
      SELECT FROM (VALUES ('phebs.candidate_manifest'), ('phebs.resolver_catalog'), ('phebs.resolver_declaration')) t(name)
      WHERE NOT has_table_privilege('phebs_runtime',name,'SELECT')

@@ -91,6 +91,19 @@ func protectedEvidence(ctx context.Context, tx pgx.Tx, id string) (bool, error) 
 	return keep, evidenceError(ctx, err)
 }
 
+const evidenceVictim = `SELECT id,status FROM phebs.evidence_run r WHERE id=(
+ SELECT id FROM (
+ (SELECT id,started,status='deleting' AS draining FROM phebs.evidence_run
+ WHERE pins=0 AND status IN ('deleting','aborted','superseded')
+ ORDER BY (status='deleting') DESC,started,id LIMIT 1)
+ UNION ALL
+ (SELECT id,started,false FROM phebs.evidence_run
+ WHERE pins=0 AND status='staged' AND NOT active AND seal='' AND started<$1
+ ORDER BY started,id LIMIT 1)
+ ) head ORDER BY draining DESC,started,id LIMIT 1)
+ AND pins=0 AND (status IN ('deleting','aborted','superseded') OR (status='staged' AND NOT active AND seal='' AND started<$1))
+ FOR UPDATE`
+
 func (s *Store) SweepEvidence(ctx context.Context, now time.Time, stale time.Duration) (store.EvidenceSweepProgress, error) {
 	var progress store.EvidenceSweepProgress
 	if stale < 0 {
@@ -98,10 +111,7 @@ func (s *Store) SweepEvidence(ctx context.Context, now time.Time, stale time.Dur
 	}
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var id, status string
-		err := tx.QueryRow(ctx, `SELECT id,status FROM phebs.evidence_run r
- WHERE (status IN ('deleting','aborted','superseded') OR (status='staged' AND NOT active AND seal='' AND started<$1))
- AND NOT EXISTS(SELECT FROM phebs.evidence_pin WHERE run_id=r.id)
- ORDER BY (status='deleting') DESC,started,id LIMIT 1 FOR UPDATE`, now.Add(-stale)).Scan(&id, &status)
+		err := tx.QueryRow(ctx, evidenceVictim, now.Add(-stale)).Scan(&id, &status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -126,6 +136,10 @@ func (s *Store) SweepEvidence(ctx context.Context, now time.Time, stale time.Dur
 	return progress, nil
 }
 
+// Lock the same atom keys in the same order as staging. Check references
+// in a separate statement so the snapshot includes any waiting publisher.
+const lockOrphans = `SELECT count(*) FROM (SELECT id FROM phebs.evidence_atom WHERE id=ANY($1) ORDER BY id FOR UPDATE) locked`
+
 func sweepEvidenceRows(ctx context.Context, tx pgx.Tx, id string, p *store.EvidenceSweepProgress) error {
 	rows, err := tx.Query(ctx, `DELETE FROM phebs.evidence_occurrence WHERE run_id=$1 AND id IN
  (SELECT id FROM phebs.evidence_occurrence WHERE run_id=$1 ORDER BY id LIMIT $2) RETURNING atom`, id, store.EvidenceSweepBatch/2)
@@ -138,7 +152,7 @@ func sweepEvidenceRows(ctx context.Context, tx pgx.Tx, id string, p *store.Evide
 	}
 	if len(atoms) > 0 {
 		p.AssociationRowsDeleted = len(atoms)
-		if err := evidenceExec(ctx, tx, "SELECT pg_advisory_xact_lock(72844080)"); err != nil {
+		if err := evidenceExec(ctx, tx, lockOrphans, atoms); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM phebs.evidence_atom a WHERE id=ANY($1)

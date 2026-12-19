@@ -44,9 +44,11 @@ type typedBinding struct {
 type typedPlanRow store.TypedPlanRecord
 
 const typedPlanFields = `r.root,r.source_epoch,r.body,COALESCE(p.digest,''),COALESCE(p.successor,''),p.body`
-const typedRootSQL = `SELECT ` + typedPlanFields + ` FROM phebs.typed_index_request r
+const retainedTypedRootSQL = `SELECT ` + typedPlanFields + ` FROM phebs.typed_index_request r
  LEFT JOIN phebs.typed_index_plan p USING(repo,root)
  WHERE r.repo=$1 AND r.root IN ($2,(SELECT root FROM phebs.typed_index_plan WHERE repo=$1 AND successor=$2))`
+
+const typedRootSQL = retainedTypedRootSQL + ` AND NOT EXISTS(SELECT FROM phebs.typed_retirement t WHERE t.root=r.root)`
 
 func (r typedPlanRow) bind(ctx context.Context, a typedAuthority) (typedBinding, error) {
 	var b typedBinding

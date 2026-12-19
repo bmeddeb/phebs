@@ -22783,3 +22783,60 @@ for the first service, none for the second and a missing-service error.
   metadata on each open, with the existing cache keyed by owner and epoch.
   The workspace and host budgets still bound the single growing attempt.
   Retained workspaces continue to count against disk capacity.
+
+### PHEBS-92 Proof bundles and retention
+
+- **2026-12-18.** Schema 18 stores exact proof bytes and ordered scope
+  arrays. Keep seconds and nanoseconds separate so expiration agrees with
+  the API at the cutoff. Only retention time can change on an identical
+  put. The API rechecks every repository before returning stored content.
+  Use the evidence pin table with a nullable bundle foreign key. Deleting a
+  proof cascades only to its own pins, leaving checkpoint and other bundle
+  pins in place. Collectors still recheck protection under the run lock.
+- **2026-12-18.** One point lookup reads and validates up to 64 MiB of
+  content and up to 10,000 identities per scope list. A put or refresh
+  takes one bundle statement and one pin statement for nonempty run
+  lists. Lock the bundle first and referenced runs in ID order. Roll
+  back both writes on a missing run or conflicting scope. One indexed
+  expiry statement removes at most one bundle and its up to 10,000
+  pins. Evidence cleanup stays separate. These are application SQL
+  bounds excluding ownership checks. No new startup or sync scan,
+  background worker, persistent cache or child process is introduced.
+- **2026-12-18.** Schema 19 adds revisioned lifecycle cursors. A terminal
+  count trim writes its result with the delete. A restart before cursor
+  CAS reuses that result. Age expiry uses the existing strict cutoff.
+  Remove only the job's own projection link. Treat the nil count cutoff
+  as SurrealDB NONE. Keep the two newest inactive schedules per stage
+  plus current, running and unfinished service work. Seven days is still
+  a policy input only. Schedule and catalog turns visit one candidate
+  under the publisher's lock. Recheck protection in a fresh statement.
+- **2026-12-18.** Preserve catalog member edges with foreign keys. Record
+  seconds and use digest order for ties. Schema 18 lacks historical
+  timestamps, so keep undated rows until dated history fills the prior
+  allowance. The offline upgrade walks existing objects one at a time
+  and rebuilds the pin, root and state projections in its transaction.
+  A normal startup checks at most 64 object identities and removes at
+  most 16 unattached objects. Recheck selected and latest revisions
+  before pruning a page of up to 64 sparse state versions. One V3 turn
+  retires a root, releases one edge or finalizes one root. Revisit the
+  predecessor until the drain completes. Preserve V2 authority bindings.
+- **2026-12-18.** Typed retirement revalidates the bounded request, plan,
+  intent, current, attempt, lease and source observations under lock.
+  Keep canceled references readable for startup while collection blocks
+  new execution. Require physical absence before every batch of up to
+  12 attempts and associated controls. Cancellation alone cannot remove
+  an empty parent. Expiry requires obsolete source or profile authority
+  and no remaining schedule. A missing parent after committed expiry
+  advances discovery without authorizing any file deletion.
+- **2026-12-18.** Charge pin and root changes to the owning transaction.
+  Each pin adds one run-counter adjustment, including up to 10,000
+  adjustments on proof expiry. Two partial-index probes and a locked
+  protection recheck replace a walk over pinned history. An orphan sweep
+  deletes up to 256 associations and at most their 256 unshared atoms.
+  Stage and deletion lock matching atom IDs in order. Staging takes row
+  locks on conflicts without rewriting bytes. No global atom lock or
+  application retry loop is required. Session and event expiry commit
+  pages of at most 512 rows and resume from the oldest eligible row.
+  Inventory reads use the existing per-component limits and one
+  sentinel, with caller authority revalidation. No new serving worker,
+  cache, sync poll or installation-wide request scan is introduced.

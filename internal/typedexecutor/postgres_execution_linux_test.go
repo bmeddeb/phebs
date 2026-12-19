@@ -103,3 +103,25 @@ func TestPostgresTypedExecution(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresRetentionWorkspace(t *testing.T) {
+	port, err := strconv.ParseUint(os.Getenv("PHEBS_TEST_PORT"), 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Storage{Backend: "postgresql", Postgres: &config.Postgres{Host: os.Getenv("PHEBS_TEST_SOCKET"), Port: uint16(port), Database: "phebs_ret_workspace", MaxConns: 4}}
+	if err := postgres.Migrate(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	db, err := postgres.Open(t.Context(), cfg, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}()
+	f, w := executionWithStore(t, db)
+	checkLifecycleDrainRestartAndPins(t, f, w, db)
+}

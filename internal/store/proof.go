@@ -28,6 +28,14 @@ func ComputeProofBundleID(content string) string {
 	return "pb_" + hex.EncodeToString(sum[:])
 }
 
+func ValidProofBundleID(id string) bool {
+	if len(id) != len("pb_")+sha256.Size*2 || !strings.HasPrefix(id, "pb_") {
+		return false
+	}
+	_, err := hex.DecodeString(id[len("pb_"):])
+	return err == nil
+}
+
 func proofBundleID(id string) models.RecordID { return models.NewRecordID("proof_bundle", id) }
 
 type proofBundleRec struct {
@@ -64,7 +72,8 @@ func firstProofBundleRows(results *[]surrealdb.QueryResult[[]proofBundleRec]) []
 	return nil
 }
 
-func validateProofBundle(bundle ProofBundleRecord) error {
+// Validate checks the canonical bytes and bounded, ordered scope shared by both stores.
+func (bundle ProofBundleRecord) Validate() error {
 	if bundle.ID == "" || bundle.ID != ComputeProofBundleID(bundle.Content) {
 		return errors.New("proof bundle id does not match canonical content")
 	}
@@ -137,7 +146,7 @@ COMMIT;`
 // partitioned runs (PHEBS-37), whose retention sweep already honours pins.
 // Exact retries are idempotent.
 func (s *Surreal) PutProofBundle(ctx context.Context, bundle ProofBundleRecord) error {
-	if err := validateProofBundle(bundle); err != nil {
+	if err := bundle.Validate(); err != nil {
 		return fmt.Errorf("put proof bundle: %w", err)
 	}
 	kind := "proof-bundle:" + bundle.ID
@@ -175,10 +184,7 @@ func (s *Surreal) PutProofBundle(ctx context.Context, bundle ProofBundleRecord) 
 // GetProofBundle returns opaque content without authorizing its repository
 // scope. The API must reauthorize Repositories before returning Content.
 func (s *Surreal) GetProofBundle(ctx context.Context, id string, activeAfter *time.Time) (*ProofBundleRecord, error) {
-	if len(id) != len("pb_")+sha256.Size*2 || !strings.HasPrefix(id, "pb_") {
-		return nil, fmt.Errorf("get proof bundle: invalid id: %w", ErrNotFound)
-	}
-	if _, err := hex.DecodeString(strings.TrimPrefix(id, "pb_")); err != nil {
+	if !ValidProofBundleID(id) {
 		return nil, fmt.Errorf("get proof bundle: invalid id: %w", ErrNotFound)
 	}
 	results, err := surrealdb.Query[[]proofBundleRec](ctx, s.db,
@@ -198,7 +204,7 @@ func (s *Surreal) GetProofBundle(ctx context.Context, id string, activeAfter *ti
 	if bundle.ID != id {
 		return nil, errors.New("get proof bundle: stored identity is inconsistent")
 	}
-	if err := validateProofBundle(bundle); err != nil {
+	if err := bundle.Validate(); err != nil {
 		return nil, fmt.Errorf("get proof bundle: stored bundle is inconsistent: %w", err)
 	}
 	return &bundle, nil

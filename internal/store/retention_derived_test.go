@@ -727,7 +727,7 @@ func TestDerivedRetentionRequestValidation(t *testing.T) {
 		derivedRetentionRequest(RetentionResolverPublication, 146),
 		derivedRetentionRequest(RetentionCallerArtifacts, 146),
 	}
-	if err := validateDerivedRetentionRequests(valid); err != nil {
+	if err := ValidateDerivedRetentionRequests(valid); err != nil {
 		t.Fatalf("exact max allocation: %v", err)
 	}
 	if gotReported := 4 * 146; gotReported != maxDerivedRetentionReportedIdentities {
@@ -753,7 +753,7 @@ func TestDerivedRetentionRequestValidation(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if err := validateDerivedRetentionRequests(test.requests); err == nil {
+			if err := ValidateDerivedRetentionRequests(test.requests); err == nil {
 				t.Fatal("invalid derived retention request was accepted")
 			}
 		})

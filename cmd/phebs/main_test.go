@@ -2246,6 +2246,18 @@ func TestProofBundleSweepPassUsesConfiguredLifetimeAndStopsWhenDrained(t *testin
 	}
 }
 
+func TestProofBundleMaintenanceDisabled(t *testing.T) {
+	for _, lifetime := range []time.Duration{0, -time.Second} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		st := &proofBundleMaintenanceStore{cutoffs: make(chan time.Time, 1)}
+		runProofBundleMaintenance(ctx, st, lifetime, time.Hour, time.Second)
+		cancel()
+		if len(st.cutoffs) != 0 {
+			t.Fatal("disabled proof retention submitted a cutoff")
+		}
+	}
+}
+
 func TestProofBundleMaintenanceCanceledBeforeBootDoesNoWork(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

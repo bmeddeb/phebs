@@ -23,6 +23,14 @@ import (
 func TestTypedLifecycleDrainRestartAndPins(t *testing.T) {
 	endpoint := testServer(t)
 	f, w := completeFixture(t, endpoint, "lifecycle")
+	checkLifecycleDrainRestartAndPins(t, f, w, f.s)
+}
+
+func checkLifecycleDrainRestartAndPins(t *testing.T, f fixture, w wireFixture, db interface {
+	store.TypedExecutorStore
+	CancelTypedIndex(context.Context, string, string) error
+}) {
+	t.Helper()
 	events, begins := installNeutralNative(t, f, w, "")
 	ctx := t.Context()
 	prepared, e := f.c.Prepare(ctx, f.chunk, f.source, f.raw)
@@ -44,7 +52,7 @@ func TestTypedLifecycleDrainRestartAndPins(t *testing.T) {
 	if protected.Err == nil || protected.Deleted != 0 {
 		t.Fatal("running holder", protected)
 	}
-	if e = f.s.FailGenerationChunk(ctx, f.chunk, "finished"); e != nil {
+	if e = db.FailGenerationChunk(ctx, f.chunk, "finished"); e != nil {
 		t.Fatal(e)
 	}
 	release := sweep("")
@@ -55,7 +63,7 @@ func TestTypedLifecycleDrainRestartAndPins(t *testing.T) {
 	if protected.Err != nil || protected.Deleted != 0 {
 		t.Fatal("desired", protected)
 	}
-	if e = f.s.CancelTypedIndex(ctx, f.chunk.Repository, id.PlanningDigest); e != nil {
+	if e = db.CancelTypedIndex(ctx, f.chunk.Repository, id.PlanningDigest); e != nil {
 		t.Fatal(e)
 	}
 	mark := sweep("")
@@ -138,7 +146,7 @@ func TestTypedLifecycleDrainRestartAndPins(t *testing.T) {
 		f.c = fresh
 		owner.Controller = fresh
 		if absent {
-			selected, e := f.s.InspectTypedIndexCollection(ctx, id.PlanningDigest)
+			selected, e := db.InspectTypedIndexCollection(ctx, id.PlanningDigest)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -153,11 +161,11 @@ func TestTypedLifecycleDrainRestartAndPins(t *testing.T) {
 	if physical < 2 || dbTurns < 1 || *begins != 0 {
 		t.Fatal("wrong work", physical, dbTurns, *begins, *events)
 	}
-	selected, e := f.s.InspectTypedIndexCollection(ctx, id.PlanningDigest)
+	selected, e := db.InspectTypedIndexCollection(ctx, id.PlanningDigest)
 	if e != nil || len(selected.Attempts()) != 0 {
 		t.Fatal("controls retained", e)
 	}
-	if _, e = f.s.InspectTypedIndexTombstoneExpiry(ctx, id.PlanningDigest); e == nil {
+	if _, e = db.InspectTypedIndexTombstoneExpiry(ctx, id.PlanningDigest); e == nil {
 		t.Fatal("cancellation incorrectly expires")
 	}
 	// A replaced workspace cannot turn missing files into collection authority.
