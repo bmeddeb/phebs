@@ -22924,3 +22924,32 @@ for the first service, none for the second and a missing-service error.
   counts against PostgreSQL. Exercise the production backup path with
   a short idle limit. Recognize a completed retry by its bound receipt
   and document cleanup of abandoned staging directories.
+
+### PHEBS-96 PostgreSQL operating cost comparison
+
+- **2026-12-18.** Start with the PHEBS-82 one-worker checkpoint so both
+  persisted stores see the same three Git commits, marker checks, expired
+  claim, forced build and unchanged sync. Put the asymmetric stale-handler
+  probe outside the timed path and recheck the selected generation after
+  refusal. Keep the measurement mode opt-in and integration-only. Leave
+  normal production binaries and the race-enabled CI path uninstrumented
+  by this sampler.
+  - Build with `make bin/zoekt-git-index`. Set `TMPDIR` to a short absolute
+    directory on persistent storage. Run
+    `bash scripts/test-postgres.sh --measure-checkpoint surrealkv`, then
+    repeat with `postgresql` as the first backend. Alternate order on fresh
+    pairs. Use only successful runs and retain the complete logs including
+    the two `checkpoint_json=` records per run. Keep OS caches intact.
+  - Opening SurrealKV includes starting the child. PostgreSQL is already
+    running and migrated over a private socket. Sync to verified search
+    includes both positive and stale-marker checks. The index handler
+    includes database and local work. Claim timing starts at the worker
+    call. Record five empty claims and fifty direct searches after one
+    warmup on the reopened index. SDK batches, pgx attempts and owner
+    pings have different units. Report them separately.
+  - Index and SurrealKV file lengths after close and PostgreSQL database
+    size have different overheads and exclude cluster WAL. No service
+    latency, total resource, support or scale conclusion follows. Server
+    load, sustained polling, lock and cancellation behavior, plans under
+    long histories, process resources and database time still need separate
+    measurements.

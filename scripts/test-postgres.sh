@@ -8,7 +8,28 @@ done
 postgres --version
 [[ $(postgres --version) == *" 18."* ]] || { echo "PostgreSQL 18 required" >&2; exit 1; }
 unset PGSERVICE PGSERVICEFILE PGOPTIONS PGHOSTADDR PGDATABASE PGUSER PGPASSWORD PGSSLMODE
-root=$(mktemp -d /tmp/phebs-pg.XXXXXXXX)
+unset PHEBS_CHECKPOINT_FIRST
+parent=/tmp
+if (( $# )); then
+  if [[ $# != 2 || $1 != --measure-checkpoint || ! $2 =~ ^(postgresql|surrealkv)$ ]]; then
+    echo "usage: $0 [--measure-checkpoint postgresql|surrealkv]" >&2
+    exit 2
+  fi
+  # Keep both data directories on the same volume. pg_ctl passes the
+  # socket directory to a shell and PostgreSQL limits socket path length.
+  parent=${TMPDIR:?set TMPDIR to a short absolute path on persistent storage}
+  [[ $parent =~ ^/[a-zA-Z0-9_./-]+$ && ${#parent} -le 65 ]] || exit 2
+  export PHEBS_CHECKPOINT_FIRST=$2
+  printf 'commit=%s first=%s worker_count=1 pg_pool=6+owner transport=local_socket surreal=local_ws os_cache=retained\n' "$(git rev-parse HEAD)" "$2"
+  git status --porcelain
+  uname -nsmr
+  go version
+  surreal version
+  git --version
+  df -T "$parent"
+  printf 'logical_processors=%s\n' "$(getconf _NPROCESSORS_ONLN)"
+fi
+root=$(mktemp -d "$parent/phebs-pg.XXXXXXXX")
 cleanup() {
   if [[ -f "$root/db/postmaster.pid" ]]; then
     pg_ctl -D "$root/db" -m immediate -w stop || return 1
@@ -63,6 +84,9 @@ databases=(
   phebs_generation phebs_gen_runner phebs_gen_recovery
   phebs_gen_delete phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )
+if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
+  databases=(phebs_checkpoint)
+fi
 for db in "${databases[@]}"; do
   psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres -c "CREATE DATABASE $db"
   psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d "$db" <<SQL
@@ -72,6 +96,14 @@ CREATE SCHEMA phebs AUTHORIZATION phebs_migrator;
 GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
 SQL
 done
+if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
+  export PHEBS_ZOEKT_GIT_INDEX="$PWD/bin/zoekt-git-index"
+  test -x "$PHEBS_ZOEKT_GIT_INDEX" || { echo 'run make bin/zoekt-git-index first' >&2; exit 1; }
+  go test -count=1 -tags postgresintegration -timeout=3m -v -run '^TestPostgresSearchCheckpoint$' ./internal/store
+  psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d phebs_checkpoint -Atc \
+    "SELECT 'pg_database_bytes=' || pg_database_size(current_database())"
+  exit 0
+fi
 # Exercise both paths that serialize on the setup row against a stricter
 # database default. The adapter needs a fresh snapshot after the lock wait.
 psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL
