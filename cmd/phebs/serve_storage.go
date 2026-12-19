@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -112,5 +113,9 @@ func migratePostgres(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return postgres.Migrate(ctx, storage)
+	if err := postgres.Migrate(ctx, storage); err != nil {
+		return err
+	}
+	fmt.Printf("PostgreSQL schema version %d\n", postgres.SchemaVersion())
+	return nil
 }

@@ -35,7 +35,7 @@ func (s *Store) publishRoot(ctx context.Context, p store.PartitionedExtractionDo
 	}
 	digest := sha256.Sum256(content)
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		r, err := publicationRun(ctx, tx, p.RunID)
+		r, err := publicationRun(ctx, tx, p.RunID, p.Domain)
 		if err != nil {
 			return err
 		}

@@ -47,6 +47,9 @@ var migrations = []string{
 	retentionSchema,
 }
 
+// SchemaVersion is the version installed by a successful offline migration.
+func SchemaVersion() int { return len(migrations) }
+
 // Migrate runs offline on its own connection. The migration and version
 // advance commit together. A new invocation reads the committed version even
 // if the previous client lost its connection while committing.

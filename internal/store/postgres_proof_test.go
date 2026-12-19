@@ -5,6 +5,7 @@ package store_test
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +49,16 @@ func TestPostgresProofRestart(t *testing.T) {
 	if _, err := db.GetProofBundle(ctx, b.ID, &b.RetainedAt); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("cutoff", err)
 	}
+	// Corrupt the inventory of the oldest bundle. Maintenance must report
+	// the blocked head distinctly and leave it intact until repaired.
+	admin := serviceAdmin(t, "phebs_proof_restart")
+	_, err = admin.Exec(ctx, "UPDATE phebs.proof_bundle SET run_ids=ARRAY['missing'] WHERE id=$1", b.ID)
+	mustService(t, err)
+	if n, err := db.SweepProofBundles(ctx, b.RetainedAt); n != 0 || !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "proof pin count mismatch") {
+		t.Fatal("corrupt inventory", n, err)
+	}
+	_, err = admin.Exec(ctx, "UPDATE phebs.proof_bundle SET run_ids='{}' WHERE id=$1", b.ID)
+	mustService(t, err)
 	if n, err := db.SweepProofBundles(ctx, b.RetainedAt); n != 1 || err != nil {
 		t.Fatal("exact expiry", n, err)
 	}

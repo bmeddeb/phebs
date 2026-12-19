@@ -134,7 +134,7 @@ func (s *Store) SweepProofBundles(ctx context.Context, cutoff time.Time) (int, e
 			return evidenceError(ctx, err)
 		}
 		if selected != deleted {
-			return store.ErrConflict
+			return fmt.Errorf("proof pin count mismatch: expiry blocked by inconsistent bundle: %w", store.ErrConflict)
 		}
 		return nil
 	})

@@ -23225,3 +23225,30 @@ latency objective or general remote support follows from these runs.
   existing owner and cancellation checks. The sort covers the matching
   pins (at most 10,000 for one proof). No retry, schema change or added
   evidence sweep work.
+
+### PHEBS-97 qualification review
+
+- **2026-12-19 — Search during publication.** Keep the generation
+  barrier. On a whole-repository generation change, use the existing
+  HTTP 409 generation retry detail and the same sanitized stream error.
+  The caller discards partial results. Release smoke retries only this
+  response within its original deadline. HTTP 500 remains fatal. No
+  server-side retry, extra read or extension of a query deadline.
+- **2026-12-19 — Partitioned replay and retention.** A previously
+  sealed, pinned run can replace a pinned current run. After locking the
+  repository, prelock the incoming, current and prior runs in ID order
+  before taking the incoming run lock or firing the root counter trigger.
+  This adds one statement covering at most three runs per partitioned
+  publication. Proof pin inventory corruption stops expiry at that bundle
+  and reports a distinct maintenance error without logging identifiers.
+- **2026-12-19 — Catalog collection.** Both backends readmit a complete
+  generation during collection. PostgreSQL intentionally releases one
+  edge per visit even with a higher delete limit. This bounds work under
+  the repository and shared-object locks. SurrealDB drains up to 16.
+  A PostgreSQL root with 4,096 edges needs 4,098 visits including retirement
+  and finalization, excluding other maintenance. The 4,096-service race
+  fixtures each have ten edges. Republication need not wait for drainage.
+- **2026-12-19 — Deployment.** Pin the Debian base image by digest,
+  provision a UTF8 database from template0 and print the compiled schema
+  version after the offline migration succeeds. This adds no serving
+  work or additional migration query.

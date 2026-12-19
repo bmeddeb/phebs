@@ -566,6 +566,14 @@ func searchFixture(ctx context.Context, client *http.Client, baseURL, repoName, 
 	if err != nil {
 		return false, fmt.Errorf("search fixture: %w", err)
 	}
+	// Only the public generation retry response can restart a search.
+	// verifySearchAndBrowse enforces the original timeout across retries.
+	if status == http.StatusConflict {
+		var problem struct{ Detail string }
+		if json.Unmarshal(body, &problem) == nil && problem.Detail == "search generation is warming; retry" {
+			return false, nil
+		}
+	}
 	if status != http.StatusOK {
 		return false, fmt.Errorf("search fixture status %d: %s", status, body)
 	}

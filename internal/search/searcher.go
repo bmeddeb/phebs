@@ -1051,7 +1051,7 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 				releaseLeases()
 				return nil, fmt.Errorf(
 					"%w: repository %q publication is in progress",
-					errWholeGenerationChanged, repo.Name,
+					ErrWholeGenerationChanged, repo.Name,
 				)
 			}
 			continue
@@ -1083,7 +1083,7 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 						releaseLeases()
 						return nil, fmt.Errorf(
 							"%w: repository %q search-generation root is stale",
-							errWholeGenerationChanged, repo.Name,
+							ErrWholeGenerationChanged, repo.Name,
 						)
 					}
 					generationLease, acquireErr := s.generationPins.Acquire(

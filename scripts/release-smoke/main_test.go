@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -120,5 +122,29 @@ func TestPostgresFixtureIsolation(t *testing.T) {
 	}
 	if _, err := postgresFixture(); err == nil {
 		t.Fatal("accepted SurrealDB on PATH")
+	}
+}
+
+func TestSearchFixtureRetry(t *testing.T) {
+	const generation = `{"detail":"search generation is warming; retry"}`
+	for _, tc := range []struct {
+		status int
+		body   string
+		retry  bool
+	}{
+		{http.StatusConflict, generation, true},
+		{http.StatusConflict, `{"detail":"search scope unavailable"}`, false},
+		{http.StatusConflict, "invalid", false},
+		{http.StatusInternalServerError, generation, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		found, err := searchFixture(t.Context(), server.Client(), server.URL, "repo", "commit")
+		server.Close()
+		if found || (err == nil) != tc.retry {
+			t.Fatalf("status %d body %s: found=%v err=%v", tc.status, tc.body, found, err)
+		}
 	}
 }

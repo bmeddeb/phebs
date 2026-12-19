@@ -3615,9 +3615,13 @@ published large repository.
 If the request deadline expires while that same cache-owned validation or
 exact-reader fill is still active, `/api/search` returns status 409 with the
 fixed detail `search generation is warming; retry`. The validation continues
-under its independent ten-minute ceiling; client cancellation, a completed
-validation error, the validator deadline, a stale root, an active publication
-marker, corrupt content, and ordinary query/backend deadlines remain terminal.
+under its independent ten-minute ceiling. The same retry response applies
+if publication is in progress or the whole-repository generation changes
+during a query. Discard partial stream results on this error and retry the
+whole query within the original time budget. Investigate a persistent
+mismatch between indexed revisions and the published root. Cancellation,
+completed validation failures, corruption and ordinary query or backend
+deadlines do not trigger this retry response.
 Task completion and the cache-owned deadline are resolved before the request
 deadline, so a deadline race cannot relabel a terminal validator result as
 warming or a successful same-generation fill as an unexplained 500.
@@ -5111,7 +5115,7 @@ database administrator separate from the two Phebs roles.
 \set ON_ERROR_STOP on
 CREATE ROLE phebs_migrator LOGIN;
 CREATE ROLE phebs_runtime LOGIN;
-CREATE DATABASE phebs;
+CREATE DATABASE phebs ENCODING 'UTF8' TEMPLATE template0;
 \connect phebs
 REVOKE ALL ON DATABASE phebs FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
@@ -5140,7 +5144,8 @@ uses a private config copy and a separate database secret.
 3. Leave storage omitted for an existing SurrealDB installation. Use the
    same config and persistent volume. For PostgreSQL keep the database
    and directory paired. Run the new offline migrator with its own secret.
-   Check that `SELECT version FROM phebs.schema_version` reports 19.
+   Check that `SELECT version FROM phebs.schema_version` matches the
+   version printed by the successful `migrate-postgres` command.
    On failure leave the server stopped and resolve the error before retrying.
 4. Start the new server with the runtime secret only. Check `/readyz`,
    authenticated version, search at the recorded commit and a new sync.
@@ -5555,6 +5560,9 @@ A revoked grant hides a retained proof even for a client that knows its ID.
 Disabling expiry leaves the access check in place.
 
 An expiry sweep removes at most one eligible bundle and only its own pins.
+A `proof pin count mismatch` reports inconsistent storage. The oldest
+bundle blocks later expiry. Investigate the inventory before resuming
+cleanup and keep the protected evidence intact.
 Proof creation, expiry and relationship cleanup lock evidence runs in the
 same order before changing their pins. A cancelled operation rolls back.
 The separate evidence sweep decides when an unpinned run can be reclaimed.

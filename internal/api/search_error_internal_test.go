@@ -14,7 +14,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
-func TestSearchHTTPErrorClassifiesOnlyColdWarmingAsRetryable(t *testing.T) {
+func TestSearchHTTPErrorClassification(t *testing.T) {
 	tests := []struct {
 		name       string
 		err        error
