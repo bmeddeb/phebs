@@ -44,6 +44,7 @@ func scanChunk(row pgx.Row, extra ...any) (*store.GenerationChunk, error) {
 const generationDue = `(c.not_before IS NULL OR c.not_before<=
  CASE WHEN c.priority=$4 THEN $3::timestamptz ELSE statement_timestamp() END)`
 
+// generationDue binds $3 to application time and $4 to retry priority.
 const generationCandidate = `SELECT g.digest FROM (
  SELECT digest,repository,tokens,last_claimed_at,created_at,stage,succeeded FROM phebs.generation_schedule
  WHERE class=$1 AND status='active' AND pending>0
@@ -55,6 +56,7 @@ const generationCandidate = `SELECT g.digest FROM (
  AND ` + generationDue + ` LIMIT 1 OFFSET 0)
  ORDER BY g.last_claimed_at NULLS FIRST,g.created_at,g.repository,g.stage LIMIT 1 FOR UPDATE OF r SKIP LOCKED`
 
+// Use the same $3 and $4 bindings as generationCandidate for the locked recheck.
 const claimGeneration = `WITH candidate AS (
  SELECT c.id FROM phebs.generation_chunk c JOIN phebs.generation_schedule g ON g.digest=c.digest
  WHERE c.digest=$1 AND c.status='pending'
@@ -270,6 +272,8 @@ func (s *Store) settle(ctx context.Context, claim store.GenerationChunk, t trans
 		}
 		var tag pgconn.CommandTag
 		if t.status == store.GenerationChunkPending {
+			// Reset even a retry to stale priority. generationDue must compare
+			// this database-relative delay against the database clock.
 			tag, err = tx.Exec(ctx, `UPDATE phebs.generation_chunk SET status='pending',priority=$2,lease='',claimed_by='',
  claimed_at=NULL,heartbeat_at=NULL,error=$3,not_before=clock_timestamp()+$4::bigint*interval '1 microsecond'
  WHERE id=$1`, c.ID, store.GenerationPriorityStale, t.message, ceilMicros(t.delay))

@@ -21,7 +21,10 @@ if (( $# )); then
   # Keep both data directories on the same volume. pg_ctl passes the
   # socket directory to a shell and PostgreSQL limits socket path length.
   parent=${TMPDIR:?set TMPDIR to a short absolute path on persistent storage}
-  [[ $parent =~ ^/[a-zA-Z0-9_./-]+$ && ${#parent} -le 65 ]] || exit 2
+  [[ $parent =~ ^/[a-zA-Z0-9_./-]+$ && ${#parent} -le 65 ]] || {
+    echo 'TMPDIR must be an absolute path of at most 65 characters using only letters, digits, _, ., / and -' >&2
+    exit 2
+  }
   export PHEBS_CHECKPOINT_FIRST=$2
   printf 'commit=%s first=%s checkpoint_workers=1 pg_pool=6+owner transport=local_socket_or_labeled_tls surreal=local_ws os_cache=retained\n' "$(git rev-parse HEAD)" "$2"
   git status --porcelain

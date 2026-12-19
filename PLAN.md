@@ -23104,7 +23104,9 @@ and analyze used indexes and examined 0 idle, 257 history, 1 receipt
 and 1 ready tuple in the respective probes. At 100k superseded runs
 victim selection examined two tuples with 99,999 pinned and zero when
 all were pinned. Tuple counts exclude invisible index entries. No
-unbounded history scan surfaced in these probes.
+unbounded history scan surfaced in these probes. These plans used an
+explicit `VACUUM (ANALYZE)`. Production normally relies on autovacuum
+to keep planner statistics current.
 
 | PostgreSQL placement | Warm SELECT 1 | Warm search median / p95 | B to verified | Unchanged to verified |
 | --- | ---: | ---: | ---: | ---: |
@@ -23120,7 +23122,18 @@ separate clock regression offsets application time by ±120 seconds
 against live PostgreSQL and exercises retries, deferrals and lease ages.
 The fix above preserves database-relative delays after a retry.
 
-Still unmeasured are independent hosts, variable network delay and
+- **2026-12-19 — PHEBS-83 comparison.** At 20 ms added RTT the observed
+  store round trip of 22.46 ms implies about 45 ms for the two owner
+  checks in a 90.08 ms warm search. This supports the per-check cost
+  model. The predicted four serial owner pings per authenticated session
+  renewal (at most 250 such requests/s at 1 ms per ping) remain unmeasured.
+  Evaluating coalescing for callers already waiting when a fresh owner
+  check starts remains open. Keep retry deadlines on the application
+  clock and reset priority whenever a database-relative delay replaces
+  one. The test clock also covers cancellation on repository deletion.
+
+The reclaim probe measured a job retry. Cost per generation chunk
+retry remains unmeasured. Other gaps include independent hosts, variable network delay and
 loss, actual clock steps, sustained authenticated HTTP/MCP traffic,
 large repositories, deep live or deferred backlogs, fully pinned
 SurrealDB sweeps and long-term storage churn. No fleet capacity,
