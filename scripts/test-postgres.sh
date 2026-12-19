@@ -67,6 +67,7 @@ CREATE ROLE phebs_migrator LOGIN;
 CREATE ROLE phebs_runtime LOGIN PASSWORD '$(cat "$root/password")';
 SQL
 databases=(
+  phebs_readback phebs_transfer_cancel phebs_midtransfer phebs_cutover phebs_rollback phebs_partial phebs_transfer
   phebs_skew phebs_backup phebs_export phebs_restore phebs_interrupted phebs_server_fault phebs_profiles phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
   phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake
   phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
@@ -129,7 +130,8 @@ psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL
 ALTER DATABASE phebs_first SET default_transaction_isolation = 'serializable';
 ALTER DATABASE phebs_oidc SET default_transaction_isolation = 'serializable';
 SQL
-go test -race -p 1 -tags postgresintegration -count=1 -timeout=2m -v \
+# The CLI package boots both engines for recovery, transfer and cutover.
+go test -race -p 1 -tags postgresintegration -count=1 -timeout=4m -v \
   -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store ./internal/extractionpublication ./internal/relationshippublication ./internal/api ./internal/auth ./internal/typedexecutor ./cmd/phebs
 # The deliberately duplicated, synthetic key digest must appear in DETAIL.
 # An empty log or a switch back to terse logging would mask real regressions.
