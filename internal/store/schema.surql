@@ -224,6 +224,7 @@ DEFINE FIELD IF NOT EXISTS finished_at ON generation_schedule_chunk TYPE option<
 DEFINE FIELD IF NOT EXISTS error ON generation_schedule_chunk TYPE string;
 DEFINE FIELD IF NOT EXISTS lease_token ON generation_schedule_chunk TYPE string;
 DEFINE INDEX IF NOT EXISTS generation_schedule_chunk_identity ON generation_schedule_chunk FIELDS identity UNIQUE;
+DEFINE INDEX IF NOT EXISTS generation_schedule_chunk_attempt ON generation_schedule_chunk FIELDS schedule_digest, offset, attempt;
 DEFINE INDEX IF NOT EXISTS generation_schedule_chunk_ready ON generation_schedule_chunk FIELDS schedule_digest, status, priority, not_before, offset;
 DEFINE INDEX IF NOT EXISTS generation_schedule_chunk_stale ON generation_schedule_chunk FIELDS resource_class, status, heartbeat_at;
 

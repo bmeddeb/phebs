@@ -23367,3 +23367,28 @@ SQL counts stayed the same across all nine workloads. No idle ticks
 fell inside measured groups. Serial empty claims still took one ping,
 and claims, heartbeats and settlements took two each. Concurrent ping
 counts and timings depend on scheduling.
+
+### PHEBS-99 terminal generation failures
+
+- **2026-12-19 — Resolve retries within their offset.** A successful
+  retry leaves earlier failed rows in both stores. For an exact current
+  settled schedule with failures, exclude a failed row if the same digest
+  and offset have a later attempt of any status. Among terminal failures
+  keep the highest attempt number and break ties by lowest item offset.
+  Preserve the caller's current-schedule recheck and expose only a valid
+  closed refusal. An unclassified terminal failure has no receipt.
+- **Cost.** PostgreSQL has a unique index on digest, item offset and
+  attempt. Add the corresponding non-unique SurrealDB index to support
+  successor lookups. This costs an initial index build on existing chunks
+  and one index entry per attempt. No extra application round trips,
+  stored error fields or authorization changes. The server may examine
+  many failed candidates before selecting one. The counters measure
+  rows returned to Go. They do not measure internal database work.
+
+On Dave with PostgreSQL 18.7 and SurrealDB 3.2.0, the original two-offset
+fixture returned attempt 1 without a refusal on both stores. After the
+change, both return the classified refusal at attempt 0 even though the
+other offset recovered at attempt 2. The shared test observed two returned
+rows per lookup (current schedule and terminal failure) for four stored
+attempts and again for 249 attempts across 32 offsets, including 217
+failed retries followed by success.

@@ -106,7 +106,7 @@ databases=(
   phebs_ev_lifecycle phebs_ev_downgrade phebs_ev_retired phebs_ev_repair
 
   phebs_publication phebs_pub_commit phebs_pub_recovery
-  phebs_generation phebs_gen_runner phebs_gen_recovery
+  phebs_generation phebs_gen_failure phebs_observation_progress phebs_gen_runner phebs_gen_recovery
   phebs_gen_delete phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )
 if $smoke; then
@@ -171,7 +171,7 @@ ALTER DATABASE phebs_oidc SET default_transaction_isolation = 'serializable';
 SQL
 # The CLI package boots both engines for recovery, transfer and cutover.
 go test -race -p 1 -tags postgresintegration -count=1 -timeout=4m -v \
-  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store ./internal/extractionpublication ./internal/relationshippublication ./internal/api ./internal/auth ./internal/typedexecutor ./cmd/phebs
+  -run '^Test(Postgres|StorageSelection)' ./internal/config ./internal/store/postgres ./internal/store ./internal/extractionpublication ./internal/observationpublication ./internal/relationshippublication ./internal/api ./internal/auth ./internal/typedexecutor ./cmd/phebs
 # The deliberately duplicated, synthetic key digest must appear in DETAIL.
 # An empty log or a switch back to terse logging would mask real regressions.
 if ! grep -Fq 'duplicate-fixture-digest' "$root/server.log"; then
