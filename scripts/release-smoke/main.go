@@ -1,6 +1,6 @@
 // Command release-smoke exercises an assembled release from empty state.
 // The server and both Go children come exclusively from the verified bundle;
-// Git and the pinned SurrealDB executable are explicit host prerequisites.
+// Git is required for both profiles. The default also needs pinned SurrealDB.
 package main
 
 import (
@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +43,8 @@ type options struct {
 	// expectPacks inverts the dark assertions for a T48.6 package runtime:
 	// from an empty configuration the signed packs beside runtime/ must be
 	// admitted, so Contract Atlas is advertised and served.
-	expectPacks bool
+	expectPacks     bool
+	postgresFixture bool
 }
 
 func main() {
@@ -57,13 +59,14 @@ func run(args []string) error {
 	var opts options
 	flags.StringVar(&opts.bundle, "bundle", "", "verified release directory")
 	flags.StringVar(&opts.surreal, "surreal", "", "SurrealDB executable (default: PATH)")
+	flags.BoolVar(&opts.postgresFixture, "postgres-fixture", false, "private cluster from scripts/test-postgres.sh")
 	flags.DurationVar(&opts.timeout, "timeout", 2*time.Minute, "end-to-end deadline")
 	flags.BoolVar(&opts.expectPacks, "expect-packs", false, "require the package default to admit the signed packs")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(opts.bundle) == "" {
-		return errors.New("usage: go run ./scripts/release-smoke -bundle DIR [-surreal PATH] [-expect-packs]")
+		return errors.New("usage: go run ./scripts/release-smoke -bundle DIR [-surreal PATH | -postgres-fixture] [-expect-packs]")
 	}
 	if opts.timeout <= 0 {
 		return errors.New("timeout must be positive")
@@ -84,7 +87,16 @@ func smoke(opts options) error {
 		return fmt.Errorf("bundle target %s/%s cannot run on smoke host %s/%s",
 			manifest.GOOS, manifest.GOARCH, runtime.GOOS, runtime.GOARCH)
 	}
-	surreal, err := prerequisite(opts.surreal, "surreal")
+	var surreal string
+	var storage *smokeStorage
+	if opts.postgresFixture {
+		if opts.surreal != "" {
+			return errors.New("-surreal conflicts with -postgres-fixture")
+		}
+		storage, err = postgresFixture()
+	} else {
+		surreal, err = prerequisite(opts.surreal, "surreal")
+	}
 	if err != nil {
 		return err
 	}
@@ -111,7 +123,7 @@ func smoke(opts options) error {
 		return err
 	}
 	configPath := filepath.Join(root, "phebs-smoke.yaml")
-	if err := writeConfig(configPath, filepath.Join(root, "data"), addr, fixture); err != nil {
+	if err := writeConfig(configPath, filepath.Join(root, "data"), addr, fixture, storage); err != nil {
 		return err
 	}
 
@@ -121,6 +133,14 @@ func smoke(opts options) error {
 	server := exec.CommandContext(ctx, filepath.Join(bundle, "phebs"), "serve", "-config", configPath)
 	server.Dir = bundle
 	server.Env = exactServerEnv(os.Environ(), bundle, surreal)
+	if storage != nil {
+		migrate := exec.CommandContext(ctx, filepath.Join(bundle, "phebs"), "migrate-postgres", "-config", configPath)
+		migrate.Dir, migrate.Env = server.Dir, server.Env
+		migrate.Stdout, migrate.Stderr = logs, logs
+		if err := migrate.Run(); err != nil {
+			return smokeError(fmt.Errorf("offline PostgreSQL migration: %w", err), logs)
+		}
+	}
 	server.Stdout, server.Stderr = logs, logs
 	if err := server.Start(); err != nil {
 		return fmt.Errorf("start bundled phebs: %w", err)
@@ -270,9 +290,40 @@ func availableAddress() (string, error) {
 	return addr, nil
 }
 
-func writeConfig(path, dataDir, addr, fixture string) error {
+// Only the script's disposable, peer-authenticated database is eligible.
+// No external connection string or credential is accepted by this driver.
+type smokeStorage struct {
+	Backend  string `json:"backend"`
+	Postgres struct {
+		Host     string `json:"host"`
+		Port     uint16 `json:"port"`
+		Database string `json:"database"`
+		MaxConns int    `json:"max_conns"`
+	} `json:"postgresql"`
+}
+
+func postgresFixture() (*smokeStorage, error) {
+	host := os.Getenv("PHEBS_TEST_SOCKET")
+	port, err := strconv.ParseUint(os.Getenv("PHEBS_TEST_PORT"), 10, 16)
+	if err != nil || port == 0 || !filepath.IsAbs(host) {
+		return nil, errors.New("requires the private PostgreSQL fixture")
+	}
+	if info, err := os.Lstat(filepath.Join(host, "db", "phebs-test-only")); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("missing private PostgreSQL fixture marker")
+	}
+	if _, err := exec.LookPath("surreal"); !errors.Is(err, exec.ErrNotFound) {
+		return nil, errors.New("PostgreSQL smoke requires SurrealDB off PATH")
+	}
+	storage := &smokeStorage{Backend: "postgresql"}
+	storage.Postgres.Host, storage.Postgres.Port = host, uint16(port)
+	storage.Postgres.Database, storage.Postgres.MaxConns = "phebs_smoke", 6
+	return storage, nil
+}
+
+func writeConfig(path, dataDir, addr, fixture string, storage *smokeStorage) error {
 	config := struct {
-		Server struct {
+		Storage *smokeStorage `json:"storage,omitempty"`
+		Server  struct {
 			Addr    string `json:"addr"`
 			DataDir string `json:"data_dir"`
 		} `json:"server"`
@@ -293,6 +344,7 @@ func writeConfig(path, dataDir, addr, fixture string) error {
 			URL  string `json:"url"`
 		} `json:"connections"`
 	}{}
+	config.Storage = storage
 	config.Server.Addr, config.Server.DataDir = addr, dataDir
 	config.Auth.CookieSecure = false
 	config.Auth.Bootstrap.Email, config.Auth.Bootstrap.Password = adminEmail, adminPassword
@@ -328,12 +380,15 @@ func exactServerEnv(environ []string, bundle, surreal string) []string {
 			filtered = append(filtered, value)
 		}
 	}
-	return append(filtered,
+	filtered = append(filtered,
 		"PHEBS_ZOEKT_GIT_INDEX="+filepath.Join(bundle, "bin", "zoekt-git-index"),
 		"PHEBS_FOCUSED_INDEX="+filepath.Join(bundle, "bin", "phebs-focused-index"),
 		"PHEBS_BUF="+filepath.Join(bundle, "bin", "buf"),
-		"PHEBS_SURREAL="+surreal,
 	)
+	if surreal != "" {
+		filtered = append(filtered, "PHEBS_SURREAL="+surreal)
+	}
+	return filtered
 }
 
 func waitForHealth(ctx context.Context, client *http.Client, baseURL string, exited <-chan error) error {

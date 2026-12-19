@@ -23183,3 +23183,16 @@ loss, actual clock steps, sustained authenticated HTTP/MCP traffic,
 large repositories, deep live or deferred backlogs, fully pinned
 SurrealDB sweeps and long-term storage churn. No fleet capacity,
 latency objective or general remote support follows from these runs.
+
+### PHEBS-97 single-node qualification
+
+- **2026-12-18.** Start with the same manifest-verified release on both
+  backends. Leave the default smoke configuration without storage keys.
+  Exercise PostgreSQL 18 with a disposable peer-authenticated database,
+  the offline migrator and a server environment containing only Git on
+  PATH. Keep bundled children explicit and clear any SurrealDB override.
+  Require one persisted repository after shutdown. Retain separate checks
+  for a plain bundle and a signed package. The latter must admit its packs.
+  Neither a source build nor an isolated merge of the two open dependencies
+  changes the support decision. Repeat qualification on the integration
+  head before changing the experimental label.

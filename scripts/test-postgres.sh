@@ -2,7 +2,20 @@
 # Integration-only cluster. Never run SQL against a database from the caller's environment.
 set -euo pipefail
 umask 077
-for tool in postgres initdb pg_ctl psql openssl surreal git; do
+smoke=false
+packs=()
+if [[ $# == 2 && ( $1 == --smoke-bundle || $1 == --smoke-package ) ]]; then
+  smoke=true
+  bundle=$2
+  if [[ $1 == --smoke-package ]]; then
+    bundle=$2/runtime
+    packs=(-expect-packs)
+  fi
+  [[ -n $2 && -x $bundle/phebs ]] || { echo "missing release runtime" >&2; exit 2; }
+else
+  command -v surreal >/dev/null || { echo "missing integration dependency: surreal" >&2; exit 1; }
+fi
+for tool in postgres initdb pg_ctl psql openssl git; do
   command -v "$tool" >/dev/null || { echo "missing integration dependency: $tool" >&2; exit 1; }
 done
 postgres --version
@@ -11,11 +24,11 @@ unset PGSERVICE PGSERVICEFILE PGOPTIONS PGHOSTADDR PGDATABASE PGUSER PGPASSWORD 
 unset PHEBS_CHECKPOINT_FIRST PHEBS_RTT_PORT
 measure_cost=false
 parent=/tmp
-if (( $# )); then
+if ! $smoke && (( $# )); then
   if [[ $# == 2 && $1 == --measure-cost && $2 =~ ^(postgresql|surrealkv|tls-0|tls-5|tls-20)$ ]]; then
     measure_cost=true
   elif [[ $# != 2 || $1 != --measure-checkpoint || ! $2 =~ ^(postgresql|surrealkv)$ ]]; then
-    echo "usage: $0 [--measure-checkpoint postgresql|surrealkv] [--measure-cost postgresql|surrealkv|tls-0|tls-5|tls-20]" >&2
+    echo "usage: $0 [--smoke-bundle DIR | --smoke-package DIR | --measure-checkpoint postgresql|surrealkv | --measure-cost postgresql|surrealkv|tls-0|tls-5|tls-20]" >&2
     exit 2
   fi
   # Keep both data directories on the same volume. pg_ctl passes the
@@ -94,7 +107,9 @@ databases=(
   phebs_generation phebs_gen_runner phebs_gen_recovery
   phebs_gen_delete phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )
-if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
+if $smoke; then
+  databases=(phebs_smoke)
+elif [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
   databases=(phebs_checkpoint)
   if $measure_cost && [[ $2 != tls-* ]]; then databases+=(phebs_queue phebs_cost); fi
 fi
@@ -107,6 +122,18 @@ CREATE SCHEMA phebs AUTHORIZATION phebs_migrator;
 GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
 SQL
 done
+if $smoke; then
+  # Only Git on PATH for the fixture, migrator and server. The bundle
+  # manifest and signed pack checks still run in the normal smoke driver.
+  go build -o "$root/smoke" ./scripts/release-smoke
+  mkdir "$root/tools"
+  ln -s "$(command -v git)" "$root/tools/git"
+  PATH="$root/tools" "$root/smoke" -bundle "$bundle" -postgres-fixture "${packs[@]}" -timeout 3m
+  rows=$(psql -XAt -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d phebs_smoke -c 'SELECT count(*) FROM phebs.repo')
+  [[ $rows == 1 ]] || { echo "unexpected PostgreSQL repository count" >&2; exit 1; }
+  echo "PostgreSQL smoke passed with one persisted repository and Git-only PATH"
+  exit 0
+fi
 if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
   export PHEBS_ZOEKT_GIT_INDEX="$PWD/bin/zoekt-git-index"
   test -x "$PHEBS_ZOEKT_GIT_INDEX" || { echo 'run make bin/zoekt-git-index first' >&2; exit 1; }

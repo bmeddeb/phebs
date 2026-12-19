@@ -5100,6 +5100,34 @@ Rising `phebs_postgres_pool_wait_seconds_total` and
 write transactions excluding ordinary empty polls. Scrapes use the same
 admission gate, so monitor 503 responses independently during outages.
 
+#### Check a local build on both backends
+
+From a clean source checkout on Linux amd64, use an unprivileged account
+with the pinned build tools, Git, SurrealDB, OpenSSL and PostgreSQL 18
+server and client tools on PATH. Use a fresh local version for the build.
+
+```bash
+version=v0.0.0-phebs97
+make VERSION="$version" release verify-release smoke-release
+bash scripts/test-postgres.sh --smoke-bundle "dist/phebs-$version-linux-amd64"
+```
+
+The first smoke omits storage settings and exercises supervised SurrealDB.
+The second creates a private disposable cluster with peer authentication.
+It runs the bundle's offline migrator and server with only Git on PATH
+and the bundled helpers selected explicitly. Both check the manifest,
+login, version, indexing, search, commit-pinned browsing and the expected
+Contract Atlas state. The PostgreSQL smoke also checks the repository
+count after shutdown. Compare the revision printed by both runs with
+the intended build. The script removes its temporary cluster on exit.
+
+For an existing signed package, retain the release signature verification
+and `make smoke-release-package RELEASE_PACKAGE="$package"`. Also run
+`bash scripts/test-postgres.sh --smoke-package "$package"` with the
+directory containing `runtime/` and `packs/`. This requires the signed
+packs to be admitted. An ordinary bundle smoke expects Contract Atlas
+to stay off and cannot qualify a signed package.
+
 #### PostgreSQL placement and clocks
 
 Keep SurrealDB as the default. For an experimental single-node deployment,
