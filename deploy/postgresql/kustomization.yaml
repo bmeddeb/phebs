@@ -1,0 +1,47 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: phebs-pg
+resources:
+  - ../k8s
+configMapGenerator:
+  - name: phebs-config
+    namespace: phebs
+    behavior: replace
+    files:
+      - phebs.yaml
+images:
+  - name: your-registry.example.com/phebs
+    newName: registry.example.invalid/phebs-pg
+    newTag: local-qualification
+patches:
+  - target:
+      kind: Deployment
+      name: phebs
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: phebs
+      spec:
+        template:
+          spec:
+            automountServiceAccountToken: false
+            containers:
+              - name: phebs
+                env:
+                  - name: PHEBS_DATABASE_PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: phebs-runtime
+                        key: password
+                readinessProbe:
+                  httpGet:
+                    path: /readyz
+                volumeMounts:
+                  - name: postgres-ca
+                    mountPath: /etc/phebs-ca
+                    readOnly: true
+            volumes:
+              - name: postgres-ca
+                configMap:
+                  name: phebs-postgres-ca

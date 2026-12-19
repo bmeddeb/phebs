@@ -6323,6 +6323,16 @@ The [storage contract](../PLAN.md#phebs-75--single-node-postgresql-contract)
 keeps Git and Zoekt local. Database selection alone does not enable replicas.
 The future fleet decision below must revisit its store choice after this work.
 
+**2026-12-18 qualification update.** The implementation has reached
+[operator qualification](BACKLOG.md#postgresql-before-fleet-deployment-phebs-7597).
+The integration target is one Linux amd64 Phebs process, PostgreSQL 18
+and persistent local storage. Keep PostgreSQL opt-in and experimental
+pending [the readiness decision](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
+Prefer a private socket. [Latency measurements](../PLAN.md#phebs-96-postgresql-operating-cost-comparison)
+show that even unchanged work is sensitive to round trips. Remote capacity,
+additional PostgreSQL majors and horizontal scaling remain outside this
+decision. Existing installations continue using SurrealDB 3.2.0.
+
 ## On demand
 
 Epic 32 measured the target whole repository and did not trigger P6. P6 remains

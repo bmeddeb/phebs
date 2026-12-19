@@ -1074,6 +1074,44 @@ the portable identity; the previous row then follows the normal orphan and
 
 
 
+## Select the storage backend
+
+Omit `storage` to use the supervised SurrealDB 3.2.0 child on local
+SurrealKV. Existing configurations retain that default. Install the pinned
+`surreal` executable on PATH. Explicit `storage.backend: surrealdb` accepts
+no PostgreSQL settings.
+
+PostgreSQL 18 is experimental. Run one Phebs process per dedicated database
+and persistent local directory. Git, indexes, manifests, workspaces and the
+installation marker still need local disk. Backend changes require a restart.
+Changing this field on an existing installation cannot transfer its data.
+Use the [offline procedure](OPERATIONS.md#experimental-postgresql-server)
+for installation, backup, recovery and migration.
+
+For a private socket with peer authentication, map the operating-system
+account to the allowed database role for each command. Restrict the socket
+directory to its owner. Omit both TLS fields.
+
+```yaml
+storage:
+  backend: postgresql
+  postgresql:
+    host: /run/phebs-pg
+    port: 5432
+    database: phebs
+    max_conns: 6
+```
+
+For TCP, see the [complete TLS example](../../deploy/postgresql/phebs.yaml).
+Use a single hostname matching the certificate, a trusted absolute PEM
+`root_ca_file` up to 1 MiB and a `password_env` containing the **name** of
+an environment variable. Supply only the credential for the current role.
+Keep the mode 0600 config, trust root and environment outside Git. A DSN
+or inline password is invalid. Set `max_conns` to 1–64. Reserve one
+additional owner connection and another for a live backup. Prefer local
+placement and check [measured costs](../../PLAN.md#phebs-96-postgresql-operating-cost-comparison)
+before using TCP. Exact accounting is unavailable with PostgreSQL.
+
 ## Connecting repositories
 
 

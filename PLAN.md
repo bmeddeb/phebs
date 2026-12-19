@@ -23196,3 +23196,15 @@ latency objective or general remote support follows from these runs.
   Neither a source build nor an isolated merge of the two open dependencies
   changes the support decision. Repeat qualification on the integration
   head before changing the experimental label.
+
+- **2026-12-18.** Qualify the integrated offline transfer and cost branches
+  on Dave. Use the archived signed v0.3.28 package as the SurrealDB
+  upgrade baseline. Check a populated schema 18 upgrade under PostgreSQL
+  18.7 separately. Require version-bound signed records for the candidate.
+  Preserve the release verifier and separate the local qualification
+  result from publication. The optional container image consumes the
+  intact package. The overlay isolates its namespace and volume, selects
+  one replica with Recreate and receives only the runtime credential.
+  Migrate while stopped from an administration host. Rendering exercises
+  the deployment specification only. No extra queries, timers, index
+  reads or runtime selection changes are introduced by these examples.

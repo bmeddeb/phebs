@@ -20967,6 +20967,28 @@ automatic v2 and v3 cleanup across multiple syncs, measure unchanged
 and single-service writes and bound each cleanup turn with the
 [service fixtures](../PLAN.md#phebs-90-service-catalogs-and-activation).
 
+**PHEBS-91–97 · Single-node qualification (2026-12-18).** Later server
+work supersedes the early bootstrap restriction on YAML selection. Leave
+SurrealDB as the default. Keep PostgreSQL experimental during integration.
+Track the evidence and final decision on
+[PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
+
+| Acceptance area | Reproduction and evidence |
+| --- | --- |
+| Shared storage, ownership, scheduling, identity and publication | [Acceptance fixtures](../PLAN.md#postgresql-acceptance-fixtures) and `make ci-postgres` |
+| Typed execution and recovery | [PHEBS-91](../PLAN.md#phebs-91-typed-indexing-intent) and `TestPostgresTypedNavigation` |
+| Proof pins, cleanup and schema upgrade | [PHEBS-92](../PLAN.md#phebs-92-proof-bundles-and-retention) and `TestPostgresRetentionUpgrade` |
+| Single owner, HTTP and MCP | [PHEBS-93](../PLAN.md#phebs-93-single-node-server-integration) and `TestPostgresServerProfiles` |
+| Quarantine and resumed restore | [PHEBS-94](../PLAN.md#phebs-94-postgresql-backup-and-restore) and `TestPostgresRecoveryRoundTrip` |
+| Offline conversion, rollback and first new commit | [PHEBS-95](../PLAN.md#phebs-95-offline-surrealdb-to-postgresql-transfer) and `TestPostgresTransferCutover` |
+| Local cost, RTT, contention and clocks | [PHEBS-96](../PLAN.md#phebs-96-postgresql-operating-cost-comparison) and `TestPostgresClockSkew` |
+| Signed packages, installation and upgrade | [Release checks](guides/OPERATIONS.md#check-a-local-build-on-both-backends), [deployment](../deploy/README.md#experimental-postgresql) and [upgrade](guides/OPERATIONS.md#upgrade-one-installation) |
+
+Record the exact Linux amd64 integration revision with the package receipts,
+real-store suite, `ci-static`, `ci-go`, `ci-race`, documentation and glossary
+results. Hold promotion for outstanding verification, unresolved correctness
+or recovery issues, or changes to the tested integration head.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the
