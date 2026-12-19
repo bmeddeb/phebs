@@ -314,7 +314,8 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 			requireACL(t, err)
 			handler := newHTTPHandler(svc, apiHandler, mcpHandler, http.NotFoundHandler(), http.NotFoundHandler(), config.Server{})
 			var baseline *httptest.Server
-			if pg, ok := db.(*postgres.Store); ok {
+			pg, isPostgres := db.(*postgres.Store)
+			if isPostgres {
 				original := handler
 				baseline = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if err := pg.Probe(r.Context()); err != nil {
@@ -337,9 +338,10 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 				return loginPermissionClient(t, server.URL, email)
 			}
 			alice, bob := user("alice"), user("bob")
-			if baseline != nil {
+			if isPostgres {
 				browser, _, _ := loginWithKey(t, server.URL, "admin@example.com")
 				measureAdmission(t, baseline.URL, server.URL, alice, browser)
+				measureOwnerWork(t, pg)
 			}
 			// Hold the publication marker across authenticated requests on both
 			// backends. Only a reader who can see this repo should have to retry.
@@ -384,11 +386,11 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 func measureAdmission(t *testing.T, baseline, admitted string, alice permissionClient, admin *http.Client) {
 	t.Helper()
 	for _, profile := range []struct{ name, base string }{{"separate", baseline}, {"shared", admitted}} {
-		measure := func(label string, client *http.Client, renew bool) {
+		measure := func(label string, client *http.Client, reauthenticate bool) {
 			t.Helper()
 			q, p, i := postgres.IntegrationChecks()
 			start := time.Now()
-			if renew {
+			if reauthenticate {
 				assertStatus(t, client, "POST", profile.base+"/api/auth/login", `{"email":"alice@example.com","password":"integration-password"}`, http.Header{"Content-Type": {"application/json"}}, 200, "csrf_token")
 			} else {
 				assertStatus(t, client, "GET", profile.base+"/api/repos", "", nil, 200, "example.com/alpha")
@@ -396,8 +398,8 @@ func measureAdmission(t *testing.T, baseline, admitted string, alice permissionC
 			a, b, c := postgres.IntegrationChecks()
 			t.Logf("admission %s %s sql=%d owner=%d idle=%d duration=%s", profile.name, label, a-q, b-p, c-i, time.Since(start))
 		}
-		measure("renew", alice.browser, true)
-		measure("unchanged", alice.browser, false)
+		measure("reauthenticate", alice.browser, true)
+		measure("cookie-repos", alice.browser, false)
 		measure("named", alice.key, false)
 		measure("admin", admin, false)
 	}

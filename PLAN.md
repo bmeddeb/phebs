@@ -23252,3 +23252,39 @@ latency objective or general remote support follows from these runs.
   provision a UTF8 database from template0 and print the compiled schema
   version after the offline migration succeeds. This adds no serving
   work or additional migration query.
+
+### PHEBS-98 PostgreSQL ownership checks
+
+- **2026-12-19 — Measure before coalescing.** Keep the owner protocol
+  unchanged for this baseline. Use the serial permission fixture to count
+  pgx attempts, on-demand owner pings and idle observer ticks separately.
+  Model admission, an existing session lookup, user lookup and grant
+  lookup, with an optional session expiry write. The synthetic session
+  uses the store directly. Keep full HTTP requests separate because
+  listing repositories adds work and signing in again rotates the token.
+  There is no added production instrumentation, polling or stored state.
+
+Dave on Linux amd64, PostgreSQL 18.7 on a local socket, main `c532c7c0`
+with this fixture. Each row below reports 15 serial operations without
+the race detector. Counts are per operation. No idle ticks fell inside
+these samples. Job creation and transition to running are outside the
+timed sections. Wall time includes the store calls and fixture checks.
+
+| Operation | pgx attempts | Owner pings | Median µs |
+| --- | ---: | ---: | ---: |
+| Session and grants, read only | 4 | 3 | 278 |
+| Session and grants, expiry renewed | 8 | 5 | 488 |
+| Empty claim | 4 | 1 | 177 |
+| Successful claim | 4 | 2 | 281 |
+| Heartbeat | 4 | 2 | 284 |
+| Settlement | 4 | 2 | 238 |
+
+The four-ping estimate for session renewal in PHEBS-83 excluded the
+grant read. Admission covers the first auth lookup. The grant read
+accounts for the fifth ping. With current admission, one HTTP
+`GET /api/repos` used six owner pings with the non-admin cookie,
+four with a warmed named key and five with the admin cookie. Signing
+in again took nine. These counts describe a serial baseline. A future
+comparison must also measure callers waiting concurrently and retain
+the transaction epoch fence, cancellation, owner-loss detection and
+next-request revocation.
