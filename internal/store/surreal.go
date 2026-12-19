@@ -102,6 +102,10 @@ func openLocal(ctx context.Context, dataDir, configSHA256 string, memory bool) (
 	if err != nil {
 		return nil, err
 	}
+	if err := CheckTransferSource(dataDir); err != nil {
+		owner.release()
+		return nil, err
+	}
 	if _, err := os.Lstat(filepath.Join(dataDir, ".phebs-postgres-id")); !errors.Is(err, os.ErrNotExist) {
 		owner.release()
 		return nil, errors.New("local store cannot open a postgresql data directory")

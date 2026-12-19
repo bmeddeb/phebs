@@ -5174,8 +5174,181 @@ Candidate, resolver and caller pointers and schedules rebuild.
 Old leases are invalid. Revalidate typed profiles before requesting
 generated navigation. Check authenticated search and navigation over
 HTTP and MCP after indexing completes. Run `make ci-postgres` for the
-disposable integration tests. Cross-engine transfer and exact accounting
-remain unsupported for this experimental profile.
+disposable integration tests. Exact accounting remains unsupported for this experimental profile.
+
+#### Offline transfer from SurrealDB
+
+Use `preflight-postgres-transfer` to check a proposed SurrealDB to
+PostgreSQL transfer. By default the command only inspects the source,
+backup and destination. It copies no rows and does not switch backends.
+
+1. Quiesce clients and workers. With this binary, create a v9 backup of
+   the running SurrealDB source. Allow outstanding jobs to settle first.
+   Stop the source cleanly and suspend automatic restarts during the check.
+   Keep the exact configuration file, backup and original database intact.
+2. Prepare a separate PostgreSQL 18 database with the roles above. Copy
+   the source configuration and change only `storage`, `server.data_dir`
+   and optionally `server.addr`. Use the migrator connection settings.
+   Create a separate empty target directory with mode 0700. Keep the
+   source, backup and target directories outside one another.
+3. Initialize the target schema and run the check with both configurations
+   protected from group and other access.
+
+```sh
+phebs migrate-postgres -config target-migrate.yaml
+phebs preflight-postgres-transfer -config source.yaml \
+  -backup /backups/source-01 -target-config target-migrate.yaml
+```
+
+Success prints a JSON report with the source manifest version, manifest
+and database digests, artifact count, target installation UUID and schema
+version. No connection details or credentials are included. The command
+refuses a running source, a remaining runtime descriptor, a used or
+quarantined target and a mismatched backup. Investigate a descriptor
+through normal source startup and clean shutdown. Do not delete it to
+bypass the check.
+
+The result describes the instant of inspection. Both locks are released
+on exit. A successful check cannot prove that no writes followed the
+backup. Keep the original installation authoritative.
+
+Keep writes stopped throughout backup, rehearsal and transfer. Use a
+dedicated target. Protect its parent directory and allow space beside
+the target for a cold copy of SurrealKV, another database export, five
+file archives and their extracted contents. Preflight, rehearsal and
+transfer check free bytes on the parent volume against the cold files
+and all six backup inventory sizes. This lower bound excludes extraction,
+filesystem overhead and concurrent growth. Check those separately.
+Check the PostgreSQL host separately too. Budget for the complete
+PostgreSQL import, indexes and WAL in **one transaction**. Page limits
+bound application batches. They do not bound disk usage or downtime.
+Treat scratch space, reports, WAL and database logs as sensitive.
+
+```sh
+umask 077
+phebs preflight-postgres-transfer -config source.yaml \
+  -backup /backups/source-01 -target-config target-migrate.yaml \
+  -rehearse > rehearsal.json
+```
+
+Rehearsal and transfer start a private SurrealDB copy and require its
+fresh database export to match the backup byte for byte. If it differs,
+repeat backup and clean shutdown after quiescing writes. This check
+cannot detect changes to excluded tables or independently establish
+filesystem freshness. The copied archives are rehashed before extraction.
+Both modes repair the private copy and validate selected services against
+the staged artifacts and the imported rows.
+
+Under both ownership locks the importer rechecks the target, copies up
+to 128 records per page (one proof or catalog object at a time), reads
+each page back by key and compares the mapped binary fields. Each owner
+reports rows, pages and SHA-256 over length-prefixed fields in source
+record order. Empty owners are included. Rehearsal rolls back all rows,
+checks target emptiness and leaves the source available.
+
+- Check identity, OIDC, key, session, history, repository, connection,
+  grant and job counts. Active work and pending jobs other than sync,
+  fetch and index are canceled. No lease carries over.
+- Check evidence runs, atoms, occurrences, assertions, accounting,
+  attempts, outcomes, proofs and pins. Unsealed work is aborted. Sealed
+  historical runs retain their root digest and pins. SurrealDB has no
+  PostgreSQL seal replay witness, so rebuilding requires fresh extraction.
+- Check V2 and V3 catalog history, members, authority versions, candidates,
+  state revisions, tombstones, relationship references and selectors.
+  Only the recovered service snapshot is imported. Typed profiles keep
+  their epochs and require revalidation before a new request.
+- Review `rewrites` before committing. It counts jobs canceled by transfer,
+  staged runs and attempts changed to aborted, and sealed runs imported
+  without a replay witness. These are subsets of the corresponding owner
+  totals. Previously aborted work does not count as newly aborted.
+- Review `excluded_rows` on the stopped clone. Counts include typed jobs
+  and requests, generation and publication tables, and retired outcomes.
+  V3 state and summary counts are net removals across current rows and
+  preimages, so restoring a preimage alone does not count as losing it.
+  These row counts do not measure files or workspace bytes.
+- Inspect `verified_relationships`, `excluded`, `rebuild` and `pending`.
+  Repository memberships are copied and compared as rows. A membership
+  can refer to a repository that has not been discovered yet.
+  Generation workspaces, schedules, typed jobs and requests, retired
+  candidate outcomes and derived publication pointers are excluded.
+  Candidate manifests, resolver catalogs, caller maps and extraction
+  roots rebuild. The caller revision advances to invalidate old receipts.
+
+##### Commit the transfer
+
+Keep both servers and automatic restarts disabled. Retain the exact
+configuration files, backup, original directories and rehearsal report.
+Use the verified manifest and target installation from that report.
+
+```sh
+manifest=$(jq -er .manifest_sha256 rehearsal.json)
+installation=$(jq -er .target.installation rehearsal.json)
+phebs transfer-postgres -config source.yaml -backup /backups/source-01 \
+  -target-config target-migrate.yaml -manifest "$manifest" \
+  -installation "$installation" > transfer.json
+jq -e '.operation == "transferred"' transfer.json
+diff -u <(jq -S .owners rehearsal.json) <(jq -S .owners transfer.json)
+```
+
+Use Bash for the comparison. Stop on any error or unexpected difference.
+The migrator commits a quarantine before loading rows. After validation
+it writes and syncs the source fence `.phebs-transferred`, installs the
+verified files by exclusive rename, then commits the imported data,
+epoch 1 and quarantine removal together. The source database stays
+intact. Keep older binaries and direct database writers stopped.
+They cannot enforce the fence. Once the files are installed, the importer
+allows up to 15 seconds to finish the database transaction even if the
+caller cancels. Treat any uncertain commit as an interruption.
+
+Compare `owners`, `rewrites` and `excluded_rows` with the rehearsal.
+Before first admission run `VACUUM (ANALYZE)` outside a transaction on
+the dedicated PostgreSQL target as the database administrator. Verify
+that planner statistics cover the newly loaded tables.
+
+##### Roll back before first PostgreSQL startup
+
+**The last safe rollback point is before the first runtime admission.**
+Even a startup that fails later can advance the installation epoch.
+If the command was interrupted or its commit result is uncertain, keep
+both servers stopped. Check `identity` and `epoch` in `phebs.installation`
+and whether `phebs.restore_pending` exists using the migrator. To return
+to the source for a matching pending transfer or a committed epoch 1
+with its original receipt, run the following command.
+
+```sh
+phebs transfer-postgres -config source.yaml -backup /backups/source-01 \
+  -target-config target-migrate.yaml -manifest "$manifest" \
+  -installation "$installation" -rollback
+```
+
+Rollback quarantines the target before releasing the matching source
+fence. Repeat it after an interrupted rollback. Leave the rejected pair
+isolated. A failure before quarantine leaves an unused epoch 0 target
+and an unfenced source. If the source is fenced and the target cannot
+be verified, keep both offline and investigate. Never remove the fence
+or quarantine manually. After a verified rollback restart only the
+original SurrealDB service. To retry use a fresh database and directory
+and repeat preflight. Transfer has no page resume. After confirming
+that the command and its private child have exited, remove only abandoned
+`.phebs-transfer-*` siblings from this attempt.
+
+##### Verify cutover and recover after new writes
+
+Keep the old source fenced. Start only `phebs serve -config target-server.yaml`
+with PostgreSQL runtime credentials. Check readiness and anonymous access
+denial. Use an existing session and named key to compare a known proof,
+search hits and navigation over HTTP and MCP. Wait for indexing and
+candidate rebuilds to settle. Compare services, Atlas and Caller Map,
+then sync a new commit and verify its HEAD and search results. Take a new
+PostgreSQL backup. The disposable `make ci-postgres` fixture exercises
+these checks and both rollback windows.
+
+Once PostgreSQL has admitted a runtime, treat it as authoritative even
+if no client request was observed. Rollback is refused. Stop traffic,
+preserve the PostgreSQL database and matching artifacts, and repair
+that pair or restore a verified PostgreSQL backup into a fresh pair
+using the procedure above. Reconcile later writes from retained records
+before reopening. There is no reverse synchronization to SurrealDB.
 
 ### Candidate and resolver recovery
 

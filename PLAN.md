@@ -22924,3 +22924,48 @@ for the first service, none for the second and a missing-service error.
   counts against PostgreSQL. Exercise the production backup path with
   a short idle limit. Recognize a completed retry by its bound receipt
   and document cleanup of abandoned staging directories.
+
+### PHEBS-95 Offline SurrealDB to PostgreSQL transfer
+
+- **2026-12-18.** Start with a read-only preflight. Acquire the existing
+  local runtime lock without creating a file, adopting credentials or
+  removing a descriptor. Require a stopped source, a matching v9 backup
+  and separate directories. Verify the backup with its original config
+  and binaries. Keep application policy fixed across the backend change.
+- **2026-12-18.** Check the target through a read-only migrator session.
+  Reuse restore's installation lock, schema, epoch, quarantine and empty
+  table checks. Report only archive identities, artifact count and target
+  identity. The checks release both locks on return. A later importer must
+  recheck under lock and prove source freshness before enabling cutover.
+- **2026-12-18.** Rehearse only on request. Hold the stopped source lock
+  while copying SurrealKV and its credential into private target scratch.
+  Export the copy with the v9 options and require the database digest to
+  match before reading rows. Recheck the migrated target under its own
+  installation lock. Keep the original installation authoritative.
+- **2026-12-18.** Rehearse authentication, events, repositories, ACLs and
+  job history in one rollback-only transaction. Scan at most 128 records
+  per page in source ID order, COPY each page and fetch it by key for
+  binary comparison and hashing. Verify counts and key ownership before
+  rollback and target emptiness afterward. No live request or worker
+  pays the cold copy, full export or per-table reconciliation costs.
+  Keep incomplete owners explicit in the report and cutover disabled.
+- **2026-12-18.** Extend the same page reconciliation to evidence,
+  proofs and pins, V2 and V3 catalogs, service state and typed profiles.
+  Reuse native recovery on private copies and validate the selected
+  artifacts against both stores. Commit a quarantine first. Fence the
+  stopped source before installing files, then commit the import, epoch
+  and quarantine removal together. Keep one transaction to prevent
+  partial rows from surviving a failed transfer. Budget WAL accordingly.
+  Rollback quarantines the target before releasing the source and is
+  refused after runtime admission. Recover later writes on PostgreSQL.
+- **2026-12-19.** Use implicit column collations for offline page readback.
+  Bind complete primary keys including the binary owner digest for pins
+  and bigint revisions for service rows. Preserve source order and binary
+  digest framing. Test all keyed tables for indexed joins and a 128-key
+  lookup on 200,000 atoms under normal planner settings. Count exclusions
+  on the private clone before clearing rebuildable rows, compare partially
+  retained families after recovery and count rewrites during encoding.
+  Add a read-only source file walk and a local scratch capacity lower bound.
+  After successful file installation, bound database finalization by the
+  startup timeout independently of caller cancellation. Keep quarantine
+  and rollback for errors. These checks add no work on the serving path.

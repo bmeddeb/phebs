@@ -215,6 +215,10 @@ func installPostgresFiles(ctx context.Context, stage, target string, resume bool
 	if err := ValidateServiceRuntimeSelections(ctx, stage, view); err != nil {
 		return err
 	}
+	return publishTransferFiles(ctx, stage, target, resume)
+}
+
+func publishTransferFiles(ctx context.Context, stage, target string, resume bool) error {
 	if err := syncDirectory(stage); err != nil {
 		return err
 	}
