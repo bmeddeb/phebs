@@ -117,13 +117,25 @@ func (s *Store) SweepProofBundles(ctx context.Context, cutoff time.Time) (int, e
 	}
 	var deleted int
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM phebs.proof_bundle WHERE id=(
- SELECT id FROM phebs.proof_bundle WHERE (retained_sec,retained_ns)<=($1,$2)
- ORDER BY retained_sec,retained_ns,id LIMIT 1 FOR UPDATE)`, cutoff.Unix(), cutoff.Nanosecond())
+		// Match PutProofBundle: lock the bundle, then its runs by ID.
+		// Consume every lock before the foreign key cascades to pin_delta.
+		var selected int
+		err := tx.QueryRow(ctx, `WITH victim AS MATERIALIZED (
+ SELECT id,cardinality(run_ids) AS expected FROM phebs.proof_bundle WHERE (retained_sec,retained_ns)<=($1,$2)
+ ORDER BY retained_sec,retained_ns,id LIMIT 1 FOR UPDATE
+), locked AS MATERIALIZED (
+ SELECT r.id FROM victim v JOIN phebs.evidence_pin p ON p.proof_id=v.id
+ JOIN phebs.evidence_run r ON r.id=p.run_id ORDER BY r.id FOR UPDATE OF r
+), removed AS (
+ DELETE FROM phebs.proof_bundle b USING victim v
+ WHERE b.id=v.id AND v.expected=(SELECT count(*) FROM locked) RETURNING b.id
+) SELECT (SELECT count(*) FROM victim),(SELECT count(*) FROM removed)`, cutoff.Unix(), cutoff.Nanosecond()).Scan(&selected, &deleted)
 		if err != nil {
 			return evidenceError(ctx, err)
 		}
-		deleted = int(tag.RowsAffected())
+		if selected != deleted {
+			return store.ErrConflict
+		}
 		return nil
 	})
 	if err != nil {

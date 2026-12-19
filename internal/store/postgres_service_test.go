@@ -48,6 +48,10 @@ func servicesFixture(t *testing.T, n int, version, name string) v3.Generation {
 }
 func servicesAtCommit(t *testing.T, n int, version, name, commit string) v3.Generation {
 	t.Helper()
+	return servicesAtPath(t, n, version, name, commit, "/catalog.json")
+}
+func servicesAtPath(t *testing.T, n int, version, name, commit, path string) v3.Generation {
+	t.Helper()
 	a := sc.Authority{Kind: sc.AuthorityOperator, ID: "catalog", Version: version}
 	catalog := sc.Catalog{Schema: sc.Schema, Authority: a}
 	for i := range n {
@@ -59,7 +63,7 @@ func servicesAtCommit(t *testing.T, n int, version, name, commit string) v3.Gene
 		catalog.Services = append(catalog.Services, sc.Service{Key: key, DisplayName: display, Disposition: sc.DispositionAccepted, Origin: sc.OriginBase})
 		catalog.Memberships = append(catalog.Memberships, sc.Membership{ServiceKey: key, Path: fmt.Sprintf("svc/%05d", i), Role: sc.RolePrimary, Origin: sc.OriginBase})
 	}
-	g, err := v3.Build(v3.Binding{Repository: serviceRepo, Authority: a, Source: v3.Source{Kind: sc.SourceOperator, Path: "/catalog.json", Commit: commit, CensusDigest: "sha256:" + strings.Repeat("c", 64), FileCount: 1, AcceptedFileCount: 1}}, catalog)
+	g, err := v3.Build(v3.Binding{Repository: serviceRepo, Authority: a, Source: v3.Source{Kind: sc.SourceOperator, Path: path, Commit: commit, CensusDigest: "sha256:" + strings.Repeat("c", 64), FileCount: 1, AcceptedFileCount: 1}}, catalog)
 	mustService(t, err)
 	return g
 }

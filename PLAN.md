@@ -23183,3 +23183,45 @@ loss, actual clock steps, sustained authenticated HTTP/MCP traffic,
 large repositories, deep live or deferred backlogs, fully pinned
 SurrealDB sweeps and long-term storage churn. No fleet capacity,
 latency objective or general remote support follows from these runs.
+
+### PHEBS-97 single-node qualification
+
+- **2026-12-18.** Start with the same manifest-verified release on both
+  backends. Leave the default smoke configuration without storage keys.
+  Exercise PostgreSQL 18 with a disposable peer-authenticated database,
+  the offline migrator and a server environment containing only Git on
+  PATH. Keep bundled children explicit and clear any SurrealDB override.
+  Require one persisted repository after shutdown. Retain separate checks
+  for a plain bundle and a signed package. The latter must admit its packs.
+  Neither a source build nor an isolated merge of the two open dependencies
+  changes the support decision. Repeat qualification on the integration
+  head before changing the experimental label.
+
+- **2026-12-18.** Qualify the integrated offline transfer and cost branches
+  on Dave. Use the archived signed v0.3.28 package as the SurrealDB
+  upgrade baseline. Check a populated schema 18 upgrade under PostgreSQL
+  18.7 separately. Require version-bound signed records for the candidate.
+  Preserve the release verifier and separate the local qualification
+  result from publication. The optional container image consumes the
+  intact package. The overlay isolates its namespace and volume, selects
+  one replica with Recreate and receives only the runtime credential.
+  Migrate while stopped from an administration host. Rendering exercises
+  the deployment specification only. No extra queries, timers, index
+  reads or runtime selection changes are introduced by these examples.
+
+- **2026-12-19 — PHEBS-104.** A complete V3 publication under the
+  repository lock may compare immutable bytes during collection. Require
+  the same authority, repository, backend and logical size. Restore missing
+  members and edges and clear collection in the candidate transaction.
+  Reads and pin recovery still reject collecting roots. A failed write
+  leaves cleanup progress intact. Reuse the existing per-member checks
+  and one edge batch for the bounded generation. No new polling, schema
+  migration or work per cleanup visit.
+
+- **2026-12-19 — PHEBS-105.** Lock evidence runs in ascending ID
+  order for relationship pin deletion and proof expiry, matching proof
+  creation. Expire one locked bundle and verify the count of its locked
+  pins before cascading. Keep each cleanup in one statement under the
+  existing owner and cancellation checks. The sort covers the matching
+  pins (at most 10,000 for one proof). No retry, schema change or added
+  evidence sweep work.

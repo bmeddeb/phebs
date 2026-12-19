@@ -5100,6 +5100,87 @@ Rising `phebs_postgres_pool_wait_seconds_total` and
 write transactions excluding ordinary empty polls. Scrapes use the same
 admission gate, so monitor 503 responses independently during outages.
 
+#### Provision a dedicated PostgreSQL database
+
+For a new installation on PostgreSQL 18, run this once as a database
+administrator in `psql` with error stopping enabled. Use existing roles
+if this cluster already has them and verify their grants first. Keep the
+database administrator separate from the two Phebs roles.
+
+```sql
+\set ON_ERROR_STOP on
+CREATE ROLE phebs_migrator LOGIN;
+CREATE ROLE phebs_runtime LOGIN;
+CREATE DATABASE phebs;
+\connect phebs
+REVOKE ALL ON DATABASE phebs FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT CONNECT ON DATABASE phebs TO phebs_migrator, phebs_runtime;
+CREATE SCHEMA phebs AUTHORIZATION phebs_migrator;
+GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
+```
+
+For TCP use `\password phebs_migrator` and `\password phebs_runtime`
+with SCRAM password encryption and restrict `hostssl` entries to the
+database, roles and client addresses. For peer authentication constrain
+each mapping to the intended local account. Use the [storage examples](CONFIGURATION.md#select-the-storage-backend).
+On a host, set a loopback listen address and a writable persistent data
+directory. The [container example](../../deploy/README.md#experimental-postgresql)
+uses a private config copy and a separate database secret.
+
+#### Upgrade one installation
+
+1. Record the running version, configuration bytes, package and current
+   searchable commit. Take and verify a live backup using that same version.
+   Retain the previous package, CA, configuration and backup off the data
+   volume. Arrange downtime. Stop the only server and confirm it exited.
+2. Verify the new package and extract it into a new directory preserving
+   modes, for example with `tar -xzpf` on the verified archive. Keep
+   `runtime/` beside `packs/`. Update any explicit helper paths as a set.
+3. Leave storage omitted for an existing SurrealDB installation. Use the
+   same config and persistent volume. For PostgreSQL keep the database
+   and directory paired. Run the new offline migrator with its own secret.
+   Check that `SELECT version FROM phebs.schema_version` reports 19.
+   On failure leave the server stopped and resolve the error before retrying.
+4. Start the new server with the runtime secret only. Check `/readyz`,
+   authenticated version, search at the recorded commit and a new sync.
+   Check the advertised capabilities against the package. Keep writes
+   isolated until the checks pass.
+5. For rollback after a data change, stop the new server. Recover using
+   the retained binary and its matching backup and configuration into an
+   empty target as described below. Preserve the failed pair. Avoid
+   downgrading a migrated schema in place. Writes since the backup need
+   separate reconciliation. The offline database transfer has a distinct
+   rollback boundary at the first PostgreSQL runtime admission.
+
+#### Check a local build on both backends
+
+From a clean source checkout on Linux amd64, use an unprivileged account
+with the pinned build tools, Git, SurrealDB, OpenSSL and PostgreSQL 18
+server and client tools on PATH. Use a fresh local version for the build.
+
+```bash
+version=v0.0.0-phebs97
+make VERSION="$version" release verify-release smoke-release
+bash scripts/test-postgres.sh --smoke-bundle "dist/phebs-$version-linux-amd64"
+```
+
+The first smoke omits storage settings and exercises supervised SurrealDB.
+The second creates a private disposable cluster with peer authentication.
+It runs the bundle's offline migrator and server with only Git on PATH
+and the bundled helpers selected explicitly. Both check the manifest,
+login, version, indexing, search, commit-pinned browsing and the expected
+Contract Atlas state. The PostgreSQL smoke also checks the repository
+count after shutdown. Compare the revision printed by both runs with
+the intended build. The script removes its temporary cluster on exit.
+
+For an existing signed package, retain the release signature verification
+and `make smoke-release-package RELEASE_PACKAGE="$package"`. Also run
+`bash scripts/test-postgres.sh --smoke-package "$package"` with the
+directory containing `runtime/` and `packs/`. This requires the signed
+packs to be admitted. An ordinary bundle smoke expects Contract Atlas
+to stay off and cannot qualify a signed package.
+
 #### PostgreSQL placement and clocks
 
 Keep SurrealDB as the default. For an experimental single-node deployment,
@@ -5474,6 +5555,8 @@ A revoked grant hides a retained proof even for a client that knows its ID.
 Disabling expiry leaves the access check in place.
 
 An expiry sweep removes at most one eligible bundle and only its own pins.
+Proof creation, expiry and relationship cleanup lock evidence runs in the
+same order before changing their pins. A cancelled operation rolls back.
 The separate evidence sweep decides when an unpinned run can be reclaimed.
 Run `make ci-postgres` to check restart, permission revocation, transaction
 rollback, shared pins and a refresh racing expiry.
@@ -5503,6 +5586,12 @@ and stage, as well as current work and running leases. Age alone cannot
 expire a schedule. Catalog cleanup checks relationship pins, selected
 service views and shared members. Typed cleanup checks workspace ownership
 and reader locks before removing files or control rows.
+
+A partially collected V3 catalog stays hidden. Republishing the complete
+generation can restore it in one transaction, even after restart. The
+publisher validates the source, rewrites missing members and restores
+all edges before the candidate becomes visible. Cleanup still releases
+one edge per visit. Do not clear the collection flag manually.
 
 A short sweep can mean that a pin, lease or rollback policy still protects
 the remaining records. Review the reported cursor, scanned and deleted

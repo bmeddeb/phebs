@@ -47,7 +47,8 @@ func indexCatalogHistory(ctx context.Context, tx pgx.Tx) error {
 func recordCatalog(ctx context.Context, tx pgx.Tx, repo, backend, digest string, logical int, authority string) error {
 	tag, err := tx.Exec(ctx, `INSERT INTO phebs.catalog_history as h(digest,repo,backend,logical_bytes,recorded,authority)
  VALUES($1,$2,$3,$4,date_trunc('second',transaction_timestamp()),nullif($5,'')) ON CONFLICT(digest) DO UPDATE SET collecting=false
- WHERE NOT h.collecting AND h.repo=excluded.repo AND h.backend=excluded.backend AND h.logical_bytes=excluded.logical_bytes`, digest, repo, backend, logical, authority)
+ WHERE h.repo=excluded.repo AND h.backend=excluded.backend AND h.logical_bytes=excluded.logical_bytes
+ AND h.authority IS NOT DISTINCT FROM excluded.authority`, digest, repo, backend, logical, authority)
 	if err != nil {
 		return serviceErr(ctx, err)
 	}
@@ -57,6 +58,9 @@ func recordCatalog(ctx context.Context, tx pgx.Tx, repo, backend, digest string,
 	return nil
 }
 
+// Publication holds the same repository lock as sweepCatalog. Clearing
+// collecting and filling in every missing edge from the validated generation
+// happen in the candidate transaction, including after a partially drained root.
 func recordV3(ctx context.Context, tx pgx.Tx, r v3.Root) error {
 	a, err := authorityID(r.Binding.Repository, segmented, r.Binding.Authority, r.Binding.Override)
 	if err != nil {

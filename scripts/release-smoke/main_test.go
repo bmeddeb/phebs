@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -51,7 +52,7 @@ func TestExactServerEnvRemovesFixtureAndChildOverrides(t *testing.T) {
 
 func TestWriteConfigHasDarkExperimentalPosture(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := writeConfig(path, "/data", "127.0.0.1:1234", "/fixture"); err != nil {
+	if err := writeConfig(path, "/data", "127.0.0.1:1234", "/fixture", nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -68,9 +69,56 @@ func TestWriteConfigHasDarkExperimentalPosture(t *testing.T) {
 			t.Errorf("config missing %s:\n%s", want, text)
 		}
 	}
-	for _, forbidden := range []string{"experimental", "contract_atlas", "fixture"} {
-		if forbidden != "fixture" && strings.Contains(text, forbidden) {
+	for _, forbidden := range []string{"experimental", "contract_atlas", "storage"} {
+		if strings.Contains(text, forbidden) {
 			t.Errorf("config contains dark-only key %q:\n%s", forbidden, text)
 		}
+	}
+}
+
+func TestPostgresFixtureIsolation(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	t.Setenv("PHEBS_TEST_SOCKET", root)
+	t.Setenv("PHEBS_TEST_PORT", "5432")
+	if _, err := postgresFixture(); err == nil {
+		t.Fatal("accepted a socket without a disposable cluster marker")
+	}
+	if err := os.Mkdir(filepath.Join(root, "db"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "db", "phebs-test-only"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	storage, err := postgresFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "server.yaml")
+	if err := writeConfig(path, "/data", "127.0.0.1:1234", "/fixture", storage); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct{ Storage smokeStorage }
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	pg := config.Storage.Postgres
+	if config.Storage.Backend != "postgresql" || pg.Host != root || pg.Database != "phebs_smoke" || pg.Port != 5432 || pg.MaxConns != 6 {
+		t.Fatal("incorrect private PostgreSQL configuration")
+	}
+	for _, value := range exactServerEnv([]string{"PHEBS_SURREAL=/outside/surreal"}, "/bundle", "") {
+		if strings.HasPrefix(value, "PHEBS_SURREAL=") {
+			t.Fatal("inherited SurrealDB override")
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "surreal"), nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postgresFixture(); err == nil {
+		t.Fatal("accepted SurrealDB on PATH")
 	}
 }

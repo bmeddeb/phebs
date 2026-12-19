@@ -182,3 +182,67 @@ root-owned), so this init container copies the config to a private 0600 copy.
 - **Resources**: the shipped limits are 2 CPU / 4Gi as a starting point. Idle
   usage is far below that; indexing large repositories saturates the limits,
   and insufficient memory fails the index job — size accordingly.
+
+## Experimental PostgreSQL
+
+Use the [PostgreSQL overlay](postgresql/kustomization.yaml) only for a new
+single-node installation. The base kit stays on SurrealDB. The v0.3.28
+image predates this backend. Use a verified PostgreSQL-capable Linux amd64
+package and a local registry image built from that package. The separate
+[Dockerfile](postgresql/Dockerfile) expects only the unpacked release as
+its context. Preserve the package modes and ensure UID 10001 can read it.
+It contains Git and omits the SurrealDB executable.
+
+1. Follow the [database setup and upgrade guide](../docs/guides/OPERATIONS.md#provision-a-dedicated-postgresql-database).
+   Set the host and repository in [phebs.yaml](postgresql/phebs.yaml).
+   Use the same database, a trusted local CA path and a separate mode 0600
+   migration config on the administration host. Run the matching
+   `runtime/phebs migrate-postgres -config migrate.yaml` there before
+   starting the server. Keep the migrator secret outside the cluster.
+2. Build from the verified package directory. Set `package` to that
+   directory and `image` to the registry reference. From the repository root
+   run the following commands. Set the overlay's `newName` and `newTag`
+   to match the image available to your cluster. The overlay targets the
+   base kit's default replacement image name. Check both rendered images
+   if you customized the base.
+
+   ```sh
+   docker build --platform linux/amd64 -f deploy/postgresql/Dockerfile -t "$image" "$package"
+   kubectl kustomize deploy/postgresql
+   ```
+
+3. For plain Docker, mount an empty local volume at `/data`, the edited
+   mode 0600 file owned by UID 10001 at `/etc/phebs/phebs.yaml`, and the
+   trusted CA at `/etc/phebs-ca/root.pem`. Inject the runtime password from
+   your secret manager. Use absolute source paths.
+
+   ```sh
+   docker run --name phebs-pg -p 127.0.0.1:3070:3070 \
+     -v phebs-pg-data:/data -v "$config:/etc/phebs/phebs.yaml:ro" \
+     -v "$ca:/etc/phebs-ca/root.pem:ro" -e PHEBS_DATABASE_PASSWORD "$image"
+   ```
+
+4. For Kubernetes, use a new namespace, one replica, Recreate and a
+   node-local ReadWriteOnce PVC. Provide the CA and a file holding only
+   the runtime password with no trailing newline. The copy init container
+   installs the server config with mode 0600. The runtime Secret is
+   required only in the server container.
+
+   ```sh
+   kubectl create namespace phebs-pg
+   kubectl -n phebs-pg create configmap phebs-postgres-ca --from-file=root.pem="$ca"
+   kubectl -n phebs-pg create secret generic phebs-runtime --from-file=password="$password_file"
+   kubectl apply -k deploy/postgresql
+   kubectl -n phebs-pg rollout status deploy/phebs
+   kubectl -n phebs-pg port-forward svc/phebs 3070:80
+   ```
+
+Use one deployment path per database. Check `/readyz` and log in over
+loopback or TLS. Preserve the PVC across restarts. Restart the deployment
+after updating config or credentials. For upgrades scale to zero and wait
+for pod termination before offline migration. Back up with the Phebs CLI
+against the live server and its mounted directory. A database dump or
+volume snapshot alone cannot restore the installation. Follow the
+[paired recovery instructions](../docs/guides/OPERATIONS.md#experimental-postgresql-recovery).
+The overlay does not provide failover, multi-writer support or a remote
+latency guarantee.

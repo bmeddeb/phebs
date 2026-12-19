@@ -1,0 +1,19 @@
+# Edit host and connection before deployment. Copy to a mode 0600 file.
+server:
+  addr: "0.0.0.0:3070"
+  data_dir: /data
+storage:
+  backend: postgresql
+  postgresql:
+    host: postgres.example.invalid
+    port: 5432
+    database: phebs
+    max_conns: 6
+    root_ca_file: /etc/phebs-ca/root.pem
+    password_env: PHEBS_DATABASE_PASSWORD
+auth:
+  cookie_secure: true
+connections:
+  - name: zoekt
+    type: git
+    url: https://github.com/sourcegraph/zoekt.git

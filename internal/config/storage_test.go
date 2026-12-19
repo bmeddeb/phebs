@@ -109,3 +109,25 @@ func TestStorageSelectionServer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStorageSelectionDeployment(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "postgresql", "phebs.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg := cfg.Storage.Postgres
+	if cfg.Storage.Backend != "postgresql" || pg == nil || pg.Database != "phebs" ||
+		pg.Host != "postgres.example.invalid" || pg.MaxConns != 6 || pg.Port != 5432 ||
+		pg.RootCAFile != "/etc/phebs-ca/root.pem" || pg.PasswordEnv != "PHEBS_DATABASE_PASSWORD" ||
+		cfg.Server.DataDir != "/data" || cfg.Server.Addr != "0.0.0.0:3070" {
+		t.Fatal("deployment example no longer matches the database, TLS or local volume instructions")
+	}
+	t.Setenv(pg.PasswordEnv, "")
+	if _, err := cfg.Storage.ResolveServer(); err == nil {
+		t.Fatal("missing runtime secret accepted")
+	}
+}
