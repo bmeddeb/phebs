@@ -21,14 +21,16 @@ done
 postgres --version
 [[ $(postgres --version) == *" 18."* ]] || { echo "PostgreSQL 18 required" >&2; exit 1; }
 unset PGSERVICE PGSERVICEFILE PGOPTIONS PGHOSTADDR PGDATABASE PGUSER PGPASSWORD PGSSLMODE
-unset PHEBS_CHECKPOINT_FIRST PHEBS_RTT_PORT
+unset PHEBS_CHECKPOINT_FIRST PHEBS_RTT_PORT PHEBS_MEASURE_OWNER
 measure_cost=false
 parent=/tmp
-if ! $smoke && (( $# )); then
+if [[ $# == 2 && $1 == --measure-cost && $2 == owner ]]; then
+  export PHEBS_MEASURE_OWNER=1
+elif ! $smoke && (( $# )); then
   if [[ $# == 2 && $1 == --measure-cost && $2 =~ ^(postgresql|surrealkv|tls-0|tls-5|tls-20)$ ]]; then
     measure_cost=true
   elif [[ $# != 2 || $1 != --measure-checkpoint || ! $2 =~ ^(postgresql|surrealkv)$ ]]; then
-    echo "usage: $0 [--smoke-bundle DIR | --smoke-package DIR | --measure-checkpoint postgresql|surrealkv | --measure-cost postgresql|surrealkv|tls-0|tls-5|tls-20]" >&2
+    echo "usage: $0 [--smoke-bundle DIR | --smoke-package DIR | --measure-checkpoint postgresql|surrealkv | --measure-cost owner|postgresql|surrealkv|tls-0|tls-5|tls-20]" >&2
     exit 2
   fi
   # Keep both data directories on the same volume. pg_ctl passes the
@@ -84,7 +86,7 @@ databases=(
   phebs_skew phebs_backup phebs_export phebs_restore phebs_interrupted phebs_server_fault phebs_profiles phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
   phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake
   phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
-  phebs_acl phebs_visibility phebs_typed phebs_typed_nav phebs_typed_exec phebs_typed_interrupted
+  phebs_acl phebs_owner_reads phebs_visibility phebs_typed phebs_typed_nav phebs_typed_exec phebs_typed_interrupted
   phebs_events phebs_event_http phebs_event_prune phebs_event_bearer
   phebs_service phebs_service_fault phebs_service_delta phebs_service_legacy phebs_service_view
   phebs_service_holding phebs_service_transition phebs_projection_point
@@ -109,6 +111,8 @@ databases=(
 )
 if $smoke; then
   databases=(phebs_smoke)
+elif [[ -n ${PHEBS_MEASURE_OWNER:-} ]]; then
+  databases=(phebs_visibility)
 elif [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
   databases=(phebs_checkpoint)
   if $measure_cost && [[ $2 != tls-* ]]; then databases+=(phebs_queue phebs_cost); fi
@@ -132,6 +136,14 @@ if $smoke; then
   rows=$(psql -XAt -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d phebs_smoke -c 'SELECT count(*) FROM phebs.repo')
   [[ $rows == 1 ]] || { echo "unexpected PostgreSQL repository count" >&2; exit 1; }
   echo "PostgreSQL smoke passed with one persisted repository and Git-only PATH"
+  exit 0
+fi
+if [[ -n ${PHEBS_MEASURE_OWNER:-} ]]; then
+  export PHEBS_ZOEKT_GIT_INDEX="$PWD/bin/zoekt-git-index"
+  test -x "$PHEBS_ZOEKT_GIT_INDEX" || { echo 'run make bin/zoekt-git-index first' >&2; exit 1; }
+  go test -p 1 -tags postgresintegration -count=1 -timeout=3m -v \
+    -run '^TestPostgresPermissionVisibility$/^postgresql$' ./cmd/phebs
+  if grep -Fiq 'integration-password' "$root/server.log"; then exit 1; fi
   exit 0
 fi
 if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then

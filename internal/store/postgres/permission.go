@@ -79,20 +79,6 @@ func (s *Store) ListPermittedRepos(ctx context.Context, identities []string) ([]
 	for i, id := range identities {
 		keys[i] = strings.ToLower(id)
 	}
-	// Check the session after the statement. A ping before reading cannot
-	// detect takeover during collection, even if the old pool is healthy.
-	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
-	defer cancel()
-	if s.owner.ctx.Err() != nil {
-		return nil, ErrOwnerLost
-	}
-	names, err := collectRows(ctx, s, errRepository, `SELECT DISTINCT repo FROM phebs.repo_permission
+	return readRows(ctx, s, errRepository, `SELECT DISTINCT repo FROM phebs.repo_permission
 		WHERE identity = ANY($1::text[]) ORDER BY repo`, pgx.RowTo[string], keys)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.Ready(ctx); err != nil {
-		return nil, err
-	}
-	return names, nil
 }

@@ -57,7 +57,7 @@ func (d *serveDeps) admitStoreRequests(next http.Handler) http.Handler {
 		err := d.ctx.Err()
 		if err == nil {
 			if pg != nil {
-				ctx, err = pg.Admit(ctx)
+				err = pg.Admit(ctx)
 			} else if r.URL.Path == "/readyz" {
 				err = d.probeStore(ctx)
 			}
@@ -69,9 +69,6 @@ func (d *serveDeps) admitStoreRequests(next http.Handler) http.Handler {
 		if r.URL.Path == "/readyz" {
 			ready.ServeHTTP(w, r)
 			return
-		}
-		if pg != nil {
-			r = r.WithContext(ctx)
 		}
 		next.ServeHTTP(w, r)
 	})

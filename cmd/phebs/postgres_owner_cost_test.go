@@ -30,7 +30,9 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 			t.Helper()
 			var queries, checks, ticks uint64
 			var times []time.Duration
-			for wave := range samples {
+			// Warm the same workload once at this width. Use distinct jobs
+			// for warm-up so claims and settlements are never replayed.
+			for wave := range samples + 1 {
 				start := make(chan struct{})
 				errs := make([]error, width)
 				var ready, done sync.WaitGroup
@@ -43,6 +45,12 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 					})
 				}
 				ready.Wait()
+				if wave == 0 {
+					close(start)
+					done.Wait()
+					requireACL(t, errors.Join(errs...))
+					continue
+				}
 				q, p, i := postgres.IntegrationChecks()
 				began := time.Now()
 				close(start)
@@ -68,25 +76,24 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 		for _, mode := range []string{"session-read", "session-renew"} {
 			measure(mode, func(i int) error {
 				i %= width
-				admitted, err := db.Admit(ctx)
-				if err != nil {
+				if err := db.Admit(ctx); err != nil {
 					return err
 				}
-				data, found, err := db.FindAuthSession(admitted, tokens[i], time.Now())
+				data, found, err := db.FindAuthSession(ctx, tokens[i], time.Now())
 				if err != nil {
 					return err
 				}
 				if !found || string(data) != user.ID {
 					return errors.New("missing fixture session")
 				}
-				principal, err := db.GetUserByID(admitted, string(data))
+				principal, err := db.GetUserByID(ctx, string(data))
 				if err != nil {
 					return err
 				}
 				if principal.IsAdmin || principal.Disabled {
 					return errors.New("expected enabled non-admin")
 				}
-				repos, err := db.ListPermittedRepos(admitted, []string{"host:alice"})
+				repos, err := db.ListPermittedRepos(ctx, []string{"host:alice"})
 				if err != nil {
 					return err
 				}
@@ -94,7 +101,7 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 					return errors.New("unexpected grants")
 				}
 				if mode == "session-renew" {
-					return db.CommitAuthSession(admitted, tokens[i], data, time.Now().Add(time.Hour))
+					return db.CommitAuthSession(ctx, tokens[i], data, time.Now().Add(time.Hour))
 				}
 				return nil
 			})
@@ -133,7 +140,7 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 			return nil
 		})
 		// Keep job creation and the running transition outside timed sections.
-		jobs := make([]*store.Job, samples*width)
+		jobs := make([]*store.Job, (samples+1)*width)
 		pending := make(map[string]bool, len(jobs))
 		for i := range jobs {
 			j, err := db.CreateJob(ctx, store.JobSync, fmt.Sprintf("measure-%d-%d", width, i))

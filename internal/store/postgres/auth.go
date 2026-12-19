@@ -67,16 +67,19 @@ func authError(ctx context.Context, err error) error {
 func (s *Store) authRead(ctx context.Context, read func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	if err := s.checkAuthOwner(ctx); err != nil {
-		return err
-	}
-	if err := read(ctx); err != nil {
-		return authError(ctx, err)
-	}
 	if s.owner.ctx.Err() != nil {
 		return ErrOwnerLost
 	}
-	return ctx.Err()
+	// Admission can precede the query by an arbitrary amount. A live pool
+	// may still return a session or administrator after the owner is gone.
+	err := read(ctx)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return authError(ctx, err)
+	}
+	if check := s.Ready(ctx); check != nil {
+		return check
+	}
+	return authError(ctx, err)
 }
 
 func (s *Store) AuthStats(ctx context.Context) (store.AuthStats, error) {

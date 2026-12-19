@@ -155,13 +155,9 @@ func (s *Store) ListRepos(ctx context.Context) ([]store.Repo, error) {
 func readRows[T any](ctx context.Context, s *Store, operationErr error, query string, scan pgx.RowToFunc[T], args ...any) ([]T, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	if err := s.Ready(ctx); err != nil {
-		return nil, err
+	if s.owner.ctx.Err() != nil {
+		return nil, ErrOwnerLost
 	}
-	return collectRows(ctx, s, operationErr, query, scan, args...)
-}
-
-func collectRows[T any](ctx context.Context, s *Store, operationErr error, query string, scan pgx.RowToFunc[T], args ...any) ([]T, error) {
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, failure(ctx, operationErr)
@@ -170,12 +166,9 @@ func collectRows[T any](ctx context.Context, s *Store, operationErr error, query
 	if err != nil {
 		return nil, failure(ctx, operationErr)
 	}
-	// As in authRead, discard the entire result if ownership or the
-	// caller's context ended while the rows were being collected.
-	if s.owner.ctx.Err() != nil {
-		return nil, ErrOwnerLost
-	}
-	if err := ctx.Err(); err != nil {
+	// Release the pool connection before pinging the owner. A check
+	// started before collection cannot detect takeover during the query.
+	if err := s.Ready(ctx); err != nil {
 		return nil, err
 	}
 	return out, nil

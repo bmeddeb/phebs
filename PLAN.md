@@ -23333,3 +23333,37 @@ used 43% fewer pings and the median group finished 13% sooner. A single
 renewal still took five pings. Some medians rose, including serial
 renewal and concurrent settlement. These local timings depend on scheduling
 and carry no latency or remote capacity guarantee.
+
+- **2026-12-19 — Follow-up to #244.** The shared database can still
+  return a valid row through the pool after the dedicated owner disconnects.
+  A user row can confer admin rights or mark an account disabled. Retire
+  the 100 ms admission reuse for the first auth lookup. Keep request
+  admission and require a fresh owner ping after `authRead` (including
+  missing results) and after `readRows` collects the rows and releases
+  the connection. This covers sessions, users, API keys, grants and
+  admin repository lists. Discard results on owner loss within the same
+  operation deadline. Other point reads and the write fences are unchanged.
+  Tests disconnect the owner after a matching row arrives in each of the
+  four additional paths. The grant test also starts a successor.
+
+Use `make bin/zoekt-git-index` then `bash scripts/test-postgres.sh --measure-cost owner`
+to collect process counters in isolation. Ordinary CI retains the permission
+assertions. Each workload runs one untimed group at each width before
+15 measured groups. The following warmed results supersede the costs
+above for requests that reused admission. Same Dave socket and pool,
+`b81acad9` → follow-up. Serial counts are per request. The last two
+columns cover groups of eight, with ping totals across all 15 groups
+and median time to finish a group.
+
+| Workload | Serial pings | Serial µs | Eight pings | Eight µs |
+| --- | ---: | ---: | ---: | ---: |
+| Session read | 3 → 4 | 218 → 240 | 190 → 244 | 556 → 580 |
+| Session renewal | 5 → 6 | 405 → 529 | 342 → 368 | 1,099 → 1,143 |
+| Cookie, list repos | 6 → 7 | 720 → 830 | 543 → 548 | 2,126 → 2,077 |
+| Named key, list repos | 4 → 5 | 466 → 533 | 345 → 376 | 1,091 → 1,086 |
+| Admin, list repos | 5 → 6 | 729 → 679 | 470 → 481 | 2,003 → 1,966 |
+
+SQL counts stayed the same across all nine workloads. No idle ticks
+fell inside measured groups. Serial empty claims still took one ping,
+and claims, heartbeats and settlements took two each. Concurrent ping
+counts and timings depend on scheduling.
