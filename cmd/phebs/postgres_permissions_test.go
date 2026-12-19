@@ -163,6 +163,11 @@ func loginWithKey(t *testing.T, base, email string) (browserClient, keyClient *h
 func loginPermissionClient(t *testing.T, base, email string) permissionClient {
 	t.Helper()
 	browser, client, _ := loginWithKey(t, base, email)
+	return connectPermissionClient(t, base, browser, client)
+}
+
+func connectPermissionClient(t *testing.T, base string, browser, client *http.Client) permissionClient {
+	t.Helper()
 	mcpClient := sdk.NewClient(&sdk.Implementation{Name: "permissions", Version: "1"}, nil)
 	conn, err := mcpClient.Connect(t.Context(), &sdk.StreamableClientTransport{
 		Endpoint: base + "/api/mcp", HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true,

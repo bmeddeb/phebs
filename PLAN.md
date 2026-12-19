@@ -22879,3 +22879,48 @@ for the first service, none for the second and a missing-service error.
   SurrealDB child so a slow query or child restart cannot fail process
   liveness. Probe storage on `/readyz`. Keep both routes behind the
   PostgreSQL owner and epoch checks when that profile is selected.
+
+### PHEBS-94 PostgreSQL backup and restore
+
+- **2026-12-18.** Export a read-only repeatable-read snapshot under the
+  existing focused-index backup lock. Use a separate runtime connection
+  for export and a fresh epoch check after commit so a saturated worker
+  pool cannot stall lock release. Keep the transient snapshot token out
+  of durable metadata. Abort staging on cancellation or ownership loss.
+  No additional polling, request work or startup queries are introduced.
+- **2026-12-18.** Keep the PostgreSQL v10 staging manifest separate from
+  the SurrealDB v8 and v9 readers. Bind schema version, source UUID and
+  epoch, exact config digest, binary and six fixed file identities. Bound
+  directory enumeration and reject duplicate or unknown metadata before
+  inspecting any payload. Sealing and independent verification each read
+  the staged files once. Inventory integrity is only an initial check.
+  Database content, publication references, fresh target fencing and
+  interrupted restore quarantine must be verified before CLI enablement.
+- **2026-12-18.** Enable v10 PostgreSQL backup with a dedicated runtime
+  connection. Bind the live advisory lock owner to the startup config
+  digest and verify ownership again outside the snapshot. Stream binary
+  rows from a fixed table inventory, capture the five local archives under
+  the same publication lock and check selected generations. Self-verify
+  before exclusive directory publication. Keep SQL, roles and connection
+  settings out of the payload.
+- **2026-12-18.** Restore only to an unused migrated database and a new
+  directory. Verify a private input copy to prevent changed bytes entering
+  a committed prefix. Use a migrator-owned quarantine table under the
+  installation lock. Startup and migration check for it before admission.
+  Commit each page with its cursor (128 rows or 8 MiB, allowing a single
+  row up to 128 MiB). Bind explicit resume to the archive, installation
+  and target path. Install verified files before atomically advancing the
+  new epoch and dropping quarantine. Compare the complete installed tree
+  on retry across the rename and database commit boundary.
+- **2026-12-18.** Preserve identities, grants, evidence, pins, proof bytes,
+  selected state and typed profile epochs. Fence imported job leases and
+  require typed intent revalidation. Omit derived control tables and
+  unselected V3 successors. Require fresh publication before serving
+  rebuilt candidates. Exercise both interruption windows, authenticated
+  reads and rebuilds, plus the independent SurrealDB v8 and v9 recipes.
+- **2026-12-18.** Commit the live export after selector validation, before
+  file capture. Keep the publication lock through the final ownership
+  check. Let cancellation bound table exports and check explicit column
+  counts against PostgreSQL. Exercise the production backup path with
+  a short idle limit. Recognize a completed retry by its bound receipt
+  and document cleanup of abandoned staging directories.
