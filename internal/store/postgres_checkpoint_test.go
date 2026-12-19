@@ -61,7 +61,12 @@ func TestPostgresSearchCheckpoint(t *testing.T) {
 	advance := func(t *testing.T, i int) { git(t, "checkout", "-B", "main", revs[i]) }
 	conn := config.Connection{Name: "fixture", Type: "git", URL: "file://" + origin}
 	var baseline []string
-	for _, backend := range []string{"surrealkv", "postgresql"} {
+	order := []string{"surrealkv", "postgresql"}
+	first := os.Getenv("PHEBS_CHECKPOINT_FIRST")
+	if first == "postgresql" {
+		order[0], order[1] = order[1], order[0]
+	}
+	for _, backend := range order {
 		t.Run(backend, func(t *testing.T) {
 			dir := t.TempDir()
 			ctx := t.Context()
@@ -78,6 +83,7 @@ func TestPostgresSearchCheckpoint(t *testing.T) {
 				if err := postgres.Migrate(ctx, cfg); err != nil {
 					t.Fatal(err)
 				}
+				checkpointTransport(t, cfg)
 				calls = postgres.IntegrationQueries
 				open = func() (store.Store, error) { return postgres.Open(ctx, cfg, dir) }
 				// No local database binary in the PostgreSQL test's search path.
@@ -91,17 +97,19 @@ func TestPostgresSearchCheckpoint(t *testing.T) {
 				}
 				t.Setenv("PATH", tools)
 			}
-			got := runCheckpoint(t, conn, bin, dir, revs, advance, open, calls)
-			if backend == "surrealkv" {
+			meter := newCheckpointMeter(first, backend, revs, calls)
+			got := runCheckpoint(t, conn, bin, dir, revs, advance, open, calls, meter)
+			meter.report(t, dir)
+			if baseline == nil {
 				baseline = got
-			} else if baseline != nil && !reflect.DeepEqual(got, baseline) {
+			} else if !reflect.DeepEqual(got, baseline) {
 				t.Fatalf("different results: %v / %v", baseline, got)
 			}
 		})
 	}
 }
 
-func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs []string, advance func(*testing.T, int), open func() (store.Store, error), calls func() (uint64, uint64)) []string {
+func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs []string, advance func(*testing.T, int), open func() (store.Store, error), calls func() (uint64, uint64), meter *checkpointMeter) []string {
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
@@ -115,6 +123,7 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
+	meter.begin("open")
 	start := time.Now()
 	st, err := open()
 	must(err)
@@ -123,13 +132,23 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 			_ = st.Close(context.Background())
 		}
 	})
+	meter.end()
 	t.Logf("open=%s", time.Since(start))
+	if pg, ok := st.(*postgres.Store); ok && meter != nil {
+		for range 9 {
+			meter.begin("select_one")
+			must(pg.IntegrationRoundTrip(ctx))
+			meter.end()
+		}
+	}
 	q0, p0 := calls()
 	start = time.Now()
 	for range 5 {
+		meter.begin("idle_claim")
 		if _, err := st.ClaimJob(ctx, store.JobIndex, "idle"); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("idle: %v", err)
 		}
+		meter.end()
 	}
 	q, p := calls()
 	t.Logf("idle n=5 elapsed=%s queries=%d owner_pings=%d", time.Since(start), q-q0, p-p0)
@@ -167,10 +186,12 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 			must(st.Close(ctx))
 			st = nil
 			start = time.Now()
+			meter.begin("restart_to_verified_search")
 			reopened, err := open()
 			must(err)
 			st = reopened
 			searchAt(2)
+			meter.end()
 			t.Logf("reopen_to_search=%s", time.Since(start))
 		}
 		if step < 3 {
@@ -178,11 +199,14 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 		}
 		q0, p0 = calls()
 		start = time.Now()
+		meter.begin(label + "/sync")
 		must(reposync.Handler(config.NewSnapshots(cfg), st)(ctx, store.Job{Kind: store.JobSync, Target: conn.Name}))
 		if step == 3 {
 			_, err := st.EnqueuePending(ctx, store.JobIndex, name, true)
 			must(err)
 		}
+		meter.end()
+		meter.begin(label + "/claim_to_running")
 		queued := time.Now()
 		claim := func() *store.Job {
 			j, err := st.ClaimJob(ctx, store.JobIndex, "worker")
@@ -194,7 +218,9 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 			return j
 		}
 		j := claim()
+		meter.end()
 		if step == 0 {
+			meter.begin(label + "/reap_and_reclaim")
 			old = j
 			n, err := st.ReapStale(ctx, store.JobIndex, -time.Second, 3)
 			must(err)
@@ -202,6 +228,7 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 				t.Fatal("expected stale job")
 			}
 			j = claim()
+			meter.end()
 			if old.ID != j.ID || old.LeaseToken == j.LeaseToken {
 				t.Fatal("invalid reclaim")
 			}
@@ -213,29 +240,24 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 		started := time.Now()
 		built := false
 		reused := false
-		ix := indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), Bin: bin, DataDir: dir, Store: st,
+		ix := indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), Bin: bin, DataDir: dir, Store: meter.publisher(st, label),
 			AdmitDerived: func(context.Context, int64) error { built = true; return nil },
 			OnReuse: func(_ context.Context, _ string, _ string, d indexer.IndexReuseDecision) error {
 				reused = d == indexer.IndexReuseCurrent
 				return nil
 			},
 		}
+		meter.begin(label + "/index_handler")
 		must(ix.Handle(ctx, *j))
+		meter.end()
 		indexed := time.Now()
 		if (step == 4) != reused || built == reused {
 			t.Fatalf("%s built=%t reused=%t", label, built, reused)
 		}
+		meter.begin(label + "/complete")
 		must(st.SetJobStatus(ctx, *j, store.StatusDone, ""))
-		if step == 1 {
-			if err := st.SetJobStatus(ctx, *old, store.StatusDone, ""); !errors.Is(err, store.ErrLeaseLost) {
-				t.Fatal("late completion accepted")
-			}
-			if _, ok := st.(*postgres.Store); ok {
-				if err := ix.Handle(ctx, *old); !errors.Is(err, store.ErrLeaseLost) {
-					t.Fatalf("late indexer: %v", err)
-				}
-			}
-		}
+		meter.end()
+		meter.begin(label + "/verify")
 		r, err := st.GetRepo(ctx, name)
 		must(err)
 		if step == 0 {
@@ -245,8 +267,29 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 			t.Fatal("stale repository state")
 		}
 		searchAt(i)
+		elapsed := time.Since(start)
+		meter.end()
+		meter.total(label, elapsed)
 		q, p = calls()
-		t.Logf("%s queue_to_running=%s index=%s sync_to_search=%s queries=%d owner_pings=%d reuse=%t", label, started.Sub(queued), indexed.Sub(started), time.Since(start), q-q0, p-p0, reused)
+		t.Logf("%s queue_to_running=%s index=%s sync_to_search=%s queries=%d owner_pings=%d reuse=%t", label, started.Sub(queued), indexed.Sub(started), elapsed, q-q0, p-p0, reused)
+		// Keep the asymmetric PostgreSQL stale-handler probe outside the
+		// comparable sync-to-search and query-count windows.
+		if step == 1 {
+			meter.begin("B/reject_stale_completion")
+			if err := st.SetJobStatus(ctx, *old, store.StatusDone, ""); !errors.Is(err, store.ErrLeaseLost) {
+				t.Fatal("late completion accepted")
+			}
+			meter.end()
+			if _, ok := st.(*postgres.Store); ok {
+				meter.begin("B/reject_stale_handler")
+				if err := ix.Handle(ctx, *old); !errors.Is(err, store.ErrLeaseLost) {
+					t.Fatalf("late indexer: %v", err)
+				}
+				meter.end()
+			}
+			// A refusal must not disturb the selected generation.
+			searchAt(i)
+		}
 	}
 	history, err := st.(store.JobHistoryStore).ListJobsPage(ctx, store.JobPageQuery{Kind: store.JobIndex, Limit: 100})
 	must(err)
@@ -268,6 +311,7 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 	t.Logf("history_in_id_order=%v", order)
 	runtime.ReadMemStats(&after)
 	t.Logf("go_allocated_bytes=%d heap_bytes=%d jobs=%d", after.TotalAlloc-before.TotalAlloc, after.HeapAlloc, len(history.Jobs))
+	meter.warmSearch(t, dir, st, name, revs[2])
 	must(st.Close(ctx))
 	st = nil
 	return observed

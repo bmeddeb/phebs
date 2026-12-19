@@ -5,13 +5,20 @@ package store
 import (
 	"reflect"
 	"sync/atomic"
+	"time"
 
 	surrealdb "github.com/surrealdb/surrealdb.go"
 )
 
 var sdkQueries atomic.Uint64
 
-func observeStoreQuery() { sdkQueries.Add(1) }
+var sdkTime atomic.Int64
+
+func observeStoreQuery() time.Time       { sdkQueries.Add(1); return time.Now() }
+func finishStoreQuery(started time.Time) { sdkTime.Add(time.Since(started).Nanoseconds()) }
+
+// IntegrationQueryTime accumulates SDKQuery wall time, including failures.
+func IntegrationQueryTime() int64 { return sdkTime.Load() }
 
 // IntegrationQueries counts SDK query batches in the serial integration test.
 func IntegrationQueries() uint64 { return sdkQueries.Load() }

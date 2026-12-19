@@ -5100,6 +5100,31 @@ Rising `phebs_postgres_pool_wait_seconds_total` and
 write transactions excluding ordinary empty polls. Scrapes use the same
 admission gate, so monitor 503 responses independently during outages.
 
+#### PostgreSQL placement and clocks
+
+Keep SurrealDB as the default. For an experimental single-node deployment,
+prefer a private PostgreSQL socket or verify the entire workload on a
+nearby server with certificate verification. Budget the pool plus the
+dedicated owner session. Owner checks and sequential statements add
+round trips even for an idle claim or an unchanged sync. A larger pool
+cannot shorten that serial path.
+
+Keep application and database clocks synchronized. Ordinary job deadlines
+and lease ages use the application clock. Generation retries use absolute
+application timestamps. Both candidate selection and the locked claim
+check use that clock. Generation deferral, release, heartbeats and expiry
+use database time. A deferred retry switches to a database-relative gate.
+Do not use a measured clock offset as an operating tolerance. Clock jumps
+on a single machine can still change wait times and token expiry.
+
+To compare placements on a disposable Linux host, follow the
+[PHEBS-96 fixture instructions](../../PLAN.md#phebs-96-postgresql-operating-cost-comparison).
+The TLS delay profiles run entirely on loopback. Before accepting a remote
+deployment, repeat the checks on the intended network, including stalls,
+connection loss and restart. Check authenticated search and indexing
+under representative load. The fixture alone establishes no remote
+latency target or production capacity.
+
 #### Experimental PostgreSQL recovery
 
 Keep the source running for backup. Use its exact startup configuration,

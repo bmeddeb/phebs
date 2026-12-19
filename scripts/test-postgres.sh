@@ -8,7 +8,34 @@ done
 postgres --version
 [[ $(postgres --version) == *" 18."* ]] || { echo "PostgreSQL 18 required" >&2; exit 1; }
 unset PGSERVICE PGSERVICEFILE PGOPTIONS PGHOSTADDR PGDATABASE PGUSER PGPASSWORD PGSSLMODE
-root=$(mktemp -d /tmp/phebs-pg.XXXXXXXX)
+unset PHEBS_CHECKPOINT_FIRST PHEBS_RTT_PORT
+measure_cost=false
+parent=/tmp
+if (( $# )); then
+  if [[ $# == 2 && $1 == --measure-cost && $2 =~ ^(postgresql|surrealkv|tls-0|tls-5|tls-20)$ ]]; then
+    measure_cost=true
+  elif [[ $# != 2 || $1 != --measure-checkpoint || ! $2 =~ ^(postgresql|surrealkv)$ ]]; then
+    echo "usage: $0 [--measure-checkpoint postgresql|surrealkv] [--measure-cost postgresql|surrealkv|tls-0|tls-5|tls-20]" >&2
+    exit 2
+  fi
+  # Keep both data directories on the same volume. pg_ctl passes the
+  # socket directory to a shell and PostgreSQL limits socket path length.
+  parent=${TMPDIR:?set TMPDIR to a short absolute path on persistent storage}
+  [[ $parent =~ ^/[a-zA-Z0-9_./-]+$ && ${#parent} -le 65 ]] || {
+    echo 'TMPDIR must be an absolute path of at most 65 characters using only letters, digits, _, ., / and -' >&2
+    exit 2
+  }
+  export PHEBS_CHECKPOINT_FIRST=$2
+  printf 'commit=%s first=%s checkpoint_workers=1 pg_pool=6+owner transport=local_socket_or_labeled_tls surreal=local_ws os_cache=retained\n' "$(git rev-parse HEAD)" "$2"
+  git status --porcelain
+  uname -nsmr
+  go version
+  surreal version
+  git --version
+  df -T "$parent"
+  printf 'logical_processors=%s\n' "$(getconf _NPROCESSORS_ONLN)"
+fi
+root=$(mktemp -d "$parent/phebs-pg.XXXXXXXX")
 cleanup() {
   if [[ -f "$root/db/postmaster.pid" ]]; then
     pg_ctl -D "$root/db" -m immediate -w stop || return 1
@@ -29,6 +56,9 @@ local all phebs_migrator,phebs_runtime peer map=fixture
 local all all peer
 hostssl phebs_boot phebs_runtime 127.0.0.1/32 scram-sha-256
 HBA
+if $measure_cost && [[ $2 == tls-* ]]; then
+  echo 'hostssl phebs_checkpoint phebs_runtime 127.0.0.1/32 scram-sha-256' >> "$root/db/pg_hba.conf"
+fi
 printf 'fixture %s phebs_runtime\nfixture %s phebs_migrator\n' "$(id -un)" "$(id -un)" > "$root/db/pg_ident.conf"
 pg_ctl -D "$root/db" -l "$root/server.log" -o "-k $root -p $PGPORT -h 127.0.0.1 -c ssl=on" -w start
 openssl rand -hex 24 > "$root/password"
@@ -38,7 +68,7 @@ CREATE ROLE phebs_runtime LOGIN PASSWORD '$(cat "$root/password")';
 SQL
 databases=(
   phebs_readback phebs_transfer_cancel phebs_midtransfer phebs_cutover phebs_rollback phebs_partial phebs_transfer
-  phebs_backup phebs_export phebs_restore phebs_interrupted phebs_server_fault phebs_profiles phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
+  phebs_skew phebs_backup phebs_export phebs_restore phebs_interrupted phebs_server_fault phebs_profiles phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
   phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake
   phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
   phebs_acl phebs_visibility phebs_typed phebs_typed_nav phebs_typed_exec phebs_typed_interrupted
@@ -64,6 +94,10 @@ databases=(
   phebs_generation phebs_gen_runner phebs_gen_recovery
   phebs_gen_delete phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )
+if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
+  databases=(phebs_checkpoint)
+  if $measure_cost && [[ $2 != tls-* ]]; then databases+=(phebs_queue phebs_cost); fi
+fi
 for db in "${databases[@]}"; do
   psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres -c "CREATE DATABASE $db"
   psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d "$db" <<SQL
@@ -73,6 +107,23 @@ CREATE SCHEMA phebs AUTHORIZATION phebs_migrator;
 GRANT USAGE ON SCHEMA phebs TO phebs_runtime;
 SQL
 done
+if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
+  export PHEBS_ZOEKT_GIT_INDEX="$PWD/bin/zoekt-git-index"
+  test -x "$PHEBS_ZOEKT_GIT_INDEX" || { echo 'run make bin/zoekt-git-index first' >&2; exit 1; }
+  if $measure_cost; then
+    go test -c -tags postgresintegration -o "$root/store.test" ./internal/store
+    python3 scripts/measure-postgres.py "$root/store.test" "$2"
+    if [[ $2 != tls-* ]]; then
+      "$root/store.test" -test.timeout=3m -test.v -test.run '^TestOperatingSurrealHistory$'
+      go test -count=1 -tags postgresintegration -timeout=3m -v -run '^TestOperatingHistory$' ./internal/store/postgres
+    fi
+  else
+    go test -count=1 -tags postgresintegration -timeout=3m -v -run '^TestPostgresSearchCheckpoint$' ./internal/store
+  fi
+  psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d phebs_checkpoint -Atc \
+    "SELECT 'pg_database_bytes=' || pg_database_size(current_database())"
+  exit 0
+fi
 # Exercise both paths that serialize on the setup row against a stricter
 # database default. The adapter needs a fresh snapshot after the lock wait.
 psql -X -v ON_ERROR_STOP=1 -h "$root" -p "$PGPORT" -d postgres <<SQL

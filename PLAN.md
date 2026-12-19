@@ -22969,3 +22969,217 @@ for the first service, none for the second and a missing-service error.
   After successful file installation, bound database finalization by the
   startup timeout independently of caller cancellation. Keep quarantine
   and rollback for errors. These checks add no work on the serving path.
+
+### PHEBS-96 PostgreSQL operating cost comparison
+
+- **2026-12-18.** Start with the PHEBS-82 one-worker checkpoint so both
+  persisted stores see the same three Git commits, marker checks, expired
+  claim, forced build and unchanged sync. Put the asymmetric stale-handler
+  probe outside the timed path and recheck the selected generation after
+  refusal. Keep the measurement mode opt-in and integration-only. Leave
+  normal production binaries and the race-enabled CI path uninstrumented
+  by this sampler.
+  - Build with `make bin/zoekt-git-index`. Set `TMPDIR` to a short absolute
+    directory on persistent storage. Run
+    `bash scripts/test-postgres.sh --measure-checkpoint surrealkv`, then
+    repeat with `postgresql` as the first backend. Alternate order on fresh
+    pairs. Use only successful runs and retain the complete logs including
+    the two `checkpoint_json=` records per run. Keep OS caches intact.
+  - Opening SurrealKV includes starting the child. PostgreSQL is already
+    running and migrated over a private socket. Sync to verified search
+    includes both positive and stale-marker checks. The index handler
+    includes database and local work. Claim timing starts at the worker
+    call. Record five empty claims and fifty direct searches after one
+    warmup on the reopened index. SDK batches, pgx attempts and owner
+    pings have different units. Report them separately.
+  - Index and SurrealKV file lengths after close and PostgreSQL database
+    size have different overheads and exclude cluster WAL. No service
+    latency, total resource, support or scale conclusion follows. Server
+    load, sustained polling, lock and cancellation behavior, plans under
+    long histories, process resources and database time still need separate
+    measurements.
+
+- **2026-12-18.** Compare each PostgreSQL generation deadline with its
+  originating clock. A simulated application offset of minus two minutes
+  admitted a retry early. Plus two minutes left a due retry blocked.
+  Both claim queries now use application time for the absolute retry
+  priority. Deferral and release switch the priority to stale and retain
+  database time, as do lease heartbeats and expiry. This requires no
+  schema change, extra database call or rewrite of existing deadlines.
+  Verify job and generation wake-ups and lease ages in both directions
+  in `TestPostgresClockSkew` under `make ci-postgres`.
+- **2026-12-18.** Add `--measure-cost` to the isolated integration script.
+  Use Linux with Python 3 and PostgreSQL 18 binaries on PATH. Run
+  `make bin/zoekt-git-index`, set `TMPDIR` as above, then run
+  `bash scripts/test-postgres.sh --measure-cost surrealkv` and repeat
+  with `postgresql`. Run each of `tls-0`, `tls-5` and `tls-20` in place
+  of the backend for verified TLS with nominal added round-trip delay
+  in milliseconds. Retain stdout and stderr. Measure actual warm SELECT
+  latency because scheduling and TLS add overhead. No host network or
+  clock changes are needed.
+  - Use fresh processes for the checkpoint and a five-worker drain of
+    100 jobs. Race 32 enqueues for one active target and require one
+    forced successor. Observe twelve idle polls at 250 ms intervals.
+    Capture process-tree CPU and sampled RSS separately from the
+    postmaster tree. Shared pages can appear in multiple processes.
+    Attribute builder time from the existing child histogram and time
+    the indexed-state write inside its handler. SDK, pgx and owner-ping
+    wall times may overlap and omit untraced protocol work.
+  - At 10,000 and 100,000 terminal jobs and evidence receipts compare
+    first-page, idle claim and receipt lookup. Inspect PostgreSQL victim
+    plans with up to 100,000 pins. Block the pool, cancel eight callers
+    and require recovery without a late enqueue. These are disposable
+    engine and queue measurements. Keep the support recommendation
+    experimental and local until service, production history and actual
+    network measurements support a broader claim.
+
+#### 2026-12-18 — PHEBS-96 measurements on Dave
+
+**Keep SurrealDB as the default. Keep PostgreSQL experimental and
+co-located with the single Phebs process.** Local PostgreSQL performed
+well on the small fixture. Even modest delay compounded across the
+ownership checks and store calls. Before offering remote support, reduce
+serial calls while preserving owner-loss and visibility checks, then
+repeat with real network conditions and representative service traffic.
+
+Measured commit `ffbaaefc3a91875b00d61ae2c5e1b228fb7cca47` on Dave,
+Linux 7.0.0-43-generic amd64, 12 logical processors, ext4 on NVMe,
+Go 1.26.5, Git 2.53.0, SurrealDB 3.2.0 over local WebSocket and
+PostgreSQL 18.7 over a private socket or verified TLS with SCRAM.
+One 41-byte Go file, same A, B and distinct return-to-A commits as
+PHEBS-82 above. One worker for indexing. Six pool slots plus one owner.
+Fresh stores, retained OS caches. PostgreSQL was running and migrated
+before timing. SurrealDB launch is included in open and reopen.
+These timings describe application startup under those conditions.
+
+Run serially in a clean checkout on Linux with Python 3.9+, the tools
+above and a short private TMPDIR on persistent storage. Retain the
+complete log, including the JSON samples and plans.
+
+```bash
+make bin/zoekt-git-index
+for mode in surrealkv tls-0 tls-5 tls-20 tls-20 tls-5 tls-0 postgresql
+do
+  bash scripts/test-postgres.sh --measure-cost "$mode" || exit 1
+done > costs.log 2>&1
+python3 scripts/summarize-postgres.py < costs.log > costs.csv
+make ci-postgres
+```
+
+Medians in ms unless labeled. Two runs per column with backend order
+reversed for the local pair. Slash pairs give median / nearest-rank p95
+over pooled observations. The first A includes lease recovery. Each sync
+ends after checking the current Git ref and rejecting the stale marker.
+Warm direct searches exclude authentication, transport and reader setup.
+
+| Local observation | SurrealKV | PostgreSQL |
+| --- | ---: | ---: |
+| Open fresh store | 1,418 | 13.96 |
+| A through verified search | 108.1 | 96.7 |
+| B through verified search | 113.7 | 92.0 |
+| Return to A | 105.2 | 98.3 |
+| Forced reindex | 111.5 | 93.1 |
+| Reopen to verified search | 290.6 | 16.1 |
+| Unchanged through verified search | 30.0 | 23.6 |
+| Warm search, 100 observations | 0.864 / 0.968 | 0.366 / 0.453 |
+| Five-worker drain, jobs/s | 566 | 1,977 |
+| Claim call, 200 jobs | 4.23 / 15.40 | 0.85 / 1.28 |
+| Enqueue return to running, 200 jobs | 165.0 / 179.2 | 54.5 / 57.9 |
+| Contended enqueue, 64 calls | 23.87 / 30.36 | 13.30 / 20.81 |
+
+The drain starts with 100 distinct pending jobs, includes claim,
+running, done and final empty probes, and executes no indexing. Queue
+wait includes the rest of the prefill. In each run 32 concurrent enqueues
+against one running job left exactly one forced successor. Under a held
+PostgreSQL target lock, six runtime sessions blocked, seven connected
+including the owner. All eight callers returned cancellation in 0.096
+and 0.123 ms per group. This measures caller return. After unlock no
+late job appeared and a fresh enqueue succeeded.
+
+| Work in the local checkpoint | SurrealKV ms | PostgreSQL ms | SDK batches | pgx attempts | Owner checks on demand |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Warm search | 0.864 | 0.366 | 2 | 2 | 2 |
+| Empty claim | 0.334 | 0.375 | 1 | 4 | 1 |
+| A expired claim recovery | 4.04 | 2.36 | 6 | 16 | 7 |
+| B sync handler | 23.03 | 16.08 | 8 | 21 | 9 |
+| B index handler | 79.92 | 69.41 | 3 | 16 | 5 |
+| B indexed-state write within handler | 6.30 | 1.50 | 2 | 10 | 2 |
+| Unchanged including verification | 30.00 | 23.64 | 20 | 46 | 25 |
+
+PHEBS-82's unchanged and idle call counts repeated. Twelve empty claims
+at 250 ms intervals cost 12 SDK batches or 48 pgx attempts and 15 owner
+pings including three periodic checks. Counts at these boundaries differ
+from wire round trips. B's index handler included 6.62 ms of SDK time or
+1.88 ms of pgx time plus 0.27 ms in pings. Local Zoekt child time across
+four builds totaled 215.1 vs 210.4 ms. Client timings can overlap and
+omit protocol work. The unchanged path rechecks publication metadata,
+revisions and HEAD and skips rebuilding and publishing. Search still
+hashes scope inputs. Repeated file hashing and recovery verification
+costs on large trees were not quantified.
+
+| Resource per process run | SurrealKV | PostgreSQL |
+| --- | ---: | ---: |
+| Checkpoint elapsed seconds | 2.524 | 0.653 |
+| Checkpoint application tree CPU seconds | 1.774 | 0.690 |
+| Separate PostgreSQL CPU seconds | — | 0.190 |
+| Peak RSS MiB, test process / children / PostgreSQL | 69.7 / 158.9 / — | 66.8 / 61.3 / 147.8 |
+| Queue application tree CPU seconds | 1.420 | 0.158 |
+| Separate PostgreSQL queue CPU seconds | — | 0.310 |
+| Queue peak RSS MiB, test process / children / PostgreSQL | 70.4 / 104.5 / — | 60.0 / 0 / 260.2 |
+| Index after close, KiB | 35.0 | 35.0 |
+| Store after close, KiB | 249 | 10,286 |
+
+Application CPU includes subprocesses such as SurrealDB, Git and Zoekt.
+PostgreSQL uses postmaster and child CPU ticks. Cluster preparation and
+relay costs are excluded. Independent RSS peaks sampled about every
+10 ms can miss short processes and count shared pages repeatedly. Do
+not sum them. SurrealKV file lengths and PostgreSQL database size
+including catalogs have different overheads. Cluster WAL is excluded.
+
+| History, 20 observations per size | SurrealKV 10k | PostgreSQL 10k | SurrealKV 100k | PostgreSQL 100k |
+| --- | ---: | ---: | ---: | ---: |
+| Empty claim | 0.375 / 0.422 | 0.444 / 0.984 | 0.374 / 0.421 | 0.252 / 0.650 |
+| First 100 jobs | 4.50 / 5.18 | 0.50 / 0.70 | 4.01 / 4.12 | 0.43 / 0.57 |
+| Evidence receipt | 0.326 / 0.396 | 0.128 / 0.243 | 0.361 / 0.387 | 0.115 / 0.189 |
+
+Synthetic terminal jobs and chunk receipts per table. SurrealDB used
+a status index and TopK for empty claim, a bounded 257-row table scan
+for history and record ID lookup for receipts. PostgreSQL after vacuum
+and analyze used indexes and examined 0 idle, 257 history, 1 receipt
+and 1 ready tuple in the respective probes. At 100k superseded runs
+victim selection examined two tuples with 99,999 pinned and zero when
+all were pinned. Tuple counts exclude invisible index entries. No
+unbounded history scan surfaced in these probes. These plans used an
+explicit `VACUUM (ANALYZE)`. Production normally relies on autovacuum
+to keep planner statistics current.
+
+| PostgreSQL placement | Warm SELECT 1 | Warm search median / p95 | B to verified | Unchanged to verified |
+| --- | ---: | ---: | ---: | ---: |
+| Socket | 0.025 | 0.366 / 0.453 | 92 | 24 |
+| TLS, no added delay | 0.165 | 0.813 / 1.81 | 117 | 36 |
+| TLS, 5 ms nominal RTT added | 6.54 | 27.08 / 28.02 | 658 | 588 |
+| TLS, 20 ms nominal RTT added | 22.46 | 90.08 / 90.99 | 1,965 | 1,933 |
+
+A bidirectional loopback relay delayed encrypted traffic. The SELECT
+column uses 18 client measurements per profile. Two queries and two
+owner checks per warm search explain much of the sensitivity. The
+separate clock regression offsets application time by ±120 seconds
+against live PostgreSQL and exercises retries, deferrals and lease ages.
+The fix above preserves database-relative delays after a retry.
+
+- **2026-12-19 — PHEBS-83 comparison.** At 20 ms added RTT the observed
+  store round trip of 22.46 ms implies about 45 ms for the two owner
+  checks in a 90.08 ms warm search. This supports the per-check cost
+  model. The predicted four serial owner pings per authenticated session
+  renewal (at most 250 such requests/s at 1 ms per ping) remain unmeasured.
+  Evaluating coalescing for callers already waiting when a fresh owner
+  check starts remains open. Keep retry deadlines on the application
+  clock and reset priority whenever a database-relative delay replaces
+  one. The test clock also covers cancellation on repository deletion.
+
+The reclaim probe measured a job retry. Cost per generation chunk
+retry remains unmeasured. Other gaps include independent hosts, variable network delay and
+loss, actual clock steps, sustained authenticated HTTP/MCP traffic,
+large repositories, deep live or deferred backlogs, fully pinned
+SurrealDB sweeps and long-term storage churn. No fleet capacity,
+latency objective or general remote support follows from these runs.

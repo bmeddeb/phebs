@@ -27,7 +27,7 @@ func (s *Store) HeartbeatJob(ctx context.Context, j store.Job) error {
 		return err
 	}
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		now := time.Now()
+		now := queueNow(ctx)
 		tag, err := tx.Exec(ctx, "UPDATE phebs.job SET heartbeat_at=$6 WHERE "+leased+" AND status='running'", j.Kind, id, j.ClaimedBy, j.LeaseToken, j.Target, instant(&now))
 		if err != nil {
 			return failure(ctx, errJob)
@@ -67,7 +67,7 @@ func (s *Store) transition(ctx context.Context, j store.Job, running bool, fn fu
 }
 
 func successorTx(ctx context.Context, tx pgx.Tx, current *store.Job, force bool) (*store.Job, error) {
-	now := time.Now()
+	now := queueNow(ctx)
 	next, err := scanJob(tx.QueryRow(ctx, `INSERT INTO phebs.job AS j(kind,target,force,created_at,recovery)
    VALUES($1,$2,$3,$4,$5) ON CONFLICT(kind,target) WHERE status='pending'
    DO UPDATE SET force=j.force OR excluded.force RETURNING `+jobFields,
@@ -93,7 +93,7 @@ func (s *Store) EnsureJobSuccessor(ctx context.Context, j store.Job, force bool)
 
 func (s *Store) FailJobWithSuccessor(ctx context.Context, j store.Job, msg string) error {
 	return s.transition(ctx, j, true, func(ctx context.Context, tx pgx.Tx, current *store.Job) error {
-		now := time.Now()
+		now := queueNow(ctx)
 		attempts := j.Attempts + 1
 		tag, err := tx.Exec(ctx, `UPDATE phebs.job SET status='failed',attempts=$4,error=$5,finished_at=$6,not_before=NULL
    WHERE kind=$1 AND target=$2 AND status='pending' AND recovery=$3`, j.Kind, j.Target, j.LeaseToken, attempts, msg, instant(&now))
@@ -115,7 +115,7 @@ func finish(ctx context.Context, tx pgx.Tx, j *store.Job, state store.JobStatus,
 	if err != nil {
 		return err
 	}
-	now := time.Now()
+	now := queueNow(ctx)
 	_, err = tx.Exec(ctx, `UPDATE phebs.job SET status=$3,error=$4,attempts=$5,finished_at=$6,lease='',not_before=NULL
    WHERE kind=$1 AND id=$2`, j.Kind, id, state, msg, attempts, instant(&now))
 	if err != nil {
@@ -152,7 +152,7 @@ func (s *Store) DeferJob(ctx context.Context, j store.Job, msg string, delay tim
 
 func (s *Store) returnJob(ctx context.Context, j store.Job, p *pendingReturn) error {
 	return s.transition(ctx, j, false, func(ctx context.Context, tx pgx.Tx, current *store.Job) error {
-		now := time.Now().UTC()
+		now := queueNow(ctx).UTC()
 		if p.cutoff != nil {
 			if current.HeartbeatAt == nil || j.HeartbeatAt == nil || !current.HeartbeatAt.Equal(*j.HeartbeatAt) || !current.HeartbeatAt.Before(*p.cutoff) {
 				return store.ErrLeaseLost
@@ -207,7 +207,7 @@ func (s *Store) returnJob(ctx context.Context, j store.Job, p *pendingReturn) er
 }
 
 func (s *Store) ReapStale(ctx context.Context, kind store.JobKind, staleAfter time.Duration, maxAttempts int) (int, error) {
-	cutoff := time.Now().UTC().Add(-staleAfter)
+	cutoff := queueNow(ctx).UTC().Add(-staleAfter)
 	read, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := s.Ready(read); err != nil {
@@ -225,7 +225,7 @@ func (s *Store) ReapStale(ctx context.Context, kind store.JobKind, staleAfter ti
 	}
 	n := 0
 	for _, j := range jobs {
-		err = s.returnJob(ctx, *j, &pendingReturn{message: "reaped: stale claim", retry: true, gate: time.Now(), cutoff: &cutoff, maxAttempts: maxAttempts})
+		err = s.returnJob(ctx, *j, &pendingReturn{message: "reaped: stale claim", retry: true, gate: queueNow(ctx), cutoff: &cutoff, maxAttempts: maxAttempts})
 		if errors.Is(err, store.ErrLeaseLost) {
 			continue
 		}

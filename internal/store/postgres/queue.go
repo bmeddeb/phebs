@@ -95,7 +95,7 @@ func enqueueTx(ctx context.Context, tx pgx.Tx, kind store.JobKind, target string
 	if err := lockTarget(ctx, tx, kind, target); err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	now := queueNow(ctx)
 	job, err := scanJob(tx.QueryRow(ctx, sql+" RETURNING "+jobFields, kind, target, force, instant(&now)))
 	if err != nil {
 		return nil, err
@@ -118,7 +118,7 @@ func (s *Store) ClaimJob(ctx context.Context, kind store.JobKind, who string) (*
 	}
 	var job *store.Job
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		now := time.Now()
+		now := queueNow(ctx)
 		var err error
 		job, err = scanJob(tx.QueryRow(ctx, claimSQL, kind, instant(&now), who))
 		return err
@@ -132,7 +132,7 @@ func (s *Store) ClaimJob(ctx context.Context, kind store.JobKind, who string) (*
 func (s *Store) CancelPendingJobs(ctx context.Context, kind store.JobKind, target string) (int, error) {
 	n := 0
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		now := time.Now()
+		now := queueNow(ctx)
 		tag, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled',error='repository deleting',
    finished_at=$3,not_before=NULL WHERE kind=$1 AND target=$2 AND status='pending'`, kind, target, instant(&now))
 		if err != nil {
@@ -171,7 +171,7 @@ func (s *Store) SetJobStatus(ctx context.Context, j store.Job, status store.JobS
 		return errJob
 	}
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		now := time.Now()
+		now := queueNow(ctx)
 		tag, err := tx.Exec(ctx, `UPDATE phebs.job SET status=$6,error=$7,
    finished_at=CASE WHEN $6='running' THEN NULL ELSE $8::bigint[] END,
    lease=CASE WHEN $6='running' THEN lease ELSE '' END

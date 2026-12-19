@@ -343,7 +343,7 @@ func (s *Store) DeleteRepo(ctx context.Context, name string) error {
 		if err := retireEvidence(ctx, tx, name, true); err != nil {
 			return err
 		}
-		now := time.Now()
+		now := queueNow(ctx)
 		if _, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled', error='repository deleting',
  finished_at=$2,not_before=NULL WHERE target=$1 AND status='pending' AND kind IN ($3,$4,$5,$6,$7)`,
 			name, instant(&now), store.JobCandidate, store.JobExtract, store.JobResolverCatalog, store.JobCallerLeaf, store.JobTypedIndex); err != nil {
