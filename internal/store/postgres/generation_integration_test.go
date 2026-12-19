@@ -92,8 +92,8 @@ func TestPostgresGenerationRecovery(t *testing.T) {
 	_, err = db.ExpandGenerationSchedule(ctx, spec.Repository, spec.Stage, spec.Generation)
 	check(err)
 	progress(2, 0, 0, 2)
-	generationPlan(t, db, "candidate", generationCandidate, cpu, store.MaxGenerationClaimCandidates*store.MaxGenerationActiveStagesPerRepository)
-	generationPlan(t, db, "claim", claimGeneration, g.Digest, "worker")
+	generationPlan(t, db, "candidate", generationCandidate, cpu, store.MaxGenerationClaimCandidates*store.MaxGenerationActiveStagesPerRepository, time.Now(), store.GenerationPriorityRetry)
+	generationPlan(t, db, "claim", claimGeneration, g.Digest, "worker", time.Now(), store.GenerationPriorityRetry)
 	c, err := db.ClaimGenerationChunk(ctx, cpu, "worker")
 	check(err)
 	generationPlan(t, db, "settle", lockedChunk, c.ID, spec.Repository)
@@ -123,7 +123,7 @@ func TestPostgresGenerationRecovery(t *testing.T) {
 		t.Fatalf("reused worker adopted a different lease: %v", err)
 	}
 	progress(0, 0, 2, 2)
-	generationPlan(t, db, "idle", generationCandidate, cpu, store.MaxGenerationClaimCandidates*store.MaxGenerationActiveStagesPerRepository)
+	generationPlan(t, db, "idle", generationCandidate, cpu, store.MaxGenerationClaimCandidates*store.MaxGenerationActiveStagesPerRepository, time.Now(), store.GenerationPriorityRetry)
 	exhaust := spec
 	exhaust.Stage = "exhaust"
 	exhaust.MaxAttempts = 1

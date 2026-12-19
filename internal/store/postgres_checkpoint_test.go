@@ -83,6 +83,7 @@ func TestPostgresSearchCheckpoint(t *testing.T) {
 				if err := postgres.Migrate(ctx, cfg); err != nil {
 					t.Fatal(err)
 				}
+				checkpointTransport(t, cfg)
 				calls = postgres.IntegrationQueries
 				open = func() (store.Store, error) { return postgres.Open(ctx, cfg, dir) }
 				// No local database binary in the PostgreSQL test's search path.
@@ -133,6 +134,13 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 	})
 	meter.end()
 	t.Logf("open=%s", time.Since(start))
+	if pg, ok := st.(*postgres.Store); ok && meter != nil {
+		for range 9 {
+			meter.begin("select_one")
+			must(pg.IntegrationRoundTrip(ctx))
+			meter.end()
+		}
+	}
 	q0, p0 := calls()
 	start = time.Now()
 	for range 5 {
@@ -232,7 +240,7 @@ func runCheckpoint(t *testing.T, conn config.Connection, bin, dir string, revs [
 		started := time.Now()
 		built := false
 		reused := false
-		ix := indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), Bin: bin, DataDir: dir, Store: st,
+		ix := indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), Bin: bin, DataDir: dir, Store: meter.publisher(st, label),
 			AdmitDerived: func(context.Context, int64) error { built = true; return nil },
 			OnReuse: func(_ context.Context, _ string, _ string, d indexer.IndexReuseDecision) error {
 				reused = d == indexer.IndexReuseCurrent

@@ -204,8 +204,9 @@ func (o *ownership) watch(conn *pgx.Conn) {
 		case <-ticker.C:
 		}
 		ctx, cancel := context.WithTimeout(o.ctx, 2*time.Second)
-		observePing(ack == nil)
+		started := observePing(ack == nil)
 		err := conn.Ping(ctx)
+		finishPing(started)
 		cancel()
 		if err != nil {
 			return

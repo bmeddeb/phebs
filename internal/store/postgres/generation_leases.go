@@ -37,6 +37,13 @@ func scanChunk(row pgx.Row, extra ...any) (*store.GenerationChunk, error) {
 
 // Only active schedules enter the bounded fairness window. Skip busy
 // repositories and schedules with no due work before taking a token.
+// Only retry successors (priority $4) store an absolute application
+// timestamp. Release, reaping and relative deferral reset priority to
+// stale and write a database deadline, including on a retried chunk.
+// Compare each deadline on its originating clock in both claim checks.
+const generationDue = `(c.not_before IS NULL OR c.not_before<=
+ CASE WHEN c.priority=$4 THEN $3::timestamptz ELSE statement_timestamp() END)`
+
 const generationCandidate = `SELECT g.digest FROM (
  SELECT digest,repository,tokens,last_claimed_at,created_at,stage,succeeded FROM phebs.generation_schedule
  WHERE class=$1 AND status='active' AND pending>0
@@ -45,14 +52,14 @@ const generationCandidate = `SELECT g.digest FROM (
  WHERE r.running<g.tokens AND EXISTS (
  SELECT 1 FROM phebs.generation_chunk c WHERE c.digest=g.digest AND c.status='pending'
  AND (g.stage NOT IN ('service-state-v3-reconcile','service-state-v3-activate') OR c.item_offset=g.succeeded)
- AND (c.not_before IS NULL OR c.not_before<=statement_timestamp()) LIMIT 1 OFFSET 0)
+ AND ` + generationDue + ` LIMIT 1 OFFSET 0)
  ORDER BY g.last_claimed_at NULLS FIRST,g.created_at,g.repository,g.stage LIMIT 1 FOR UPDATE OF r SKIP LOCKED`
 
 const claimGeneration = `WITH candidate AS (
  SELECT c.id FROM phebs.generation_chunk c JOIN phebs.generation_schedule g ON g.digest=c.digest
  WHERE c.digest=$1 AND c.status='pending'
  AND (g.stage NOT IN ('service-state-v3-reconcile','service-state-v3-activate') OR c.item_offset=g.succeeded)
- AND (not_before IS NULL OR not_before<=statement_timestamp())
+ AND ` + generationDue + `
  ORDER BY priority,item_offset,attempt LIMIT 1 FOR UPDATE OF c)
  UPDATE phebs.generation_chunk c SET status='running',lease=replace(gen_random_uuid()::text,'-',''),
  claimed_by=$2,claimed_at=statement_timestamp(),heartbeat_at=statement_timestamp(),not_before=NULL
@@ -68,7 +75,7 @@ func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.Generation
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var digest string
 		const limit = store.MaxGenerationClaimCandidates * store.MaxGenerationActiveStagesPerRepository
-		err := tx.QueryRow(ctx, generationCandidate, class, limit).Scan(&digest)
+		err := tx.QueryRow(ctx, generationCandidate, class, limit, queueNow(ctx), store.GenerationPriorityRetry).Scan(&digest)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return store.ErrNotFound
 		}
@@ -76,7 +83,7 @@ func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.Generation
 			return failure(ctx, errGeneration)
 		}
 		// Recheck eligibility on a fresh snapshot after locking the repository.
-		chunk, err = scanChunk(tx.QueryRow(ctx, claimGeneration, digest, worker))
+		chunk, err = scanChunk(tx.QueryRow(ctx, claimGeneration, digest, worker, queueNow(ctx), store.GenerationPriorityRetry))
 		if err != nil {
 			return err
 		}

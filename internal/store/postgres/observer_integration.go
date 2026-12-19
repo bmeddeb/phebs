@@ -16,6 +16,23 @@ type counter struct{}
 var queries, pings, idlePings, rows atomic.Uint64
 
 type returnsRows struct{}
+type queryStart struct{}
+type clockOffset struct{}
+
+// Offset only this operation's application clock. Context deadlines and the
+// PostgreSQL server keep real time. Normal builds use time.Now directly.
+func queueNow(ctx context.Context) time.Time {
+	offset, _ := ctx.Value(clockOffset{}).(time.Duration)
+	return time.Now().Add(offset)
+}
+
+var queryTime, pingTime atomic.Int64
+
+// IntegrationTimes returns cumulative pgx and owner-ping wall nanoseconds.
+// Concurrent calls can overlap. This excludes untraced protocol operations.
+func IntegrationTimes() (int64, int64) { return queryTime.Load(), pingTime.Load() }
+func finishPing(started time.Time)     { pingTime.Add(time.Since(started).Nanoseconds()) }
+
 type observeAtomLock struct{}
 type atomLockProbe struct {
 	exclusive     chan struct{}
@@ -33,9 +50,13 @@ func (counter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 			probe.start = time.Now()
 		}
 	}
+	ctx = context.WithValue(ctx, queryStart{}, time.Now())
 	return context.WithValue(ctx, returnsRows{}, strings.Contains(data.SQL, "RETURNING"))
 }
 func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if started, ok := ctx.Value(queryStart{}).(time.Time); ok {
+		queryTime.Add(time.Since(started).Nanoseconds())
+	}
 	if probe, ok := ctx.Value(observeAtomLock{}).(*atomLockProbe); ok && !probe.start.IsZero() && probe.insertElapsed == 0 {
 		probe.insertElapsed = time.Since(probe.start)
 	}
@@ -47,12 +68,13 @@ func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQue
 // IntegrationRows counts result rows including owner checks, excluding bare DML counts.
 func IntegrationRows() uint64            { return rows.Load() }
 func integrationTracer() pgx.QueryTracer { return counter{} }
-func observePing(idle bool) {
+func observePing(idle bool) time.Time {
 	if idle {
 		idlePings.Add(1)
 	} else {
 		pings.Add(1)
 	}
+	return time.Now()
 }
 
 // IntegrationChecks separates the periodic observer from demand-driven checks.
@@ -62,3 +84,12 @@ func IntegrationChecks() (uint64, uint64, uint64) {
 
 // IntegrationQueries separates pgx query attempts from owner checks.
 func IntegrationQueries() (uint64, uint64) { return queries.Load(), pings.Load() + idlePings.Load() }
+
+// IntegrationRoundTrip measures one trivial statement on an already open connection.
+func (s *Store) IntegrationRoundTrip(ctx context.Context) error {
+	var n int
+	return s.pool.QueryRow(ctx, "SELECT 1").Scan(&n)
+}
+
+// IntegrationConnections excludes the dedicated ownership session.
+func (s *Store) IntegrationConnections() int32 { return s.pool.Stat().TotalConns() }

@@ -22953,3 +22953,37 @@ for the first service, none for the second and a missing-service error.
     load, sustained polling, lock and cancellation behavior, plans under
     long histories, process resources and database time still need separate
     measurements.
+
+- **2026-12-18.** Compare each PostgreSQL generation deadline with its
+  originating clock. A simulated application offset of minus two minutes
+  admitted a retry early. Plus two minutes left a due retry blocked.
+  Both claim queries now use application time for the absolute retry
+  priority. Deferral and release switch the priority to stale and retain
+  database time, as do lease heartbeats and expiry. This requires no
+  schema change, extra database call or rewrite of existing deadlines.
+  Verify job and generation wake-ups and lease ages in both directions
+  in `TestPostgresClockSkew` under `make ci-postgres`.
+- **2026-12-18.** Add `--measure-cost` to the isolated integration script.
+  Use Linux with Python 3 and PostgreSQL 18 binaries on PATH. Run
+  `make bin/zoekt-git-index`, set `TMPDIR` as above, then run
+  `bash scripts/test-postgres.sh --measure-cost surrealkv` and repeat
+  with `postgresql`. Run each of `tls-0`, `tls-5` and `tls-20` in place
+  of the backend for verified TLS with nominal added round-trip delay
+  in milliseconds. Retain stdout and stderr. Measure actual warm SELECT
+  latency because scheduling and TLS add overhead. No host network or
+  clock changes are needed.
+  - Use fresh processes for the checkpoint and a five-worker drain of
+    100 jobs. Race 32 enqueues for one active target and require one
+    forced successor. Observe twelve idle polls at 250 ms intervals.
+    Capture process-tree CPU and sampled RSS separately from the
+    postmaster tree. Shared pages can appear in multiple processes.
+    Attribute builder time from the existing child histogram and time
+    the indexed-state write inside its handler. SDK, pgx and owner-ping
+    wall times may overlap and omit untraced protocol work.
+  - At 10,000 and 100,000 terminal jobs and evidence receipts compare
+    first-page, idle claim and receipt lookup. Inspect PostgreSQL victim
+    plans with up to 100,000 pins. Block the pool, cancel eight callers
+    and require recovery without a late enqueue. These are disposable
+    engine and queue measurements. Keep the support recommendation
+    experimental and local until service, production history and actual
+    network measurements support a broader claim.
