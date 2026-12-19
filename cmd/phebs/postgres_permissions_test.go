@@ -30,6 +30,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/auth"
 	"github.com/bmeddeb/phebs/internal/codenav"
 	"github.com/bmeddeb/phebs/internal/config"
+	"github.com/bmeddeb/phebs/internal/focusedindex"
 	"github.com/bmeddeb/phebs/internal/indexer"
 	phebsmcp "github.com/bmeddeb/phebs/internal/mcp"
 	"github.com/bmeddeb/phebs/internal/search"
@@ -340,6 +341,16 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 				browser, _, _ := loginWithKey(t, server.URL, "admin@example.com")
 				measureAdmission(t, baseline.URL, server.URL, alice, browser)
 			}
+			// Hold the publication marker across authenticated requests on both
+			// backends. Only a reader who can see this repo should have to retry.
+			marker := filepath.Join(dir, "index", focusedindex.PublishingName(alpha))
+			requireACL(t, os.WriteFile(marker, []byte(alpha+"\n"), 0600))
+			body := assertStatus(t, alice.browser, "GET", server.URL+"/api/search?q=SharedNeedle", "", nil, http.StatusConflict, api.SearchGenerationWarmingDetail)
+			if bytes.Contains(body, []byte(alpha)) {
+				t.Fatal("generation retry leaked repository")
+			}
+			bob.search(t, beta, "betaOnly")
+			requireACL(t, os.Remove(marker))
 			alice.search(t, alpha, "alphaOnly")
 			bob.search(t, beta, "betaOnly")
 			alice.navigate(t, alpha, "alphaOnly", true)

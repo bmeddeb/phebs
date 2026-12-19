@@ -359,6 +359,63 @@ func TestPostgresRetentionTrimRestart(t *testing.T) {
 	}
 }
 
+func TestPostgresRetentionRootOrder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const name = "phebs_ret_rootorder"
+	db := postgresFixture(t, name)()
+	admin := serviceAdmin(t, name)
+	repo, head := "example.com/partition", candidateCommit('1')
+	seedEvidenceRepo(t, db, repo, head)
+	manifest := candidatePublication(repo, head, "")
+	mustService(t, db.PublishCandidateManifest(ctx, manifest))
+	scope := store.ExtractionScope{Repository: repo, Commit: head, Domain: "proto-contract"}
+	// Both a current run and a sealed rollback run may have relationship
+	// pins. Replay the larger ID so a trigger-driven lock order would invert.
+	publish := func(plan byte) store.PartitionedExtractionDomain {
+		t.Helper()
+		run, err := db.BeginPartitionedExtractionRun(ctx, scope, "1", candidateDigest(plan), manifest.ManifestDigest, "", store.PartitionedExtractionRunLimits{Facts: 1, Rows: 2, References: 1})
+		mustService(t, err)
+		root := store.PartitionedExtractionDomain{Schema: store.PartitionedExtractionDomainSchema, Repository: repo, Domain: scope.Domain, RunID: run.ID,
+			PlanDigest: candidateDigest(plan), RootDigest: candidateDigest(plan), CandidateDigest: manifest.ManifestDigest,
+			SourceDigest: candidateDigest('5'), ObservationDigest: candidateDigest('6'), Plan: `{}`, Root: `{"disposition":"success"}`}
+		mustService(t, db.PublishPartitionedExtractionDomain(ctx, root))
+		mustService(t, db.PinPartitionedExtractionRun(ctx, run.ID, "relationship:"+candidateDigest(plan)))
+		return root
+	}
+	low, high := publish('7'), publish('8')
+	if low.RunID > high.RunID {
+		low, high = high, low
+	}
+	mustService(t, db.PublishPartitionedExtractionDomain(ctx, low))
+	tx, err := admin.Begin(ctx)
+	mustService(t, err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	_, err = tx.Exec(ctx, "SELECT id FROM phebs.evidence_run WHERE id=$1 FOR UPDATE", low.RunID)
+	mustService(t, err)
+	replay := make(chan error, 1)
+	go func() { replay <- db.PublishPartitionedExtractionDomain(ctx, high) }()
+	waitRetentionLocks(t, ctx, tx, 1)
+	_, err = tx.Exec(ctx, "SELECT id FROM phebs.evidence_run WHERE id=$1 FOR UPDATE NOWAIT", high.RunID)
+	mustService(t, err)
+	cleanup := make(chan error, 1)
+	go func() { cleanup <- db.ReconcilePartitionedExtractionOwners(ctx, nil) }()
+	waitRetentionLocks(t, ctx, tx, 2)
+	mustService(t, tx.Commit(ctx))
+	mustService(t, <-replay)
+	mustService(t, <-cleanup)
+	got, err := db.GetPartitionedExtractionDomain(ctx, repo, scope.Domain)
+	mustService(t, err)
+	if got.RunID != high.RunID || got.PriorRunID != low.RunID {
+		t.Fatal("lost rollback root")
+	}
+	var ok bool
+	mustService(t, admin.QueryRow(ctx, "SELECT count(*)=2 AND bool_and(roots=1 AND pins=0) FROM phebs.evidence_run").Scan(&ok))
+	if !ok {
+		t.Fatal("incorrect root or pin counts after replay")
+	}
+}
+
 func TestPostgresRetentionPinOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()

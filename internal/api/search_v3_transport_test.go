@@ -52,6 +52,22 @@ func (fixture *scopedSearchTransportFixture) SearchScoped(
 	return &result, nil
 }
 
+func TestSearchGenerationChangeRequestsRetry(t *testing.T) {
+	fixture := &scopedSearchTransportFixture{searchErr: errors.Join(search.ErrWholeGenerationChanged, errors.New("private repository"))}
+	handler := api.New(api.Options{Version: "test", Store: &fakeStore{}, ScopedSearch: fixture})
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{{"/api/search", http.StatusConflict}, {"/api/stream_search", http.StatusOK}} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path+"?q=needle", nil))
+		body := rec.Body.String()
+		if rec.Code != tc.status || !strings.Contains(body, api.SearchGenerationWarmingDetail) || strings.Contains(body, "private repository") {
+			t.Fatalf("%s: %d %s", tc.path, rec.Code, body)
+		}
+	}
+}
+
 func TestSearchHTTPOnlyHidesTypedServiceScopeMisses(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -97,6 +113,11 @@ func (fixture *scopedSearchTransportFixture) StreamScoped(
 ) (*search.Stats, *search.ScopeReceipt, error) {
 	fixture.mu.Lock()
 	fixture.streams++
+	if fixture.searchErr != nil {
+		err := fixture.searchErr
+		fixture.mu.Unlock()
+		return nil, nil, err
+	}
 	fixture.selectors = append(fixture.selectors, selector)
 	fixture.queries = append(fixture.queries, query)
 	fixture.options = append(fixture.options, opts)

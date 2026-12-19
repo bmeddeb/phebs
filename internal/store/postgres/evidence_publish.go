@@ -45,13 +45,25 @@ func verifyEvidence(ctx context.Context, tx pgx.Tx, r stagedRun, c *store.Covera
 	return nil
 }
 
-func publicationRun(ctx context.Context, tx pgx.Tx, id string) (stagedRun, error) {
+func publicationRun(ctx context.Context, tx pgx.Tx, id, partitionDomain string) (stagedRun, error) {
 	var repo, head, unit string
 	if err := tx.QueryRow(ctx, "SELECT repo,head,unit FROM phebs.evidence_run WHERE id=$1", id).Scan(&repo, &head, &unit); err != nil {
 		return stagedRun{}, evidenceError(ctx, err)
 	}
 	if err := checkPublicationRepo(ctx, tx, repo, head, unit); err != nil {
 		return stagedRun{}, err
+	}
+	// A sealed run can be replayed while it and the current root are
+	// both pinned. Under the repository lock, prelock every run touched
+	// by root_delta in the same order as proof and relationship cleanup.
+	if partitionDomain != "" {
+		if err := evidenceExec(ctx, tx, `SELECT id FROM phebs.evidence_run
+ WHERE id IN ($1,
+   (SELECT run_id FROM phebs.evidence_root WHERE repo=$2 AND domain=$3),
+   (SELECT prior FROM phebs.evidence_root WHERE repo=$2 AND domain=$3))
+ ORDER BY id FOR UPDATE`, id, repo, partitionDomain); err != nil {
+			return stagedRun{}, err
+		}
 	}
 	r, err := lockEvidence(ctx, tx, id)
 	if err != nil {
@@ -92,7 +104,7 @@ func (s *Store) PublishExtractionRunWithOutcome(ctx context.Context, id string, 
 
 func (s *Store) publishEvidence(ctx context.Context, id string, c store.CoverageManifest, o *store.ExtractionDomainOutcome) error {
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		r, err := publicationRun(ctx, tx, id)
+		r, err := publicationRun(ctx, tx, id, "")
 		if err != nil {
 			return err
 		}

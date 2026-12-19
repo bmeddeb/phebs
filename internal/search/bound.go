@@ -23,7 +23,10 @@ type boundBackend struct {
 }
 
 var errBoundStreamLimit = errors.New("bound stream display limit reached")
-var errWholeGenerationChanged = errors.New(
+
+// ErrWholeGenerationChanged means the whole-repository reader could not
+// bind or retain one current generation. Discard this query and retry.
+var ErrWholeGenerationChanged = errors.New(
 	"whole-repository generation changed during query",
 )
 
@@ -462,7 +465,7 @@ func runBoundStream(
 					streamErr == nil && !limitReached {
 					streamErr = fmt.Errorf(
 						"%w: streamed repository is not current",
-						errWholeGenerationChanged,
+						ErrWholeGenerationChanged,
 					)
 					cancel()
 				}
@@ -503,7 +506,7 @@ func wholeGenerationError(ctx context.Context, detail string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return fmt.Errorf("%w: %s", errWholeGenerationChanged, detail)
+	return fmt.Errorf("%w: %s", ErrWholeGenerationChanged, detail)
 }
 
 func boundWorkerCount(backends int) int {
