@@ -109,7 +109,7 @@ func openServeStore(d *serveDeps) error {
 			}
 			if selected.Backend == "postgresql" {
 				log.Print("WARNING: experimental PostgreSQL storage selected")
-				return postgres.Open(d.ctx, selected, cfg.Server.DataDir)
+				return postgres.OpenServer(d.ctx, selected, cfg.Server.DataDir, recovery.ConfigDigest(d.rawConfig))
 			}
 			bounded := d.semanticLaunch != nil && d.semanticLaunch.request.LogicalStoreWork != ""
 			return openLocalServeStore(d.ctx, cfg.Server.DataDir, recovery.ConfigDigest(d.rawConfig), bounded)

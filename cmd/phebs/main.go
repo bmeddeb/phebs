@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"syscall"
@@ -357,7 +358,7 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, "  phebs migrate-postgres -config phebs.yaml (experimental, offline)")
 	fmt.Fprintln(os.Stderr, "  phebs serve [-config phebs.yaml] [-addr 127.0.0.1:3070]")
 	fmt.Fprintln(os.Stderr, "  phebs backup [-config phebs.yaml] -output /path/to/backup")
-	fmt.Fprintln(os.Stderr, "  phebs restore [-config phebs.yaml] -backup /path/to/backup")
+	fmt.Fprintln(os.Stderr, "  phebs restore [-config phebs.yaml] -backup /path/to/backup [-target-config target.yaml] [-resume]")
 	fmt.Fprintln(os.Stderr, "  phebs version")
 	fmt.Fprintln(os.Stderr, "  phebs release-sign -template t.json -key key.pem -key-id ID -artifacts DIR -out DIR/release.json")
 }
@@ -388,6 +389,21 @@ func backup(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if cfg.Storage.Backend == "postgresql" {
+		if dispatchadmission.ProductionWorkSelected() {
+			return errors.New("postgresql recovery does not support exact accounting")
+		}
+		selected, err := cfg.Storage.ResolveServer()
+		if err != nil {
+			return err
+		}
+		m, err := recovery.CreatePostgres(ctx, recovery.BackupOptions{Options: recovery.Options{DataDir: cfg.Server.DataDir, Config: raw, PhebsVersion: version}, Output: *output}, selected)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("backup published: %s (%s)\n", *output, m.ManifestSHA256)
+		return nil
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx, err = bindT422ArchiveReports(ctx, cancel)
@@ -416,6 +432,8 @@ func restore(ctx context.Context, args []string) error {
 	allowInsecurePerms := flags.Bool("allow-insecure-config-perms", false,
 		"warn instead of refusing a config file readable by group or others")
 	backupPath := flags.String("backup", "", "backup directory to verify and import")
+	targetConfig := flags.String("target-config", "", "PostgreSQL restore destination and migrator credentials")
+	resume := flags.Bool("resume", false, "resume the same quarantined PostgreSQL restore")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -425,6 +443,43 @@ func restore(ctx context.Context, args []string) error {
 	cfg, raw, err := loadRecoveryConfig(*cfgPath, *allowInsecurePerms)
 	if err != nil {
 		return err
+	}
+	if cfg.Storage.Backend == "postgresql" {
+		if dispatchadmission.ProductionWorkSelected() {
+			return errors.New("postgresql recovery does not support exact accounting")
+		}
+		if *targetConfig == "" {
+			return errors.New("postgresql restore requires -target-config")
+		}
+		target, _, err := loadRecoveryConfig(*targetConfig, *allowInsecurePerms)
+		if err != nil {
+			return err
+		}
+		if target.Storage.Backend != "postgresql" {
+			return errors.New("restore backend mismatch")
+		}
+		// Preserve application policy. Only connection details, the local
+		// destination and the listening address may differ on the new host.
+		expected := *cfg
+		expected.Storage = target.Storage
+		expected.Server.DataDir = target.Server.DataDir
+		expected.Server.Addr = target.Server.Addr
+		if !reflect.DeepEqual(expected, *target) {
+			return errors.New("restore target configuration mismatch")
+		}
+		selected, err := target.Storage.ResolveServer()
+		if err != nil {
+			return err
+		}
+		m, err := recovery.RestorePostgres(ctx, recovery.RestoreOptions{Options: recovery.Options{DataDir: target.Server.DataDir, Config: raw, PhebsVersion: version}, Backup: *backupPath}, selected, *resume)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("restore verified and imported: %s\n", m.ManifestSHA256)
+		return nil
+	}
+	if *resume || *targetConfig != "" {
+		return errors.New("-resume and -target-config require postgresql")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -797,11 +852,7 @@ func loadRecoveryConfig(path string, allowInsecurePerms bool) (*config.Config, [
 		if err := enforceConfigFilePermissions(path, allowInsecurePerms); err != nil {
 			return nil, nil, err
 		}
-		cfg, raw, err := config.LoadForRecovery(path)
-		if err == nil && cfg.Storage.Backend == "postgresql" {
-			return nil, nil, errors.New("postgresql backup and restore are not supported by this command")
-		}
-		return cfg, raw, err
+		return config.LoadForRecovery(path)
 	}
 	raw := []byte("{}")
 	cfg, err := config.Parse(raw)

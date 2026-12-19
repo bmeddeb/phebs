@@ -55,11 +55,12 @@ func TestPostgresServerHelper(t *testing.T) {
 }
 
 type profileServer struct {
-	cmd     *exec.Cmd
-	base    string
-	logPath string
-	done    chan struct{}
-	err     error
+	cmd        *exec.Cmd
+	base       string
+	configPath string
+	logPath    string
+	done       chan struct{}
+	err        error
 }
 
 func (s *profileServer) logs() string {
@@ -135,7 +136,7 @@ func startProfile(t *testing.T, cfg config.Config) *profileServer {
 	requireACL(t, err)
 	path := filepath.Join(t.TempDir(), "profile.yaml")
 	requireACL(t, os.WriteFile(path, raw, 0600))
-	srv := &profileServer{base: "http://" + cfg.Server.Addr, done: make(chan struct{}), logPath: path + ".log"}
+	srv := &profileServer{configPath: path, base: "http://" + cfg.Server.Addr, done: make(chan struct{}), logPath: path + ".log"}
 	log, err := os.OpenFile(srv.logPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	requireACL(t, err)
 	defer func() { _ = log.Close() }()
@@ -407,8 +408,8 @@ func TestPostgresServerUnavailable(t *testing.T) {
 	for range 2 {
 		requireACL(t, migratePostgres(ctx, []string{"-config", path}))
 	}
-	if _, _, err := loadRecoveryConfig(path, false); err == nil {
-		t.Fatal("legacy backup accepted PostgreSQL")
+	if err := restore(ctx, []string{"-config", path, "-backup", dir}); err == nil {
+		t.Fatal("postgresql restore accepted missing target")
 	}
 	cfg.Auth.APIKey = "integration-profile-key"
 	srv := startProfile(t, cfg)

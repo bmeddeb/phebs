@@ -66,24 +66,9 @@ func (s *Store) stageBackup(ctx context.Context, stage func(context.Context, Bac
 	if err := cfg.AfterConnect(ctx, conn); err != nil {
 		return failure(ctx, errConnection)
 	}
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, src, snapshot, err := beginSnapshot(ctx, conn)
 	if err != nil {
-		return failure(ctx, errBackupSnapshot)
-	}
-	// Export can outlive the ordinary 15s idle limit. Connection close on
-	// any failure rolls back this read-only transaction and drops the token.
-	if _, err := tx.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout = '15min'"); err != nil {
-		return failure(ctx, errBackupSnapshot)
-	}
-	var src BackupSource
-	var snapshot string
-	if err := tx.QueryRow(ctx, `SELECT v.version,i.identity::text,i.epoch,pg_export_snapshot()
-        FROM phebs.schema_version v CROSS JOIN phebs.installation i
-        WHERE v.singleton AND i.singleton`).Scan(&src.SchemaVersion, &src.Installation, &src.Epoch, &snapshot); err != nil {
-		return failure(ctx, errBackupSnapshot)
-	}
-	if !src.Valid() || snapshot == "" {
-		return errBackupSnapshot
+		return err
 	}
 	if src.Installation != s.owner.id || src.Epoch != s.owner.epoch {
 		return ErrOwnerLost
@@ -97,4 +82,28 @@ func (s *Store) stageBackup(ctx context.Context, stage func(context.Context, Bac
 	// Use a fresh statement outside the snapshot. Waiting for a worker
 	// here could deadlock a publisher waiting on the same filesystem lock.
 	return s.probeOwnership(ctx, conn)
+}
+
+func beginSnapshot(ctx context.Context, conn *pgx.Conn) (pgx.Tx, BackupSource, string, error) {
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, BackupSource{}, "", failure(ctx, errBackupSnapshot)
+	}
+	// Export can outlive the ordinary 15s idle limit. Connection close on
+	// any failure rolls back this read-only transaction and drops the token.
+	if _, err := tx.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout = '15min'"); err != nil {
+		return nil, BackupSource{}, "", failure(ctx, errBackupSnapshot)
+	}
+	var src BackupSource
+	var snapshot string
+	if err := tx.QueryRow(ctx, `SELECT v.version,i.identity::text,i.epoch,pg_export_snapshot()
+        FROM phebs.schema_version v CROSS JOIN phebs.installation i
+        WHERE v.singleton AND i.singleton`).Scan(&src.SchemaVersion, &src.Installation, &src.Epoch, &snapshot); err != nil {
+		return nil, BackupSource{}, "", failure(ctx, errBackupSnapshot)
+	}
+	if !src.Valid() || snapshot == "" {
+		return nil, BackupSource{}, "", errBackupSnapshot
+	}
+
+	return tx, src, snapshot, nil
 }

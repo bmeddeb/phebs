@@ -1800,6 +1800,9 @@ The source-definition guard is not a database-row or memory limit.
 
 ### Backup & restore
 
+For PostgreSQL, follow [the experimental recovery procedure](#experimental-postgresql-recovery).
+The v8 and v9 procedures below apply to supervised SurrealDB.
+
 Manifest v9 omits managed typed-index requests, attempts, plan bindings, current
 pointers, active-attempt state and jobs, plus restartable generation schedules.
 It preserves bounded typed profile/request intent. Generated bundles, private
@@ -5097,13 +5100,71 @@ Rising `phebs_postgres_pool_wait_seconds_total` and
 write transactions excluding ordinary empty polls. Scrapes use the same
 admission gate, so monitor 503 responses independently during outages.
 
-The existing backup and restore commands and exact accounting launches
-reject this profile. The PostgreSQL v10 staging inventory checks file
-sizes and hashes. It cannot establish that an export can be restored.
-Keep the source installation intact. The existing SurrealDB v8 and v9
-readers remain separate. Cross-engine transfer and release qualification
-are separate work. Run `make ci-postgres` to exercise both server profiles,
-owner loss, restart and blocked database requests in disposable fixtures.
+#### Experimental PostgreSQL recovery
+
+Keep the source running for backup. Use its exact startup configuration,
+runtime role and Phebs binary. Allow one extra database connection. Choose
+a new directory outside the installation on a private filesystem.
+
+```sh
+phebs backup -config server.yaml -output /backups/phebs-01
+```
+
+The command holds the publication lock while streaming a repeatable-read
+snapshot and capturing the matching focused index, resolver catalogs,
+caller leaves, observations and relationships. Index builds can continue
+but publication may wait. The v10 manifest binds the source installation,
+epoch, schema, configuration digest, binary and six file digests. Backup
+checks the archive readers before publishing the directory. Each artifact
+is limited to 1 TiB and a single database row to 128 MiB. No cluster roles,
+schema SQL, server configuration or connection credentials are exported.
+Treat the entire backup as sensitive. It contains session data, password
+and key hashes, source material and proofs. Keep a trusted copy of the
+manifest digest separately. File hashes alone cannot prove origin.
+
+For recovery, provision a fresh PostgreSQL 18 database with the grants
+above and an empty or absent data directory. Keep the target offline.
+Use the backup binary and original configuration file, including comments
+and whitespace. Copy the source configuration to `target-migrate.yaml`.
+Change only `storage`, `server.data_dir` and optionally `server.addr`.
+Point storage at the new database using the migrator's password variable.
+Allow space next to the new data directory for a private copy of the six
+payloads plus their extracted files. Keep the source intact.
+
+```sh
+phebs migrate-postgres -config target-migrate.yaml
+phebs restore -config server.yaml -backup /backups/phebs-01 \
+  -target-config target-migrate.yaml
+```
+
+Restore verifies the inventory, stages and checks the exact inputs, and
+refuses previously used databases. It commits each data page with a
+checkpoint. The target rejects startup and migration until the selected
+service, search and relationship data agree, the proof pins validate and
+the local directory is installed under the new database identity.
+
+If interrupted, keep the target offline. Fix the cause and repeat the
+same restore command with `-resume`. The manifest, database identity and
+absolute target path must match. After an interruption during final
+installation, retry compares the installed tree with a fresh extraction.
+If they differ, preserve both for investigation and use a fresh pair.
+Never remove `phebs.restore_pending` or edit the installation marker.
+If the connection dropped during the final commit and retry reports a
+used target, check for a committed epoch and absence of the checkpoint
+before starting the restored pair.
+
+After success use a separate target server configuration with runtime
+credentials. Start `phebs serve -config target-server.yaml`, check
+`/readyz` and verify access to a known proof with an existing account.
+Keep the source and target isolated to prevent concurrent sync and key
+use. Selected search generations can answer immediately. Rebuilding missing
+shards and mirrors needs reachable origins and a successful reindex.
+Candidate, resolver and caller pointers and schedules rebuild.
+Old leases are invalid. Revalidate typed profiles before requesting
+generated navigation. Check authenticated search and navigation over
+HTTP and MCP after indexing completes. Run `make ci-postgres` for the
+disposable integration tests. Cross-engine transfer and exact accounting
+remain unsupported for this experimental profile.
 
 ### Candidate and resolver recovery
 

@@ -22896,3 +22896,25 @@ for the first service, none for the second and a missing-service error.
   the staged files once. Inventory integrity is only an initial check.
   Database content, publication references, fresh target fencing and
   interrupted restore quarantine must be verified before CLI enablement.
+- **2026-12-18.** Enable v10 PostgreSQL backup with a dedicated runtime
+  connection. Bind the live advisory lock owner to the startup config
+  digest and verify ownership again outside the snapshot. Stream binary
+  rows from a fixed table inventory, capture the five local archives under
+  the same publication lock and check selected generations. Self-verify
+  before exclusive directory publication. Keep SQL, roles and connection
+  settings out of the payload.
+- **2026-12-18.** Restore only to an unused migrated database and a new
+  directory. Verify a private input copy to prevent changed bytes entering
+  a committed prefix. Use a migrator-owned quarantine table under the
+  installation lock. Startup and migration check for it before admission.
+  Commit each page with its cursor (128 rows or 8 MiB, allowing a single
+  row up to 128 MiB). Bind explicit resume to the archive, installation
+  and target path. Install verified files before atomically advancing the
+  new epoch and dropping quarantine. Compare the complete installed tree
+  on retry across the rename and database commit boundary.
+- **2026-12-18.** Preserve identities, grants, evidence, pins, proof bytes,
+  selected state and typed profile epochs. Fence imported job leases and
+  require typed intent revalidation. Omit derived control tables and
+  unselected V3 successors. Require fresh publication before serving
+  rebuilt candidates. Exercise both interruption windows, authenticated
+  reads and rebuilds, plus the independent SurrealDB v8 and v9 recipes.

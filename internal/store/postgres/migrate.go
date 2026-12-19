@@ -78,6 +78,9 @@ func migrate(ctx context.Context, s config.Storage, steps []string) error {
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", ownershipLock); err != nil {
 		return failure(ctx, errMigration)
 	}
+	if err := refusePendingRestore(ctx, tx); err != nil {
+		return err
+	}
 	var exists bool
 	if err = tx.QueryRow(ctx, "SELECT to_regclass('phebs.schema_version') IS NOT NULL").Scan(&exists); err != nil {
 		return failure(ctx, errMigration)

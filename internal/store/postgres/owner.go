@@ -34,6 +34,15 @@ type ownership struct {
 // Open holds the same kernel lock as the local engine, plus a dedicated
 // session lock outside the runtime pool. Reopening is the only recovery path.
 func Open(ctx context.Context, s config.Storage, dir string) (*Store, error) {
+	return openWithIdentity(ctx, s, dir, "")
+}
+
+// OpenServer binds the live ownership session to the exact startup configuration.
+func OpenServer(ctx context.Context, s config.Storage, dir, digest string) (*Store, error) {
+	return openWithIdentity(ctx, s, dir, backupApplication(digest))
+}
+
+func openWithIdentity(ctx context.Context, s config.Storage, dir, application string) (*Store, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -42,24 +51,17 @@ func Open(ctx context.Context, s config.Storage, dir string) (*Store, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
-	release, err := store.ClaimDataDirectory(dir)
-	if err != nil {
-		return nil, err
-	}
-	// Never open a new database over the artifacts of a local installation.
-	if _, err := os.Lstat(filepath.Join(dir, "db")); !errors.Is(err, os.ErrNotExist) {
-		release()
-		return nil, ErrIdentity
-	}
 	db, err := openPool(ctx, s)
 	if err != nil {
-		release()
 		return nil, err
 	}
-	owner, err := claim(ctx, db.pool.Config().ConnConfig, dir, release)
+	ownerConfig := db.pool.Config().ConnConfig
+	if application != "" {
+		ownerConfig.RuntimeParams["application_name"] = application
+	}
+	owner, err := claim(ctx, ownerConfig, dir)
 	if err != nil {
 		_ = db.Close(context.Background())
-		release()
 		return nil, err
 	}
 	db.owner = owner
@@ -70,7 +72,7 @@ func Open(ctx context.Context, s config.Storage, dir string) (*Store, error) {
 	return db, nil
 }
 
-func claim(ctx context.Context, c *pgx.ConnConfig, dir string, release func()) (_ *ownership, err error) {
+func claim(ctx context.Context, c *pgx.ConnConfig, dir string) (_ *ownership, err error) {
 	conn, err := pgx.ConnectConfig(ctx, c)
 	if err != nil {
 		return nil, failure(ctx, errConnection)
@@ -90,9 +92,26 @@ func claim(ctx context.Context, c *pgx.ConnConfig, dir string, release func()) (
 	if !held {
 		return nil, ErrOwned
 	}
+	if err := refusePendingRestore(ctx, conn); err != nil {
+		return nil, err
+	}
 	// A migration could have completed between pool construction and lock.
 	if err = checkSchema(ctx, conn); err != nil {
 		return nil, err
+	}
+	// Refusing a quarantined installation must leave its empty destination intact.
+	release, err := store.ClaimDataDirectory(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			release()
+		}
+	}()
+	// Never open a new database over the artifacts of a local installation.
+	if _, err := os.Lstat(filepath.Join(dir, "db")); !errors.Is(err, os.ErrNotExist) {
+		return nil, ErrIdentity
 	}
 	o := &ownership{dir: dir, release: release, checks: make(chan chan struct{}), stopped: make(chan struct{})}
 	tx, err := conn.Begin(ctx)
