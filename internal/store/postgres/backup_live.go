@@ -44,7 +44,10 @@ func liveSource(ctx context.Context, q querier, src BackupSource, digest string)
 
 // ExportArchive runs in the backup process. Keep the live server's owner
 // session untouched and read both the export and selectors from the same tx.
-func ExportArchive(ctx context.Context, cfg config.Storage, dir, digest string, w io.Writer, capture func(ArchiveView) error) (BackupSource, error) {
+func ExportArchive(ctx context.Context, cfg config.Storage, dir, digest string, w io.Writer,
+	validate func(ArchiveView, []store.ServiceRuntimeSelector) error,
+	capture func([]store.ServiceRuntimeSelector) error,
+) (BackupSource, error) {
 	c, err := poolConfig(cfg, runtimeRole)
 	if err != nil {
 		return BackupSource{}, err
@@ -65,7 +68,7 @@ func ExportArchive(ctx context.Context, cfg config.Storage, dir, digest string, 
 		return BackupSource{}, err
 	}
 	defer release()
-	tx, src, _, err := beginSnapshot(ctx, conn)
+	tx, src, err := beginSnapshot(ctx, conn)
 	if err != nil {
 		return BackupSource{}, err
 	}
@@ -75,18 +78,28 @@ func ExportArchive(ctx context.Context, cfg config.Storage, dir, digest string, 
 	if err := bindDirectory(dir, src.Installation, src.Epoch); err != nil {
 		return BackupSource{}, err
 	}
-	// Large tables can outlive the request pool's ten-second query budget.
-	if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = '15min'"); err != nil {
-		return BackupSource{}, failure(ctx, errBackupSnapshot)
-	}
 	if err := writeArchive(ctx, tx, w, src); err != nil {
 		return BackupSource{}, err
 	}
-	if err := capture(ArchiveView{tx}); err != nil {
+	view := ArchiveView{tx}
+	selectors, err := view.ListServiceRuntimeSelectors(ctx)
+	if err != nil {
+		return BackupSource{}, err
+	}
+	if err := validate(view, selectors); err != nil {
 		return BackupSource{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return BackupSource{}, failure(ctx, errBackupSnapshot)
+	}
+	if err := liveSource(ctx, conn, src, digest); err != nil {
+		return BackupSource{}, err
+	}
+	// The publication lock keeps the selected generations stable. Release
+	// the snapshot before filesystem I/O, then fence any owner change
+	// during capture with a fresh read before returning the archive.
+	if err := capture(selectors); err != nil {
+		return BackupSource{}, err
 	}
 	if err := liveSource(ctx, conn, src, digest); err != nil {
 		return BackupSource{}, err

@@ -106,11 +106,26 @@ func writeArchive(ctx context.Context, tx pgx.Tx, out io.Writer, src BackupSourc
 // Preserve bytea and nanosecond pairs without a JSON or text conversion.
 // Use the PostgreSQL binary COPY row representation in bounded frames.
 func exportRows(ctx context.Context, tx pgx.Tx, w io.Writer, name string) error {
+	// Explicit projections must track migrations even for empty tables.
+	// Only the two trigger-maintained counters are absent from the COPY.
+	var expected int
+	switch name {
+	case "repo", "job", "evidence_run", "evidence_attempt":
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_attribute
+        WHERE attrelid=to_regclass('phebs.' || $1::text) AND attnum>0 AND NOT attisdropped
+        AND NOT ($1::text='evidence_run' AND attname IN ('pins','roots'))`, name).Scan(&expected)
+		if err != nil || expected == 0 {
+			return failure(ctx, errBackupSnapshot)
+		}
+	}
 	rows, err := tx.Query(ctx, archiveSelect(name), pgx.QueryResultFormats{pgx.BinaryFormatCode})
 	if err != nil {
 		return failure(ctx, errBackupSnapshot)
 	}
 	defer rows.Close()
+	if expected != 0 && len(rows.FieldDescriptions()) != expected {
+		return fmt.Errorf("%w: projection differs from table column count", errArchive)
+	}
 	var page []byte
 	var count uint32
 	flush := func() error {

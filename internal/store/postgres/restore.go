@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 )
 
 var ErrRestorePending = errors.New("postgresql restore incomplete: resume with the same archive and target")
+var ErrAlreadyRestored = errors.New("postgresql backup already restored to this target")
 var errRestore = errors.New("postgresql restore failed")
 var errPopulated = errors.New("postgresql restore requires an unused migrated database")
 
@@ -37,6 +39,13 @@ func refusePendingRestore(ctx context.Context, q querier) error {
 	return nil
 }
 
+// This receipt travels with the installed tree, so its presence alone
+// cannot distinguish a completed restore from a rolled-back final commit.
+func bindRestoreReceipt(dir, id, manifest, target string, create bool) error {
+	digest := sha256.Sum256([]byte(id + "\x00" + manifest + "\x00" + target))
+	return bindMarker(dir, ".phebs-postgres-restore", fmt.Sprintf("%x", digest), create)
+}
+
 // Only the migrator can create the quarantine record. The same installation
 // lock serializes migration, runtime admission and offline restore.
 func admitRestore(ctx context.Context, c *pgx.Conn, src BackupSource, manifest, target string, resume bool) (string, int64, error) {
@@ -55,12 +64,16 @@ func admitRestore(ctx context.Context, c *pgx.Conn, src BackupSource, manifest, 
 	if err := c.QueryRow(ctx, "SELECT identity::text,epoch FROM phebs.installation WHERE singleton").Scan(&id, &epoch); err != nil {
 		return "", 0, failure(ctx, errRestore)
 	}
-	if epoch != 0 || id == src.Installation {
-		return "", 0, errPopulated
-	}
 	pending, err := pendingRestore(ctx, c)
 	if err != nil {
 		return "", 0, err
+	}
+	if epoch != 0 || id == src.Installation {
+		if resume && epoch > 0 && !pending && id != src.Installation &&
+			bindDirectory(target, id, epoch) == nil && bindRestoreReceipt(target, id, manifest, target, false) == nil {
+			return "", 0, ErrAlreadyRestored
+		}
+		return "", 0, errPopulated
 	}
 	if pending {
 		if !resume {
@@ -167,6 +180,9 @@ func RestoreArchive(ctx context.Context, cfg config.Storage, src BackupSource, m
 		return failure(ctx, errRestore)
 	}
 	if err := bindDirectory(stage, id, 0); err != nil {
+		return err
+	}
+	if err := bindRestoreReceipt(stage, id, manifest, target, true); err != nil {
 		return err
 	}
 	if info, err := os.Lstat(filepath.Join(target, identityFile)); err == nil {

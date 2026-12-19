@@ -22918,3 +22918,9 @@ for the first service, none for the second and a missing-service error.
   unselected V3 successors. Require fresh publication before serving
   rebuilt candidates. Exercise both interruption windows, authenticated
   reads and rebuilds, plus the independent SurrealDB v8 and v9 recipes.
+- **2026-12-18.** Commit the live export after selector validation, before
+  file capture. Keep the publication lock through the final ownership
+  check. Let cancellation bound table exports and check explicit column
+  counts against PostgreSQL. Exercise the production backup path with
+  a short idle limit. Recognize a completed retry by its bound receipt
+  and document cleanup of abandoned staging directories.

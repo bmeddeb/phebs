@@ -5110,10 +5110,13 @@ a new directory outside the installation on a private filesystem.
 phebs backup -config server.yaml -output /backups/phebs-01
 ```
 
-The command holds the publication lock while streaming a repeatable-read
-snapshot and capturing the matching focused index, resolver catalogs,
-caller leaves, observations and relationships. Index builds can continue
-but publication may wait. The v10 manifest binds the source installation,
+Backup streams the database and validates the service selections in one
+repeatable-read transaction. It commits before copying the focused index,
+resolver catalogs, caller leaves, observations and relationships. The
+publication lock covers both phases. Index builds can continue but
+publication may wait. The command checks ownership again after copying.
+Table exports run until completion or cancellation without a fixed
+statement timeout. The v10 manifest binds the source installation,
 epoch, schema, configuration digest, binary and six file digests. Backup
 checks the archive readers before publishing the directory. Each artifact
 is limited to 1 TiB and a single database row to 128 MiB. No cluster roles,
@@ -5148,10 +5151,18 @@ same restore command with `-resume`. The manifest, database identity and
 absolute target path must match. After an interruption during final
 installation, retry compares the installed tree with a fresh extraction.
 If they differ, preserve both for investigation and use a fresh pair.
-Never remove `phebs.restore_pending` or edit the installation marker.
-If the connection dropped during the final commit and retry reports a
-used target, check for a committed epoch and absence of the checkpoint
-before starting the restored pair.
+Never remove `phebs.restore_pending` or edit the installation marker or
+`.phebs-postgres-restore` receipt. If the final commit succeeded but
+the connection dropped, `-resume` reports `already restored` and exits
+without importing again. This requires a committed epoch, no pending
+checkpoint and a receipt matching the manifest, installation and path.
+Treat any other used-target error as a reason to stop and verify the pair.
+
+A killed process can leave private `.phebs-input-*` and `.phebs-restore-*`
+directories beside the target. Each retry creates fresh ones. After
+confirming no restore is running, remove only the abandoned staging
+directories from that attempt. Keep the installed target and original
+backup intact. These directories contain sensitive data.
 
 After success use a separate target server configuration with runtime
 credentials. Start `phebs serve -config target-server.yaml`, check

@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"testing"
 	"time"
@@ -27,7 +28,9 @@ func TestPostgresBackupSnapshot(t *testing.T) {
 	}
 	must(Migrate(ctx, cfg))
 	dir := t.TempDir()
-	db := openOwner(t, cfg, dir)
+	db, err := OpenServer(ctx, cfg, dir, "test")
+	must(err)
+	defer func() { must(db.Close(context.Background())) }()
 	idx := filepath.Join(dir, "index")
 	unlocked := func() {
 		t.Helper()
@@ -44,28 +47,9 @@ func TestPostgresBackupSnapshot(t *testing.T) {
 	must(db.UpsertRepo(ctx, store.Repo{Name: repo}))
 	must(db.SetRepoPermissions(ctx, repo, []string{"before"}))
 
-	readGrant := func(snapshot string) (string, error) {
-		tx, err := db.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
-		if err != nil {
-			return "", err
-		}
-		defer func() { _ = tx.Rollback(ctx) }()
-		if snapshot != "" {
-			if _, err := tx.Exec(ctx, "SET TRANSACTION SNAPSHOT $1", pgx.QueryExecModeSimpleProtocol, snapshot); err != nil {
-				return "", err
-			}
-		}
-		var grant string
-		err = tx.QueryRow(ctx, "SELECT identity FROM phebs.repo_permission WHERE repo=$1", repo).Scan(&grant)
-		return grant, err
-	}
-	var token string
-	must(db.WithBackupSnapshot(ctx, func(work context.Context, src BackupSource, snapshot string) error {
-		if !src.Valid() || src.Installation != db.owner.id || src.Epoch != db.owner.epoch {
-			t.Fatal("wrong backup identity")
-		}
-		token = snapshot
-		blocked, stop := context.WithTimeout(work, 100*time.Millisecond)
+	locked := func() {
+		t.Helper()
+		blocked, stop := context.WithTimeout(ctx, 150*time.Millisecond)
 		defer stop()
 		if release, err := focusedindex.AcquireMutationLock(blocked, idx); err == nil {
 			release()
@@ -73,57 +57,111 @@ func TestPostgresBackupSnapshot(t *testing.T) {
 		} else if blocked.Err() == nil {
 			t.Fatal(err)
 		}
-		// The only worker connection remains available for unrelated writes.
-		must(db.SetRepoPermissions(work, repo, []string{"after"}))
-		grant, err := readGrant(snapshot)
-		must(err)
+	}
+	export := func(work context.Context, validate func(ArchiveView, []store.ServiceRuntimeSelector) error, capture func([]store.ServiceRuntimeSelector) error) error {
+		t.Helper()
+		src, err := ExportArchive(work, cfg, dir, "test", io.Discard, validate, capture)
+		if err == nil && (!src.Valid() || src.Installation != db.owner.id || src.Epoch != db.owner.epoch) {
+			t.Fatal("wrong backup identity")
+		}
+		return err
+	}
+	const grantSQL = "SELECT identity FROM phebs.repo_permission WHERE repo=$1"
+	var conn *pgx.Conn
+	var copied bool
+	must(export(ctx, func(view ArchiveView, _ []store.ServiceRuntimeSelector) error {
+		conn = view.tx.Conn()
+		var statement, idle, isolation, readOnly string
+		must(view.tx.QueryRow(ctx, `SELECT current_setting('statement_timeout'),
+          current_setting('idle_in_transaction_session_timeout'),current_setting('transaction_isolation'),
+          current_setting('transaction_read_only')`).Scan(&statement, &idle, &isolation, &readOnly))
+		if statement != "0" || idle != "0" || isolation != "repeatable read" || readOnly != "on" {
+			t.Fatalf("unexpected export settings: %s %s %s %s", statement, idle, isolation, readOnly)
+		}
+		locked()
+		// The only worker slot stays available for unrelated writes.
+		must(db.SetRepoPermissions(ctx, repo, []string{"after"}))
+		var grant string
+		must(view.tx.QueryRow(ctx, grantSQL, repo).Scan(&grant))
 		if grant != "before" {
 			t.Fatal("snapshot saw a later grant")
 		}
+		// Keep the copy phase longer than this transaction's idle budget.
+		_, err := view.tx.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout = '50ms'")
+		return err
+	}, func(_ []store.ServiceRuntimeSelector) error {
+		if conn == nil || conn.PgConn().TxStatus() != 'I' {
+			t.Fatal("snapshot still open during file copy")
+		}
+		locked()
+		copied = true
+		var timeout string
+		must(conn.QueryRow(ctx, "SHOW statement_timeout").Scan(&timeout))
+		if timeout != "10s" {
+			t.Fatalf("session timeout after commit: %q", timeout)
+		}
 		return nil
 	}))
-	unlocked()
-	if _, err := readGrant(token); err == nil {
-		t.Fatal("snapshot still importable")
+	if !copied {
+		t.Fatal("missing file capture")
 	}
-	grant, err := readGrant("")
-	must(err)
+	unlocked()
+	var grant string
+	must(db.pool.QueryRow(ctx, grantSQL, repo).Scan(&grant))
 	if grant != "after" {
 		t.Fatal("live grant lost")
 	}
 
-	// An exhausted worker pool must not prevent opening or confirming
-	// the dedicated snapshot while holding the publication lock.
+	valid := func(ArchiveView, []store.ServiceRuntimeSelector) error { return nil }
+	copyFiles := func([]store.ServiceRuntimeSelector) error { return nil }
 	worker, err := db.pool.Acquire(ctx)
 	must(err)
 	short, stop := context.WithTimeout(ctx, 2*time.Second)
-	err = db.WithBackupSnapshot(short, func(context.Context, BackupSource, string) error { return nil })
+	err = export(short, valid, copyFiles)
 	stop()
 	worker.Release()
 	must(err)
 	unlocked()
 
-	sentinel := errors.New("copy interrupted")
-	err = db.WithBackupSnapshot(ctx, func(context.Context, BackupSource, string) error { return sentinel })
+	sentinel := errors.New("interrupted")
+	refuse := func([]store.ServiceRuntimeSelector) error {
+		t.Fatal("copy after failed export")
+		return nil
+	}
+	err = export(ctx, func(ArchiveView, []store.ServiceRuntimeSelector) error { return sentinel }, refuse)
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("validation failure: %v", err)
+	}
+	unlocked()
+	err = export(ctx, valid, func([]store.ServiceRuntimeSelector) error { return sentinel })
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("staging failure: %v", err)
 	}
 	unlocked()
 	aborted, abort := context.WithCancel(ctx)
 	defer abort()
-	err = db.WithBackupSnapshot(aborted, func(context.Context, BackupSource, string) error { abort(); return nil })
+	err = export(aborted, func(ArchiveView, []store.ServiceRuntimeSelector) error { abort(); return nil }, refuse)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled backup: %v", err)
 	}
 	unlocked()
 
-	err = db.WithBackupSnapshot(ctx, func(work context.Context, _ BackupSource, _ string) error {
-		db.owner.cancel()
-		<-work.Done()
-		return work.Err()
-	})
-	if !errors.Is(err, ErrOwnerLost) {
-		t.Fatalf("lost owner: %v", err)
+	adminConfig, err := poolConfig(cfg, migrator)
+	must(err)
+	admin, err := pgx.ConnectConfig(ctx, adminConfig.ConnConfig)
+	must(err)
+	defer closeSession(admin)
+	_, err = admin.Exec(ctx, "ALTER TABLE phebs.evidence_attempt ADD COLUMN drift text")
+	must(err)
+	if err := export(ctx, valid, refuse); !errors.Is(err, errArchive) {
+		t.Fatalf("projection drift on empty table: %v", err)
+	}
+	unlocked()
+	_, err = admin.Exec(ctx, "ALTER TABLE phebs.evidence_attempt DROP COLUMN drift")
+	must(err)
+	err = export(ctx, valid, func([]store.ServiceRuntimeSelector) error { return db.Close(ctx) })
+	if !errors.Is(err, ErrIdentity) {
+		t.Fatalf("lost owner during file copy: %v", err)
 	}
 	unlocked()
 }

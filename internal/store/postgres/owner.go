@@ -138,15 +138,19 @@ func claim(ctx context.Context, c *pgx.ConnConfig, dir string) (_ *ownership, er
 // Publish the database-generated UUID durably before committing the first
 // epoch. If commit was interrupted the same directory can retry safely.
 func bindDirectory(dir, id string, epoch int64) error {
-	path := filepath.Join(dir, identityFile)
+	return bindMarker(dir, identityFile, id, epoch == 0)
+}
+
+func bindMarker(dir, name, value string, create bool) error {
+	path := filepath.Join(dir, name)
 	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) && epoch == 0 {
+	if errors.Is(err, os.ErrNotExist) && create {
 		f, err := os.CreateTemp(dir, ".pg-identity-*")
 		if err != nil {
 			return err
 		}
 		defer func() { _ = os.Remove(f.Name()) }()
-		_, err = f.WriteString(id)
+		_, err = f.WriteString(value)
 		if err == nil {
 			err = f.Sync()
 		}
@@ -161,11 +165,11 @@ func bindDirectory(dir, id string, epoch int64) error {
 			return err
 		}
 	} else {
-		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(id)) {
+		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(value)) {
 			return ErrIdentity
 		}
 		data, err := os.ReadFile(path)
-		if err != nil || string(data) != id {
+		if err != nil || string(data) != value {
 			return ErrIdentity
 		}
 	}

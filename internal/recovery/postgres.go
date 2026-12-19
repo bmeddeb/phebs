@@ -23,14 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func capturePostgresFiles(ctx context.Context, dir, stage string, view postgres.ArchiveView) error {
-	selectors, err := view.ListServiceRuntimeSelectors(ctx)
-	if err != nil {
-		return err
-	}
-	if err := validateServiceRuntimeSelections(ctx, dir, view, selectors); err != nil {
-		return err
-	}
+func capturePostgresFiles(ctx context.Context, dir, stage string, selectors []store.ServiceRuntimeSelector) error {
 	var search []focusedindex.ArchiveSearchGeneration
 	var relationships []relationshippublication.ArchiveRelationshipGeneration
 	for _, sel := range selectors {
@@ -50,7 +43,7 @@ func capturePostgresFiles(ctx context.Context, dir, stage string, view postgres.
 	if _, err := observationpublication.CreateArchive(ctx, filepath.Join(dir, "observations"), filepath.Join(stage, ObservationPublicationName)); err != nil {
 		return err
 	}
-	_, err = relationshippublication.CreateArchiveWithSelections(ctx, dir, filepath.Join(stage, RelationshipPublicationName), relationships)
+	_, err := relationshippublication.CreateArchiveWithSelections(ctx, dir, filepath.Join(stage, RelationshipPublicationName), relationships)
 	return err
 }
 
@@ -106,11 +99,13 @@ func CreatePostgres(ctx context.Context, opts BackupOptions, cfg config.Storage)
 	if err != nil {
 		return zero, err
 	}
-	src, err := postgres.ExportArchive(ctx, cfg, dir, ConfigDigest(opts.Config), f, func(view postgres.ArchiveView) error {
+	src, err := postgres.ExportArchive(ctx, cfg, dir, ConfigDigest(opts.Config), f, func(view postgres.ArchiveView, selectors []store.ServiceRuntimeSelector) error {
+		return validateServiceRuntimeSelections(ctx, dir, view, selectors)
+	}, func(selectors []store.ServiceRuntimeSelector) error {
 		if err := f.Sync(); err != nil {
 			return err
 		}
-		return capturePostgresFiles(ctx, dir, stage, view)
+		return capturePostgresFiles(ctx, dir, stage, selectors)
 	})
 	if err = errors.Join(err, f.Close()); err != nil {
 		return zero, err

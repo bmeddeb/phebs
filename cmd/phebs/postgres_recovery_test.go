@@ -152,8 +152,8 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	uninterrupted := configured("phebs_restore")
 	cleanPath := configFile(uninterrupted)
 	requireACL(t, load(cleanPath, false))
-	if err := load(cleanPath, true); err == nil {
-		t.Fatal("resumed completed restore")
+	if err := load(cleanPath, true); !errors.Is(err, postgres.ErrAlreadyRestored) {
+		t.Fatalf("expected completed restore diagnostic: %v", err)
 	}
 	first, err := postgres.Open(ctx, uninterrupted.Storage, uninterrupted.Server.DataDir)
 	requireACL(t, err)
@@ -215,6 +215,9 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	err = os.Remove(extra)
 	requireACL(t, err)
 	requireACL(t, load(dest, true))
+	if err := load(dest, true); !errors.Is(err, postgres.ErrAlreadyRestored) {
+		t.Fatalf("completion after resume: %v", err)
+	}
 	requireACL(t, target.QueryRow(ctx, "SELECT count(*) FROM phebs.repo_permission").Scan(&grants))
 	if grants != 300 {
 		t.Fatal("grants lost on resume")
@@ -235,6 +238,9 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	fresh.Server.DataDir = t.TempDir()
 	if err := load(configFile(fresh), false); err == nil {
 		t.Fatal("accepted populated database")
+	}
+	if err := load(configFile(fresh), true); err == nil || errors.Is(err, postgres.ErrAlreadyRestored) {
+		t.Fatalf("matched wrong destination: %v", err)
 	}
 
 	db, err := postgres.Open(ctx, cfg.Storage, cfg.Server.DataDir)
