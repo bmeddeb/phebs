@@ -125,6 +125,32 @@ func typedNavigationFixtureFor(t *testing.T, endpoint string) typedNavigationFix
 	s, e := store.Open(ctx, endpoint, "root", "fixture", "navigation", "fixture")
 	check(e)
 	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	f := newNavigationFixture(t, s)
+	f.state = s
+	return f
+}
+
+type navigationFixtureStore interface {
+	store.Store
+	store.TypedExecutionStore
+	typedNavigationStore
+	InstallTypedProfile(context.Context, string, typedindex.Profile, string, int64) (store.TypedIndexIntent, error)
+	GetTypedSource(context.Context, string) (typedindex.Source, error)
+	EnqueueTypedIndex(context.Context, string, []byte) (store.TypedIndexStatus, error)
+	GetTypedIndexStatus(context.Context, string) (store.TypedIndexStatus, error)
+	CancelTypedIndex(context.Context, string, string) error
+	AcquireTypedIndexGrowth(context.Context, store.GenerationChunk, store.TypedIndexGrowthSpec) (store.TypedIndexGrowth, error)
+}
+
+func newNavigationFixture(t *testing.T, s navigationFixtureStore) typedNavigationFixture {
+	t.Helper()
+	ctx := t.Context()
+	check := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
 	root := t.TempDir()
 	check(os.Chmod(root, 0700))
 	t.Cleanup(func() {
@@ -154,7 +180,7 @@ func typedNavigationFixtureFor(t *testing.T, endpoint string) typedNavigationFix
 	check(s.SetRepoIndexed(ctx, repo, strings.Repeat("a", 40), time.Now()))
 	_, e = s.InstallTypedProfile(ctx, repo, profile, typedNavigationBytes(typedNavigationJSON(t, targets)), 0)
 	check(e)
-	return typedNavigationFixture{s, base, src, repo, profile, inv, raw, unit, targets, name}
+	return typedNavigationFixture{nil, base, src, repo, profile, inv, raw, unit, targets, name}
 }
 func (f typedNavigationFixture) publish(t *testing.T, key string) typedNavigationPublication {
 	t.Helper()
@@ -186,6 +212,10 @@ func (f typedNavigationFixture) publishQueued(t *testing.T, crossMember bool) ty
 // It does not change the sealed publication or run an indexer.
 func (f typedNavigationFixture) publishQueuedSteps(t *testing.T, crossMember bool, onStage func(string)) typedNavigationPublication {
 	t.Helper()
+	return f.publishWithStore(t, f.state, crossMember, onStage)
+}
+func (f typedNavigationFixture) publishWithStore(t *testing.T, db navigationFixtureStore, crossMember bool, onStage func(string)) typedNavigationPublication {
+	t.Helper()
 	ctx := t.Context()
 	check := func(e error) {
 		t.Helper()
@@ -193,34 +223,34 @@ func (f typedNavigationFixture) publishQueuedSteps(t *testing.T, crossMember boo
 			t.Fatal(e)
 		}
 	}
-	coordinator, e := f.state.ClaimJob(ctx, store.JobTypedIndex, "reader-fixture")
+	coordinator, e := db.ClaimJob(ctx, store.JobTypedIndex, "reader-fixture")
 	check(e)
 	if coordinator == nil {
 		t.Fatal("no coordinator")
 	}
-	check(f.state.SetJobStatus(ctx, *coordinator, store.StatusRunning, ""))
-	schedule, e := f.state.TypedIndexSchedule(ctx, f.repo)
+	check(db.SetJobStatus(ctx, *coordinator, store.StatusRunning, ""))
+	schedule, e := db.TypedIndexSchedule(ctx, f.repo)
 	check(e)
-	_, e = f.state.EnqueueGenerationSchedule(ctx, schedule)
+	_, e = db.EnqueueGenerationSchedule(ctx, schedule)
 	check(e)
-	check(f.state.SetJobStatus(ctx, *coordinator, store.StatusDone, ""))
+	check(db.SetJobStatus(ctx, *coordinator, store.StatusDone, ""))
 	if onStage != nil {
 		onStage("planning")
 	}
-	_, e = f.state.ExpandGenerationSchedule(ctx, f.repo, schedule.Stage, schedule.Generation)
+	_, e = db.ExpandGenerationSchedule(ctx, f.repo, schedule.Stage, schedule.Generation)
 	check(e)
-	chunk, e := f.state.ClaimGenerationChunk(ctx, store.GenerationResourceTypedIndex, "reader-fixture")
+	chunk, e := db.ClaimGenerationChunk(ctx, store.GenerationResourceTypedIndex, "reader-fixture")
 	check(e)
 	if chunk == nil {
 		t.Fatal("no chunk")
 	}
-	work, e := f.state.BeginTypedIndex(ctx, *chunk)
+	work, e := db.BeginTypedIndex(ctx, *chunk)
 	check(e)
 	observation, e := typedworkspace.ObserveCapacity(ctx, f.base)
 	check(e)
 	domain := store.TypedIndexGrowthDomain{Device: observation.Device, BaseInode: observation.Inode, BlockBytes: observation.BlockSize, TotalBytes: observation.TotalBytes, AvailableBytes: observation.AvailableBytes, TotalInodes: observation.TotalInodes, FreeInodes: observation.FreeInodes, FutureBytes: 1 << 20, FutureInodes: 128}
 	// Tiny local publication only: two explicit 1MiB promises, never native caps.
-	_, e = f.state.AcquireTypedIndexGrowth(ctx, *chunk, store.TypedIndexGrowthSpec{Workspace: domain, Host: domain})
+	_, e = db.AcquireTypedIndexGrowth(ctx, *chunk, store.TypedIndexGrowthSpec{Workspace: domain, Host: domain})
 	check(e)
 	id, e := typedworkspace.NewOwnerIdentity(work.Parent, chunk.Identity, chunk.LeaseToken)
 	check(e)
@@ -238,7 +268,7 @@ func (f typedNavigationFixture) publishQueuedSteps(t *testing.T, crossMember boo
 			c.PublicationPlanDigest = plan
 			c.PublicationRootDigest = root
 		}
-		check(f.state.SaveTypedIndexCustody(ctx, *chunk, before, c))
+		check(db.SaveTypedIndexCustody(ctx, *chunk, before, c))
 	}
 	save("", "", "")
 	before := owner.Digest()
@@ -248,7 +278,7 @@ func (f typedNavigationFixture) publishQueuedSteps(t *testing.T, crossMember boo
 	owner, e = typedworkspace.SaveOwnerInputs(ctx, f.base, id, before, f.inventoryRaw, inputs, gate)
 	check(e)
 	save(before, "", "")
-	check(f.state.AdvanceTypedIndex(ctx, *chunk, store.TypedPreflight))
+	check(db.AdvanceTypedIndex(ctx, *chunk, store.TypedPreflight))
 	body := []byte("😀x\nx\n")
 	definition := typedindex.PackagePlanDefinition{Schema: typedindex.PackagePlanSchema, ParentRequestDigest: work.Parent.Digest(), Targets: f.targets, Units: []typedindex.PlannedUnit{{ID: f.unit, Imports: []typedindex.PackageUnitID{}, Documents: []string{f.document}}}, Documents: []typedindex.PlannedDocument{{Path: f.document, Member: "one", Unit: f.unit, Bytes: int64(len(body)), Digest: typedNavigationBytes(body), Generated: true, ProvenanceDigest: typedNavigationHash("generator")}}}
 	generated := map[string][]byte{f.document: body}
@@ -264,7 +294,7 @@ func (f typedNavigationFixture) publishQueuedSteps(t *testing.T, crossMember boo
 	}
 	plan, e := typedindex.SealPackagePlan(ctx, work.Parent, definition)
 	check(e)
-	admission, e := f.state.SealTypedIndexPlan(ctx, *chunk, plan)
+	admission, e := db.SealTypedIndexPlan(ctx, *chunk, plan)
 	check(e)
 	work.Admission = admission
 	if onStage != nil {
@@ -288,7 +318,7 @@ func (f typedNavigationFixture) publishQueuedSteps(t *testing.T, crossMember boo
 	members = append(members, typedindex.MemberInput{Name: "one", SCIP: member})
 	bundle, e := typedindex.BuildBundle(ctx, admission, plan, []typedindex.UnitOutcome{{Unit: f.unit, State: typedindex.UnitComplete}}, members, generated)
 	check(e)
-	check(f.state.AdvanceTypedIndex(ctx, *chunk, store.TypedExecution))
+	check(db.AdvanceTypedIndex(ctx, *chunk, store.TypedExecution))
 	if onStage != nil {
 		onStage("validating")
 	}
@@ -298,18 +328,18 @@ func (f typedNavigationFixture) publishQueuedSteps(t *testing.T, crossMember boo
 	owner, e = typedworkspace.SaveOwnerPublication(ctx, f.base, id, before, work.Parent, admission, pub, gate)
 	check(e)
 	save(before, plan.Digest(), bundle.RootDigest())
-	check(f.state.AdvanceTypedIndex(ctx, *chunk, store.TypedValidation))
+	check(db.AdvanceTypedIndex(ctx, *chunk, store.TypedValidation))
 	if onStage != nil {
 		onStage("publishing")
 	}
-	replacement, e := f.state.ReadExpectedTypedIndexCurrent(ctx, *chunk)
+	replacement, e := db.ReadExpectedTypedIndexCurrent(ctx, *chunk)
 	check(e)
-	_, e = f.state.PublishTypedIndexReplacement(ctx, *chunk, replacement, bundle)
+	_, e = db.PublishTypedIndexReplacement(ctx, *chunk, replacement, bundle)
 	check(e)
-	check(f.state.CompleteGenerationChunk(ctx, *chunk))
-	release, e := f.state.InspectTypedIndexGrowthRelease(ctx, work.AttemptDigest)
+	check(db.CompleteGenerationChunk(ctx, *chunk))
+	release, e := db.InspectTypedIndexGrowthRelease(ctx, work.AttemptDigest)
 	check(e)
-	check(f.state.ReleaseTypedIndexGrowth(ctx, release)) // No native child ever existed in this fixture.
+	check(db.ReleaseTypedIndexGrowth(ctx, release)) // No native child ever existed in this fixture.
 	return typedNavigationPublication{owner, work.Parent, admission, bundle, f.document}
 }
 

@@ -84,6 +84,15 @@ UPDATE $rid SET typed_incarnation = typed_incarnation ?? $fresh,
 	return typedindex.Source{}, ErrConflict
 }
 
+// TypedSourceForRepo reconstructs a source from durable repository fields.
+// Both backends must use the same generation digest across restarts.
+func TypedSourceForRepo(repository, incarnation, commit string, epoch int64) (typedindex.Source, error) {
+	if !typedSourceHex(commit, 40) {
+		return typedindex.Source{}, ErrNotFound
+	}
+	return typedSource(typedSourceRecord{Name: repository, Incarnation: incarnation, Commit: commit, Epoch: epoch})
+}
+
 func typedSource(row typedSourceRecord) (typedindex.Source, error) {
 	if row.Deleting || reponame.Validate(row.Name) != nil || len(row.Name) > 512 || !typedSourceHex(row.Commit, 40) || !typedSourceHex(row.Incarnation, 32) || row.Epoch < 1 {
 		return typedindex.Source{}, typedindex.Invalid

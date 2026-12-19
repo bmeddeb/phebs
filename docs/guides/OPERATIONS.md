@@ -5087,10 +5087,10 @@ uses SurrealDB by default.
 
 ### PostgreSQL service catalog recovery
 
-Upgrade the disposable PostgreSQL fixture to schema 14 before opening
-it. Keep the selected catalog, state summary, relationship reference and
-relationship files together. The candidate can be newer than the serving
-selection. Resume an interrupted plan from its durable cursor. Replaying a
+Schema 14 introduced the service catalog. Keep the selected catalog,
+state summary, relationship reference and relationship files together.
+The candidate can be newer than the serving selection.
+Resume an interrupted plan from its durable cursor. Replaying a
 committed prefix is safe.
 
 After the last retry fails, later chunks are canceled. Begin the same
@@ -5106,6 +5106,33 @@ discards service state newer than the selected revision and clears
 unfinished plans. Rebuild unselected state from the candidate. The
 [service recovery tests](../../PLAN.md#phebs-90-service-catalogs-and-activation)
 exercise this sequence with `make ci-postgres`.
+
+### PostgreSQL typed indexing intent
+
+Run `make ci-postgres` to exercise the offline upgrade to schema 17
+on a disposable database. The [typed indexing tests](../../PLAN.md#phebs-91-typed-indexing-intent)
+reopen the saved profile and reject installs against a superseded source
+or profile epoch. A restored profile still needs operator revalidation.
+Deleting a repository removes its profile. Recreating the repository
+requires a fresh install.
+
+An identical planning request reuses the pending job. After cancellation,
+submit a new request key. A replacement worker must claim a fresh lease
+before recording preflight. Earlier requests and attempts still count
+toward the limits of 64 requests per repository and 64 attempts per
+request, even after repository recreation.
+
+The Linux fixture seals a plan and publishes a local index. It compares
+definition, references, hover and unavailable results across PostgreSQL
+and SurrealKV after restart. A changed source or profile prevents late
+publication. Missing or mismatched workspace files block navigation.
+The executor tests substitute the native runner. They exercise real
+database transactions, workspace custody, startup checks and settlement.
+Keep the workspace with its database. A held growth reservation survives
+cancellation and requires verified cleanup before release.
+
+PostgreSQL server selection and automatic collection remain disabled.
+The default server backend is unchanged.
 
 ### Generation scheduler boundary
 

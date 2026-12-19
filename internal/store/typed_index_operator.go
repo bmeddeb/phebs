@@ -89,7 +89,7 @@ func (s *Surreal) ReadTypedIndexOperator(ctx context.Context, repository string)
 		}
 		// The coordinator finishes before the single generation worker claims.
 		// Read the desired root's exact schedule, never the current stage pointer.
-		spec := typedIndexScheduleSpec(repository, request.Root)
+		spec := TypedIndexScheduleSpec(repository, request.Root)
 		digest := generationScheduleDigest(spec)
 		if e := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); e != nil {
 			return out, e

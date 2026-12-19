@@ -55,7 +55,10 @@ type typedIndexPlan struct {
 	Digest    string `json:"digest"`
 	Successor string `json:"successor"`
 }
-type typedIndexAttempt struct {
+type typedIndexAttempt = TypedIndexAttemptRecord
+
+// TypedIndexAttemptRecord is the bounded durable state of one execution lease.
+type TypedIndexAttemptRecord struct {
 	ChunkIdentity string                     `json:"chunk_identity"`
 	Root          string                     `json:"root"`
 	Request       string                     `json:"request"`
@@ -246,15 +249,27 @@ func (s *Surreal) readTypedAuthority(ctx context.Context, repository string) (ty
 	if raw == "" {
 		return a, nil
 	}
-	if typedDecode(raw, maxTypedIntentBytes, &a.intent) != nil || a.intent.Repository != repository || a.intent.ProfileEpoch < 1 || (a.intent.Desired != "" && !validSHA256(a.intent.Desired)) || !validSHA256(a.intent.UniverseDigest) {
-		return typedAuthority{}, typedindex.Invalid
-	}
-	a.profile, err = typedindex.DecodeProfile(ctx, []byte(a.intent.ProfileJSON))
-	if err != nil || a.profile.Digest() != a.intent.ProfileDigest {
-		return typedAuthority{}, typedindex.Invalid
+	a.intent, a.profile, err = DecodeTypedIndexIntent(ctx, repository, raw)
+	if err != nil {
+		return typedAuthority{}, err
 	}
 	return a, nil
 }
+
+// DecodeTypedIndexIntent validates the bounded canonical record and binds it
+// to the requested repository and the digest of the embedded profile.
+func DecodeTypedIndexIntent(ctx context.Context, repository, raw string) (TypedIndexIntent, typedindex.Profile, error) {
+	var intent TypedIndexIntent
+	if typedDecode(raw, maxTypedIntentBytes, &intent) != nil || intent.Repository != repository || intent.ProfileEpoch < 1 || (intent.Desired != "" && !validSHA256(intent.Desired)) || !validSHA256(intent.UniverseDigest) {
+		return TypedIndexIntent{}, typedindex.Profile{}, typedindex.Invalid
+	}
+	profile, err := typedindex.DecodeProfile(ctx, []byte(intent.ProfileJSON))
+	if err != nil || profile.Digest() != intent.ProfileDigest {
+		return TypedIndexIntent{}, typedindex.Profile{}, typedindex.Invalid
+	}
+	return intent, profile, nil
+}
+
 func (a typedAuthority) variables() map[string]any {
 	return map[string]any{"repo": repoID(a.source.Name), "repository": a.source.Name, "incarnation": a.source.Incarnation, "source_epoch": a.source.Epoch, "commit": a.source.Commit, "intent": typedID("typed_index_intent", a.source.Name), "intent_before": a.intentRaw}
 }
@@ -298,9 +313,25 @@ func (s *Surreal) InstallTypedProfileExpectedSource(ctx context.Context, source 
 	return s.installTypedProfile(ctx, source.Repository, profile, universe, expectedEpoch, &source)
 }
 
+// EncodeTypedProfileInstall builds the next intent, clearing prior desire,
+// cancellation and restore state. Callers must fence the source and epoch.
+func EncodeTypedProfileInstall(repository string, profile typedindex.Profile, universe string, expectedEpoch int64) (TypedIndexIntent, string, error) {
+	if reponame.Validate(repository) != nil || len(repository) > 512 || profile.Digest() == "" || !validSHA256(universe) || expectedEpoch < 0 || expectedEpoch == math.MaxInt64 {
+		return TypedIndexIntent{}, "", typedindex.Invalid
+	}
+	profileRaw, err := typedEncode(profile.Definition(), typedindex.MaxProfileBytes)
+	if err != nil {
+		return TypedIndexIntent{}, "", err
+	}
+	next := TypedIndexIntent{Repository: repository, ProfileJSON: profileRaw, ProfileEpoch: expectedEpoch + 1, ProfileDigest: profile.Digest(), UniverseDigest: universe}
+	body, err := typedEncode(next, maxTypedIntentBytes)
+	return next, body, err
+}
+
 func (s *Surreal) installTypedProfile(ctx context.Context, repository string, profile typedindex.Profile, universe string, expectedEpoch int64, expectedSource *typedindex.Source) (TypedIndexIntent, error) {
-	if profile.Digest() == "" || !validSHA256(universe) || expectedEpoch < 0 || expectedEpoch == math.MaxInt64 {
-		return TypedIndexIntent{}, typedindex.Invalid
+	next, body, err := EncodeTypedProfileInstall(repository, profile, universe, expectedEpoch)
+	if err != nil {
+		return TypedIndexIntent{}, err
 	}
 	a, err := s.typedAuthority(ctx, repository)
 	if err != nil {
@@ -317,15 +348,6 @@ func (s *Surreal) installTypedProfile(ctx context.Context, repository string, pr
 	}
 	if a.intent.ProfileEpoch != expectedEpoch {
 		return TypedIndexIntent{}, typedindex.Stale
-	}
-	profileRaw, err := typedEncode(profile.Definition(), typedindex.MaxProfileBytes)
-	if err != nil {
-		return TypedIndexIntent{}, err
-	}
-	next := TypedIndexIntent{Repository: repository, ProfileJSON: profileRaw, ProfileEpoch: expectedEpoch + 1, ProfileDigest: profile.Digest(), UniverseDigest: universe}
-	body, err := typedEncode(next, maxTypedIntentBytes)
-	if err != nil {
-		return next, err
 	}
 	vars := a.variables()
 	vars["body"] = body
@@ -347,14 +369,11 @@ func (s *Surreal) EnqueueTypedIndex(ctx context.Context, repository string, raw 
 	if err != nil {
 		return TypedIndexStatus{}, err
 	}
-	admission, err := a.admit(ctx, string(raw), typedIndexPlan{}, "")
+	source, err := typedSource(a.source)
 	if err != nil {
 		return TypedIndexStatus{}, err
 	}
-	if admission.Request().Action != typedindex.Plan {
-		return TypedIndexStatus{}, typedindex.Invalid
-	}
-	canonical, err := typedEncode(admission.Request(), typedindex.MaxRequestBytes)
+	admission, canonical, err := a.intent.AdmitPlanningRequest(ctx, source, a.profile, raw)
 	if err != nil {
 		return TypedIndexStatus{}, err
 	}
@@ -389,10 +408,7 @@ func (s *Surreal) EnqueueTypedIndex(ctx context.Context, repository string, raw 
 	if err != nil {
 		return TypedIndexStatus{}, typedError(ctx, err)
 	}
-	next := a.intent
-	next.Desired = digest
-	next.Canceled = false
-	intentBody, err := typedEncode(next, maxTypedIntentBytes)
+	intentBody, err := a.intent.EncodeDesired(digest)
 	if err != nil {
 		return TypedIndexStatus{}, err
 	}
@@ -474,7 +490,7 @@ func (s *Surreal) typedSchedule(ctx context.Context, repository string) (typedAu
 	if err := s.typedLiveRoot(ctx, repository, request.Root); err != nil {
 		return typedAuthority{}, GenerationScheduleSpec{}, err
 	}
-	return a, typedIndexScheduleSpec(repository, request.Root), nil
+	return a, TypedIndexScheduleSpec(repository, request.Root), nil
 }
 
 type typedExecution struct {
@@ -489,7 +505,8 @@ type typedExecution struct {
 	vars          map[string]any
 }
 
-func typedIndexScheduleSpec(repository, root string) GenerationScheduleSpec {
+// TypedIndexScheduleSpec fixes the scheduler policy for one planning root.
+func TypedIndexScheduleSpec(repository, root string) GenerationScheduleSpec {
 	return GenerationScheduleSpec{Repository: repository, Stage: TypedIndexScheduleStage, Generation: root, ResourceClass: GenerationResourceTypedIndex, TotalItems: 1, ChunkItems: 1, MaxAttempts: 3, RepositoryTokens: 1}
 }
 
@@ -542,7 +559,7 @@ func (s *Surreal) typedExecution(ctx context.Context, chunk GenerationChunk, req
 	}
 	x.work.RootDigest = chunk.Generation
 	x.work.PlanDigest = x.plan.Digest
-	x.work.AttemptDigest = typedDigest([]byte(chunk.Identity + "\x00" + chunk.LeaseToken))
+	x.work.AttemptDigest = TypedAttemptDigest(chunk)
 	x.vars["chunk"] = generationChunkRecordID(chunk)
 	x.vars["lease_scope"] = generationLeaseScope(chunk)
 	x.vars["lease"] = chunk.LeaseToken
@@ -606,7 +623,7 @@ func (s *Surreal) BeginTypedIndex(ctx context.Context, chunk GenerationChunk) (T
 		}
 		return x.work, nil
 	}
-	x.attempt = typedIndexAttempt{ChunkIdentity: chunk.Identity, Root: chunk.Generation, Request: x.authority.intent.Desired, Lease: GenerationLeaseTokenDigest(chunk.LeaseToken), Stage: TypedPreflight, States: [5]string{"running", "pending", "pending", "pending", "pending"}}
+	x.attempt = NewTypedPreflight(chunk, x.authority.intent.Desired)
 	body, _ := typedEncode(x.attempt, maxTypedControlBytes)
 	stateBody, _ := typedEncode(x.work.AttemptDigest, maxTypedControlBytes)
 	x.vars["body"] = body
@@ -687,21 +704,29 @@ func (s *Surreal) AdvanceTypedIndex(ctx context.Context, chunk GenerationChunk, 
 	if err != nil {
 		return err
 	}
+	next, err := x.attempt.Advanced(x.work, expected)
+	if err != nil {
+		return err
+	}
+	return s.typedSaveAttempt(ctx, x, next, "", 0)
+}
+
+func (a TypedIndexAttemptRecord) Advanced(work TypedIndexWork, expected TypedIndexStage) (TypedIndexAttemptRecord, error) {
 	index := typedStageIndex(expected)
-	if x.attempt.Stage != expected || index < 0 || index == 1 || index >= 4 {
-		return typedindex.Stale
+	if a.Stage != expected || index < 0 || index == 1 || index >= 4 {
+		return a, typedindex.Stale
 	}
-	if index >= 2 && x.work.Admission.Request().Action != typedindex.Execute {
-		return typedindex.Invalid
+	if index >= 2 && work.Admission.Request().Action != typedindex.Execute {
+		return a, typedindex.Invalid
 	}
-	if expected == TypedPreflight && (x.attempt.Custody == nil || x.attempt.Custody.Revision != 2) || expected == TypedValidation && (x.attempt.Custody == nil || x.attempt.Custody.Revision != 3) {
-		return typedindex.Unprepared
+	if expected == TypedPreflight && (a.Custody == nil || a.Custody.Revision != 2) || expected == TypedValidation && (a.Custody == nil || a.Custody.Revision != 3) {
+		return a, typedindex.Unprepared
 	}
-	next := x.attempt
+	next := a
 	next.States[index] = "complete"
 	next.States[index+1] = "running"
 	next.Stage = typedStages[index+1]
-	return s.typedSaveAttempt(ctx, x, next, "", 0)
+	return next, nil
 }
 func (s *Surreal) SealTypedIndexPlan(ctx context.Context, chunk GenerationChunk, plan typedindex.PackagePlan) (typedindex.Admission, error) {
 	x, err := s.typedExecution(ctx, chunk, true)
@@ -819,29 +844,35 @@ func (s *Surreal) FailTypedIndex(ctx context.Context, chunk GenerationChunk, rea
 	if err != nil {
 		return err
 	}
-	index := typedStageIndex(x.attempt.Stage)
-	if index < 0 {
-		return typedindex.Stale
+	next, err := x.attempt.Failed(reason)
+	if err != nil {
+		return err
 	}
-	next := x.attempt
-	next.Reason = reason
-	next.States[index] = "failed"
 	return s.typedSaveAttempt(ctx, x, next, "", 0)
 }
+
+// CancelDesired encodes an idempotent cancellation of the exact desired request.
+// An empty body indicates the matching request was already canceled.
+func (intent TypedIndexIntent) CancelDesired(expected string) (string, error) {
+	if intent.Desired != expected || expected == "" {
+		return "", typedindex.Stale
+	}
+	if intent.Canceled {
+		return "", nil
+	}
+	intent.Canceled = true
+	return typedEncode(intent, maxTypedIntentBytes)
+}
+
 func (s *Surreal) CancelTypedIndex(ctx context.Context, repository, expected string) error {
 	a, err := s.typedAuthority(ctx, repository)
 	if err != nil {
 		return err
 	}
-	if a.intent.Desired != expected || expected == "" {
-		return typedindex.Stale
+	body, err := a.intent.CancelDesired(expected)
+	if err != nil || body == "" {
+		return err
 	}
-	if a.intent.Canceled {
-		return nil
-	}
-	next := a.intent
-	next.Canceled = true
-	body, _ := typedEncode(next, maxTypedIntentBytes)
 	vars := a.variables()
 	vars["body"] = body
 	return s.typedWrite(ctx, typedSourceFenceSQL+typedIntentFenceSQL+`UPDATE $intent SET body=$body RETURN NONE;`, vars, 1)

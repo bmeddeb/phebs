@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 
 	"github.com/bmeddeb/phebs/internal/readaccounting"
 	"github.com/bmeddeb/phebs/internal/typedindex"
@@ -46,7 +47,6 @@ func (s *Surreal) inspectTypedIndexDisposition(ctx context.Context, chunk Genera
 	if err != nil {
 		return out, err
 	}
-	out = TypedIndexDisposition{parent: x.work.Parent, state: TypedIndexFresh, attempt: x.work.AttemptDigest, repository: chunk.Repository, valid: true}
 	x.vars["after"] = ""
 	x.vars["attempt_limit"] = 65
 	if err = readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
@@ -57,36 +57,9 @@ func (s *Surreal) inspectTypedIndexDisposition(ctx context.Context, chunk Genera
 		return TypedIndexDisposition{}, typedError(ctx, err)
 	}
 	out.rows = firstDomainRows(r)
-	if len(out.rows) > 64 {
-		return TypedIndexDisposition{}, typedindex.Capacity
-	}
-	checked, interrupted := 0, false
-	for _, row := range out.rows {
-		if err = validateTypedCensusControl(ctx, TypedIndexAttempts, row); err != nil {
-			return TypedIndexDisposition{}, err
-		}
-		var a typedIndexAttempt
-		if typedDecode(row.Body, maxTypedControlBytes, &a) != nil || row.Repository != chunk.Repository || row.Root != chunk.Generation || a.Request != chunk.Generation && a.Request != x.plan.Successor {
-			return TypedIndexDisposition{}, typedindex.Invalid
-		}
-		if !typedCheckRelation(a, x.work.Parent.Request(), x.plan.Digest) {
-			return TypedIndexDisposition{}, typedindex.Invalid
-		}
-		if a.Stage == TypedChecked {
-			if a.Request != x.work.Admission.Digest() {
-				return TypedIndexDisposition{}, typedindex.Invalid
-			}
-			checked++
-		} else if a.Stage != TypedPreflight {
-			interrupted = true
-			out.state = TypedIndexInterrupted
-		}
-	}
-	if checked > 1 || checked == 1 && interrupted {
-		return TypedIndexDisposition{}, typedindex.Invalid
-	}
-	if checked == 1 {
-		out.state = TypedIndexAlreadyChecked
+	out, err = ObserveTypedHistory(ctx, chunk, x.work, out.rows)
+	if err != nil {
+		return TypedIndexDisposition{}, err
 	}
 	out.current, err = s.typedRelationPoint(ctx, TypedIndexCurrents, chunk.Repository)
 	if err != nil {
@@ -183,4 +156,66 @@ func (s *Surreal) AcquireFreshTypedIndexGrowth(ctx context.Context, chunk Genera
 		return TypedIndexGrowth{}, typedindex.Unprepared
 	}
 	return s.acquireTypedIndexGrowth(ctx, chunk, spec, &d)
+}
+
+// ObserveTypedHistory classifies a bounded, ordered snapshot under the lease.
+func ObserveTypedHistory(ctx context.Context, chunk GenerationChunk, work TypedIndexWork, rows []TypedIndexControl) (TypedIndexDisposition, error) {
+	out := TypedIndexDisposition{parent: work.Parent, state: TypedIndexFresh, attempt: TypedAttemptDigest(chunk), repository: chunk.Repository, valid: true, rows: rows}
+	if len(out.rows) > 64 {
+		return TypedIndexDisposition{}, typedindex.Capacity
+	}
+	checked, interrupted := 0, false
+	for _, row := range out.rows {
+		if err := validateTypedCensusControl(ctx, TypedIndexAttempts, row); err != nil {
+			return TypedIndexDisposition{}, err
+		}
+		var a typedIndexAttempt
+		if typedDecode(row.Body, maxTypedControlBytes, &a) != nil || row.Repository != chunk.Repository || row.Root != chunk.Generation || a.Request != chunk.Generation && a.Request != work.Admission.Digest() {
+			return TypedIndexDisposition{}, typedindex.Invalid
+		}
+		if !typedCheckRelation(a, work.Parent.Request(), work.PlanDigest) {
+			return TypedIndexDisposition{}, typedindex.Invalid
+		}
+		if a.Stage == TypedChecked {
+			if a.Request != work.Admission.Digest() {
+				return TypedIndexDisposition{}, typedindex.Invalid
+			}
+			checked++
+		} else if a.Stage != TypedPreflight {
+			interrupted = true
+			out.state = TypedIndexInterrupted
+		}
+	}
+	if checked > 1 || checked == 1 && interrupted {
+		return TypedIndexDisposition{}, typedindex.Invalid
+	}
+	if checked == 1 {
+		out.state = TypedIndexAlreadyChecked
+	}
+
+	return out, nil
+}
+
+// WithCurrent accepts a previously verified current/owner pair.
+func (d TypedIndexDisposition) WithCurrent(r TypedIndexReplacement, work TypedIndexWork) (TypedIndexDisposition, error) {
+	if !r.valid || r.attempt != d.attempt || r.repository != d.repository {
+		return TypedIndexDisposition{}, typedindex.Stale
+	}
+	d.current = r.current
+	if len(r.owner) > 0 && r.owner[0].Root == work.RootDigest {
+		if r.pointer.Binding.RequestDigest != work.Admission.Digest() {
+			return TypedIndexDisposition{}, typedindex.Invalid
+		}
+		for _, row := range d.rows {
+			if row.ID == r.owner[0].ID && row.Body == r.owner[0].Body {
+				d.state = TypedIndexAlreadyPublished
+				return d, nil
+			}
+		}
+		return TypedIndexDisposition{}, typedindex.Invalid
+	}
+	return d, nil
+}
+func (d TypedIndexDisposition) MatchesFresh(other TypedIndexDisposition) bool {
+	return d.valid && other.valid && d.state == TypedIndexFresh && other.state == TypedIndexFresh && d.attempt == other.attempt && d.repository == other.repository && d.parent.Digest() == other.parent.Digest() && slices.Equal(d.rows, other.rows) && slices.Equal(d.current, other.current)
 }

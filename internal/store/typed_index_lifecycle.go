@@ -162,6 +162,13 @@ func (s *Surreal) scanTypedIndexControls(ctx context.Context, kind TypedIndexCon
 		return TypedIndexControlPage{}, typedError(ctx, err)
 	}
 	rows := firstDomainRows(results)
+	return ValidateTypedControlPage(ctx, kind, root, after, limit, rows)
+}
+
+func ValidateTypedControlPage(ctx context.Context, kind TypedIndexControlKind, root, after string, limit int, rows []TypedIndexControl) (TypedIndexControlPage, error) {
+	if !typedControlKind(kind) || limit < 1 || limit > MaxTypedIndexLifecycleRows || after != "" && !typedControlKey(kind, after) {
+		return TypedIndexControlPage{}, typedindex.Invalid
+	}
 	if len(rows) > limit+1 {
 		return TypedIndexControlPage{}, typedindex.Invalid
 	}
