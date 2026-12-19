@@ -195,23 +195,73 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := db.pool.Config()
-	config.ConnConfig.Tracer = loseGrantOwner{db.owner.cancel}
-	pool, err := pgxpool.NewWithConfig(ctx, config)
-	if err != nil {
-		t.Fatal(err)
+	hook := func(onRows func()) {
+		t.Helper()
+		config := db.pool.Config()
+		config.ConnConfig.Tracer = loseGrantOwner{onRows}
+		pool, err := pgxpool.NewWithConfig(ctx, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.pool.Close()
+		db.pool = pool
 	}
-	db.pool.Close()
-	db.pool = pool
+	hook(db.owner.cancel)
 	if names, err := db.ListPermittedRepos(admitted, narrow); !errors.Is(err, ErrOwnerLost) || names != nil {
 		t.Fatalf("grant read after owner loss = %v, %v", names, err)
 	}
 	if _, err := db.AuthStats(admitted); !errors.Is(err, ErrOwnerLost) {
 		t.Fatalf("authentication after owner loss: %v", err)
 	}
+	if err := db.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db = openOwner(t, cfg, dir)
+	admitted, err = db.Admit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Disconnect the real owner after receiving the matching row. The
+	// idle watcher need not have noticed yet. A successor can acquire the
+	// advisory lock and advance the epoch while the old pool is still open.
+	control, err := pgx.ConnectConfig(ctx, db.pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeSession(control)
+	var next *Store
+	hook(func() {
+		var stopped bool
+		err := control.QueryRow(ctx, `SELECT pg_terminate_backend(pid,5000) FROM pg_locks
+ WHERE locktype='advisory' AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+ AND classid=0 AND objid=$1 AND objsubid=1`, ownershipLock).Scan(&stopped)
+		if err != nil || !stopped {
+			t.Fatalf("disconnect owner: %v", err)
+		}
+		successor := t.TempDir()
+		if err := bindDirectory(successor, db.owner.id, 0); err != nil {
+			t.Fatal(err)
+		}
+		next = openOwner(t, cfg, successor)
+	})
+	names, err := db.ListPermittedRepos(admitted, narrow)
+	if next == nil || next.owner.epoch != db.owner.epoch+1 {
+		t.Fatal("missing successor")
+	}
+	if !errors.Is(err, ErrOwnerLost) || names != nil {
+		t.Fatalf("replaced owner returned grants: %v, %v", names, err)
+	}
+	if err := db.DeleteRepoPermissions(admitted, repo); !errors.Is(err, ErrOwnerLost) {
+		t.Fatalf("obsolete grant write: %v", err)
+	}
+	names, err = next.ListPermittedRepos(ctx, narrow)
+	if err != nil || !slices.Equal(names, []string{repo}) {
+		t.Fatalf("successor grants: %v, %v", names, err)
+	}
 }
 
-type loseGrantOwner struct{ cancel context.CancelFunc }
+type loseGrantOwner struct{ afterRows func() }
 type grantQuery struct{}
 
 func (loseGrantOwner) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
@@ -220,6 +270,6 @@ func (loseGrantOwner) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx
 
 func (tr loseGrantOwner) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
 	if ctx.Value(grantQuery{}) == true && data.Err == nil && data.CommandTag.RowsAffected() == 1 {
-		tr.cancel()
+		tr.afterRows()
 	}
 }

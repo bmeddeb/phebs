@@ -192,26 +192,45 @@ func closeSession(conn *pgx.Conn) {
 func (o *ownership) watch(conn *pgx.Conn) {
 	defer close(o.stopped)
 	defer closeSession(conn)
+	o.monitor(conn.Ping)
+}
+
+// Only callers already waiting before the ping starts may share its result.
+// Bound the drain so a continuous queue cannot postpone the ping.
+const ownerBatchLimit = 64
+
+func (o *ownership) monitor(ping func(context.Context) error) {
 	defer o.cancel()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		var ack chan struct{}
+		var batch [ownerBatchLimit]chan struct{}
+		n := 0
 		select {
 		case <-o.ctx.Done():
 			return
-		case ack = <-o.checks:
+		case batch[0] = <-o.checks:
+			n = 1
+		drain:
+			for n < len(batch) {
+				select {
+				case batch[n] = <-o.checks:
+					n++
+				default:
+					break drain
+				}
+			}
 		case <-ticker.C:
 		}
 		ctx, cancel := context.WithTimeout(o.ctx, 2*time.Second)
-		started := observePing(ack == nil)
-		err := conn.Ping(ctx)
+		started := observePing(n == 0)
+		err := ping(ctx)
 		finishPing(started)
 		cancel()
 		if err != nil {
 			return
 		}
-		if ack != nil {
+		for _, ack := range batch[:n] {
 			close(ack)
 		}
 	}
@@ -235,7 +254,11 @@ func (s *Store) Ready(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-ack:
-		return nil
+		// Cancellation can race the acknowledgment of a shared ping.
+		if s.owner.ctx.Err() != nil {
+			return ErrOwnerLost
+		}
+		return ctx.Err()
 	}
 }
 

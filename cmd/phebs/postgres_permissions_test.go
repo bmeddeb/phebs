@@ -341,7 +341,7 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 			if isPostgres {
 				browser, _, _ := loginWithKey(t, server.URL, "admin@example.com")
 				measureAdmission(t, baseline.URL, server.URL, alice, browser)
-				measureOwnerWork(t, pg)
+				measureOwnerWork(t, pg, alice, browser)
 			}
 			// Hold the publication marker across authenticated requests on both
 			// backends. Only a reader who can see this repo should have to retry.

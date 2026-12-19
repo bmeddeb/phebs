@@ -23288,3 +23288,48 @@ in again took nine. These counts describe a serial baseline. A future
 comparison must also measure callers waiting concurrently and retain
 the transaction epoch fence, cancellation, owner-loss detection and
 next-request revocation.
+
+- **2026-12-19 — Share fresh pings across queued callers.** The sole
+  owner goroutine takes at most 64 waiting checks without sleeping,
+  then starts one ping for that group. Later callers need a new ping.
+  There is no result cache, timer for gathering requests, extra connection
+  or new goroutine. Each waiter can cancel independently. Failure ends
+  admission for the entire store. Keep the idle probe, the one-use auth
+  admission check, both write checks and the shared epoch lock through
+  commit. Sequential checks still require separate round trips.
+- **2026-12-19 — Validate grants after collection.** A real disconnect
+  followed by takeover between reading a matching row and returning it
+  exposed a stale grant on main. Check local ownership before reading
+  and move the existing dedicated-session ping after row collection,
+  under the same operation deadline. The old pool may still be healthy.
+  Drop all results on failure. Authorization remains uncached. A change
+  to grants takes effect on the next cookie, key or MCP request.
+
+Dave, Linux amd64 and PostgreSQL 18.7 over a local socket with four pool
+connections. Same integration fixture, first with production files from
+`f2d6c251` via Go overlay, then with the changes above. Each column pair
+shows before → after. Each run timed 15 groups of one or eight simultaneous
+callers without the race detector. Counts are totals across all 15 groups.
+An unpaired count was identical in both runs. Median time in microseconds
+runs from releasing the group to completion of its last caller.
+
+| Workload | Serial pgx | Serial pings | Serial µs | Eight pgx | Eight pings | Eight µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Session read | 60 | 45 | 261 → 219 | 483 | 360 → 199 | 667 → 559 |
+| Session renewal | 120 | 75 | 410 → 445 | 960 | 600 → 342 | 1,250 → 1,093 |
+| Cookie, list repos | 135 | 90 | 747 → 726 | 1,080 | 720 → 540 | 2,283 → 2,115 |
+| Named key, list repos | 75 | 60 | 469 → 433 | 600 | 480 → 358 | 1,168 → 1,131 |
+| Admin, list repos | 120 | 75 | 662 → 646 | 960 | 600 → 475 | 2,076 → 1,978 |
+| Empty claim | 60 | 15 | 151 → 160 | 480 | 120 → 29 | 511 → 485 |
+| Claim | 60 | 30 | 277 → 278 | 480 | 240 → 140 | 1,083 → 1,042 |
+| Heartbeat | 60 | 30 | 239 → 248 | 480 | 240 → 140 | 868 → 867 |
+| Settlement | 60 | 30 | 231 → 224 | 480 | 240 → 133 | 714 → 727 |
+
+The session rows use independent fixture tokens and include grants.
+Repository listings use authenticated HTTP with existing credentials.
+The first concurrent session group includes pool expansion. Idle probe
+counts were zero in every timed interval. With eight callers, renewal
+used 43% fewer pings and the median group finished 13% sooner. A single
+renewal still took five pings. Some medians rose, including serial
+renewal and concurrent settlement. These local timings depend on scheduling
+and carry no latency or remote capacity guarantee.

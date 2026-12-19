@@ -5193,7 +5193,11 @@ prefer a private PostgreSQL socket or verify the entire workload on a
 nearby server with certificate verification. Budget the pool plus the
 dedicated owner session. Owner checks and sequential statements add
 round trips even for an idle claim or an unchanged sync. A larger pool
-cannot shorten that serial path.
+cannot shorten that serial path. Up to 64 callers already waiting for
+an ownership check can share a fresh ping. A caller arriving during a
+ping waits for a later one. Grant reads verify ownership after collecting
+the result and discard it if ownership is lost. A permission change takes
+effect on the next request with the same credentials.
 
 Keep application and database clocks synchronized. Ordinary job deadlines
 and lease ages use the application clock. Generation retries use absolute

@@ -3,9 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,90 +17,153 @@ import (
 	"github.com/bmeddeb/phebs/internal/store/postgres"
 )
 
-// The integration counters are process-wide. Keep this fixture serial and
-// separate idle owner probes from checks requested by the operation.
-func measureOwnerWork(t *testing.T, db *postgres.Store) {
+// Integration counters are process-wide. Keep waves separate and report the
+// wall time to complete the entire wave, including the slowest caller.
+func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, admin *http.Client) {
 	t.Helper()
 	ctx := t.Context()
 	const samples = 15
-	type sample struct {
-		sql, owner, idle uint64
-		elapsed          time.Duration
-	}
-	results := make(map[string][]sample)
-	measure := func(name string, run func()) {
-		t.Helper()
-		q, p, i := postgres.IntegrationChecks()
-		start := time.Now()
-		run()
-		elapsed := time.Since(start)
-		a, b, c := postgres.IntegrationChecks()
-		results[name] = append(results[name], sample{a - q, b - p, c - i, elapsed})
-	}
-
-	// Model just the store operations for an existing non-admin session.
-	// Keep reauthentication and the endpoint's repository list out of this
-	// estimate. The full HTTP measurements exercise real cookies and keys.
 	user, err := db.GetUserByEmail(ctx, "alice@example.com")
 	requireACL(t, err)
-	const token = "owner-measurement"
-	requireACL(t, db.CommitAuthSession(ctx, token, []byte(user.ID), time.Now().Add(time.Hour)))
-	session := func(renew bool) {
-		t.Helper()
-		admitted, err := db.Admit(ctx)
-		requireACL(t, err)
-		data, found, err := db.FindAuthSession(admitted, token, time.Now())
-		requireACL(t, err)
-		if !found || string(data) != user.ID {
-			t.Fatal("missing fixture session")
-		}
-		principal, err := db.GetUserByID(admitted, string(data))
-		requireACL(t, err)
-		if principal.IsAdmin || principal.Disabled {
-			t.Fatal("expected enabled non-admin")
-		}
-		repos, err := db.ListPermittedRepos(admitted, []string{"host:alice"})
-		requireACL(t, err)
-		if !slices.Equal(repos, []string{"example.com/alpha"}) {
-			t.Fatal("unexpected grants")
-		}
-		if renew {
-			requireACL(t, db.CommitAuthSession(admitted, token, data, time.Now().Add(time.Hour)))
-		}
-	}
-	for n := range samples {
-		measure("session-read", func() { session(false) })
-		measure("session-renew", func() { session(true) })
-		measure("empty-claim", func() {
-			if _, err := db.ClaimJob(ctx, store.JobSync, "measure"); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("empty claim: %v", err)
+	for _, width := range []int{1, 8} {
+		measure := func(name string, run func(int) error) {
+			t.Helper()
+			var queries, checks, ticks uint64
+			var times []time.Duration
+			for wave := range samples {
+				start := make(chan struct{})
+				errs := make([]error, width)
+				var ready, done sync.WaitGroup
+				ready.Add(width)
+				for i := range width {
+					done.Go(func() {
+						ready.Done()
+						<-start
+						errs[i] = run(wave*width + i)
+					})
+				}
+				ready.Wait()
+				q, p, i := postgres.IntegrationChecks()
+				began := time.Now()
+				close(start)
+				done.Wait()
+				times = append(times, time.Since(began))
+				a, b, c := postgres.IntegrationChecks()
+				queries += a - q
+				checks += b - p
+				ticks += c - i
+				requireACL(t, errors.Join(errs...))
 			}
+			slices.Sort(times)
+			t.Logf("owner workload=%s width=%d samples=%d sql_total=%d owner_total=%d idle_total=%d median=%s", name, width, samples, queries, checks, ticks, times[samples/2])
+		}
+
+		// Isolate store renewal from login (which rotates a token), repository
+		// listing and any contention on the same session row.
+		tokens := make([]string, width)
+		for i := range tokens {
+			tokens[i] = fmt.Sprintf("owner-measurement-%d", i)
+			requireACL(t, db.CommitAuthSession(ctx, tokens[i], []byte(user.ID), time.Now().Add(time.Hour)))
+		}
+		for _, mode := range []string{"session-read", "session-renew"} {
+			measure(mode, func(i int) error {
+				i %= width
+				admitted, err := db.Admit(ctx)
+				if err != nil {
+					return err
+				}
+				data, found, err := db.FindAuthSession(admitted, tokens[i], time.Now())
+				if err != nil {
+					return err
+				}
+				if !found || string(data) != user.ID {
+					return errors.New("missing fixture session")
+				}
+				principal, err := db.GetUserByID(admitted, string(data))
+				if err != nil {
+					return err
+				}
+				if principal.IsAdmin || principal.Disabled {
+					return errors.New("expected enabled non-admin")
+				}
+				repos, err := db.ListPermittedRepos(admitted, []string{"host:alice"})
+				if err != nil {
+					return err
+				}
+				if !slices.Equal(repos, []string{"example.com/alpha"}) {
+					return errors.New("unexpected grants")
+				}
+				if mode == "session-renew" {
+					return db.CommitAuthSession(admitted, tokens[i], data, time.Now().Add(time.Hour))
+				}
+				return nil
+			})
+		}
+		for _, token := range tokens {
+			requireACL(t, db.DeleteAuthSession(ctx, token))
+		}
+		for _, client := range []struct {
+			name string
+			http *http.Client
+		}{{"cookie", alice.browser}, {"named", alice.key}, {"admin", admin}} {
+			measure(client.name, func(_ int) error {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, alice.base+"/api/repos", nil)
+				if err != nil {
+					return err
+				}
+				res, err := client.http.Do(req)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = res.Body.Close() }()
+				data, err := io.ReadAll(res.Body)
+				if err != nil {
+					return err
+				}
+				if res.StatusCode != http.StatusOK || !bytes.Contains(data, []byte("example.com/alpha")) {
+					return fmt.Errorf("unexpected %s result (HTTP %d)", client.name, res.StatusCode)
+				}
+				return nil
+			})
+		}
+		measure("empty-claim", func(_ int) error {
+			if _, err := db.ClaimJob(ctx, store.JobSync, "measure"); !errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("empty claim: %v", err)
+			}
+			return nil
 		})
-		created, err := db.CreateJob(ctx, store.JobSync, fmt.Sprintf("measure-%d", n))
-		requireACL(t, err)
-		var job *store.Job
-		measure("claim", func() {
-			job, err = db.ClaimJob(ctx, store.JobSync, "measure")
+		// Keep job creation and the running transition outside timed sections.
+		jobs := make([]*store.Job, samples*width)
+		pending := make(map[string]bool, len(jobs))
+		for i := range jobs {
+			j, err := db.CreateJob(ctx, store.JobSync, fmt.Sprintf("measure-%d-%d", width, i))
 			requireACL(t, err)
+			pending[j.ID] = true
+		}
+
+		measure("claim", func(i int) error {
+			j, err := db.ClaimJob(ctx, store.JobSync, "measure")
+			if err != nil {
+				return err
+			}
+			jobs[i] = j
+			return nil
 		})
-		if job.ID != created.ID {
-			t.Fatal("wrong job claimed")
+		for _, job := range jobs {
+			if !pending[job.ID] {
+				t.Fatal("duplicate or unexpected claim")
+			}
+			delete(pending, job.ID)
+			requireACL(t, db.SetJobStatus(ctx, *job, store.StatusRunning, ""))
 		}
-		requireACL(t, db.SetJobStatus(ctx, *job, store.StatusRunning, ""))
-		measure("heartbeat", func() { requireACL(t, db.HeartbeatJob(ctx, *job)) })
-		measure("settle", func() { requireACL(t, db.SetJobStatus(ctx, *job, store.StatusDone, "")) })
-	}
-	requireACL(t, db.DeleteAuthSession(ctx, token))
-	for _, name := range []string{"session-read", "session-renew", "empty-claim", "claim", "heartbeat", "settle"} {
-		var queries, checks, ticks uint64
-		var times []time.Duration
-		for _, s := range results[name] {
-			queries += s.sql
-			checks += s.owner
-			ticks += s.idle
-			times = append(times, s.elapsed)
+		for _, mode := range []string{"heartbeat", "settle"} {
+			measure(mode, func(i int) error {
+				job := jobs[i]
+				if mode == "heartbeat" {
+					return db.HeartbeatJob(ctx, *job)
+				}
+				return db.SetJobStatus(ctx, *job, store.StatusDone, "")
+			})
 		}
-		slices.Sort(times)
-		t.Logf("owner workload=%s samples=%d sql_total=%d owner_total=%d idle_total=%d median=%s", name, len(times), queries, checks, ticks, times[len(times)/2])
 	}
 }
