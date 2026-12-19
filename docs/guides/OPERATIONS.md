@@ -5555,6 +5555,8 @@ A revoked grant hides a retained proof even for a client that knows its ID.
 Disabling expiry leaves the access check in place.
 
 An expiry sweep removes at most one eligible bundle and only its own pins.
+Proof creation, expiry and relationship cleanup lock evidence runs in the
+same order before changing their pins. A cancelled operation rolls back.
 The separate evidence sweep decides when an unpinned run can be reclaimed.
 Run `make ci-postgres` to check restart, permission revocation, transaction
 rollback, shared pins and a refresh racing expiry.

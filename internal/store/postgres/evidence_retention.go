@@ -50,12 +50,24 @@ func (s *Store) pinEvidence(ctx context.Context, id, owner string, partitioned b
 	})
 }
 
+// Lock the run before deleting its pin, just as pinEvidence and pinProof
+// lock before insertion. The trigger may otherwise update runs in heap
+// order. Delete only keys selected and locked in this statement.
+const lockPartitionedPins = `WITH locked AS MATERIALIZED (
+ SELECT p.run_id,p.owner_key FROM phebs.evidence_pin p
+ JOIN phebs.evidence_run r ON r.id=p.run_id WHERE p.partitioned AND `
+
+const deleteLockedPins = `
+ ORDER BY r.id,p.owner_key FOR UPDATE OF r
+) DELETE FROM phebs.evidence_pin p USING locked l
+ WHERE p.run_id=l.run_id AND p.owner_key=l.owner_key`
+
 func (s *Store) UnpinPartitionedExtractionRun(ctx context.Context, id, owner string) error {
 	if !validEvidenceID(id) || !validEvidenceID(owner) {
 		return errEvidence
 	}
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return evidenceExec(ctx, tx, "DELETE FROM phebs.evidence_pin WHERE partitioned AND run_id=$1 AND owner=$2", id, owner)
+		return evidenceExec(ctx, tx, lockPartitionedPins+"p.run_id=$1 AND p.owner=$2"+deleteLockedPins, id, owner)
 	})
 }
 
@@ -64,7 +76,7 @@ func (s *Store) UnpinPartitionedExtractionOwner(ctx context.Context, owner strin
 		return errEvidence
 	}
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return evidenceExec(ctx, tx, "DELETE FROM phebs.evidence_pin WHERE partitioned AND owner=$1", owner)
+		return evidenceExec(ctx, tx, lockPartitionedPins+"p.owner=$1"+deleteLockedPins, owner)
 	})
 }
 
@@ -78,7 +90,7 @@ func (s *Store) ReconcilePartitionedExtractionOwners(ctx context.Context, owners
 		}
 	}
 	return s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return evidenceExec(ctx, tx, `DELETE FROM phebs.evidence_pin WHERE partitioned AND owner LIKE 'relationship:%' AND owner<>ALL(coalesce($1::text[],'{}'))`, owners)
+		return evidenceExec(ctx, tx, lockPartitionedPins+`p.owner LIKE 'relationship:%' AND p.owner<>ALL(coalesce($1::text[],'{}'))`+deleteLockedPins, owners)
 	})
 }
 

@@ -95,7 +95,7 @@ databases=(
   phebs_call_reactivate phebs_call_v1 phebs_call_v2 phebs_call_max
   phebs_call_invalidation_{1..5} phebs_call_race phebs_call_lease
   phebs_call_protobuf phebs_call_thrift phebs_call_fault phebs_call_replay
-  phebs_proof_{immutable,invalid,expiry,restart,read,rollback,race}
+  phebs_proof_{immutable,invalid,expiry,restart,read,rollback,race,order}
   phebs_ret_{cost,jobs,gen,cat,legacy,typed,derived,pins,upgrade,trim,stage,publish,shared,workspace,preimage,partition}
   phebs_evidence phebs_replay phebs_ev_reverse
   phebs_ev_merge phebs_ev_atom phebs_ev_staged phebs_ev_pin

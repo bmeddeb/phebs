@@ -23217,3 +23217,11 @@ latency objective or general remote support follows from these runs.
   leaves cleanup progress intact. Reuse the existing per-member checks
   and one edge batch for the bounded generation. No new polling, schema
   migration or work per cleanup visit.
+
+- **2026-12-19 — PHEBS-105.** Lock evidence runs in ascending ID
+  order for relationship pin deletion and proof expiry, matching proof
+  creation. Expire one locked bundle and verify the count of its locked
+  pins before cascading. Keep each cleanup in one statement under the
+  existing owner and cancellation checks. The sort covers the matching
+  pins (at most 10,000 for one proof). No retry, schema change or added
+  evidence sweep work.

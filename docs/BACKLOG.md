@@ -20978,6 +20978,7 @@ Track the evidence and final decision on
 | Shared storage, ownership, scheduling, identity and publication | [Acceptance fixtures](../PLAN.md#postgresql-acceptance-fixtures) and `make ci-postgres` |
 | Typed execution and recovery | [PHEBS-91](../PLAN.md#phebs-91-typed-indexing-intent) and `TestPostgresTypedNavigation` |
 | Proof pins, cleanup and schema upgrade | [PHEBS-92](../PLAN.md#phebs-92-proof-bundles-and-retention) and `TestPostgresRetentionUpgrade` |
+| Overlapping proof and relationship pins | [PHEBS-105](https://kite.meddeb.me/phebs/browse/PHEBS-105/) and `TestPostgresRetentionPinOrder` |
 | Republication during catalog collection | [PHEBS-104](https://kite.meddeb.me/phebs/browse/PHEBS-104/) and `TestPostgresRetentionPublicationRace` |
 | Single owner, HTTP and MCP | [PHEBS-93](../PLAN.md#phebs-93-single-node-server-integration) and `TestPostgresServerProfiles` |
 | Quarantine and resumed restore | [PHEBS-94](../PLAN.md#phebs-94-postgresql-backup-and-restore) and `TestPostgresRecoveryRoundTrip` |

@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -356,6 +357,110 @@ func TestPostgresRetentionTrimRestart(t *testing.T) {
 	if _, err = db.TrimTerminalJobs(ctx, store.JobSync, 16, key, cursor); !errors.Is(err, store.ErrLifecycleCursorConflict) {
 		t.Fatal(err)
 	}
+}
+
+func TestPostgresRetentionPinOrder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const name = "phebs_proof_order"
+	open := postgresFixture(t, name)
+	db := open()
+	admin := serviceAdmin(t, name)
+	const repo = "example.invalid/old"
+	_, err := admin.Exec(ctx, `INSERT INTO phebs.evidence_run(id,repo,scope,head,unit,domain,started,metadata,status,candidate,plan,active)
+ SELECT n,$1,n,'','','test',now(),'{}','superseded','','',false FROM unnest(ARRAY['a','b']) n`, repo)
+	mustService(t, err)
+	cutoff := time.Now().UTC()
+	proof := func(content string, at time.Time) store.ProofBundleRecord {
+		return store.ProofBundleRecord{ID: store.ComputeProofBundleID(content), Content: content, Repositories: []string{repo}, RunIDs: []string{"a", "b"}, RetainedAt: at}
+	}
+	old := proof(`"old"`, cutoff)
+	fresh := proof(`"fresh"`, cutoff.Add(time.Second))
+	mustService(t, db.PutProofBundle(ctx, old))
+	// Put the old rows on disk in reverse order to the incoming proof.
+	// The delete trigger must never choose the order of the run locks.
+	_, err = admin.Exec(ctx, `WITH moved AS (DELETE FROM phebs.evidence_pin WHERE proof_id=$1 RETURNING *)
+ INSERT INTO phebs.evidence_pin SELECT * FROM moved ORDER BY run_id DESC`, old.ID)
+	mustService(t, err)
+	owner := "relationship:" + candidateDigest('c')
+	key := sha256.Sum256([]byte(owner))
+	_, err = admin.Exec(ctx, `INSERT INTO phebs.evidence_pin(run_id,owner,owner_key,partitioned)
+ SELECT id,$1,$2,true FROM phebs.evidence_run ORDER BY id DESC`, owner, key[:])
+	mustService(t, err)
+	checkCounts := func(want int) {
+		t.Helper()
+		var ok bool
+		mustService(t, admin.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(pins=$1 AND pins=(
+   SELECT count(*) FROM phebs.evidence_pin p WHERE p.run_id=r.id)) FROM phebs.evidence_run r`, want).Scan(&ok))
+		if !ok {
+			t.Fatalf("expected two runs with %d live pins each", want)
+		}
+	}
+	checkCounts(2)
+	tx, err := admin.Begin(ctx)
+	mustService(t, err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	_, err = tx.Exec(ctx, "SELECT id FROM phebs.evidence_run WHERE id='a' FOR UPDATE")
+	mustService(t, err)
+	child, stop := context.WithCancel(ctx)
+	defer stop()
+	canceled := make(chan error, 1)
+	go func() { canceled <- db.UnpinPartitionedExtractionOwner(child, owner) }()
+	waitRetentionLocks(t, ctx, tx, 1)
+	stop()
+	if err := <-canceled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cleanup cancellation: %v", err)
+	}
+
+	done := make(chan error, 3)
+	go func() { done <- db.ReconcilePartitionedExtractionOwners(ctx, nil) }()
+	go func() {
+		n, e := db.SweepProofBundles(ctx, cutoff)
+		if e == nil && n != 1 {
+			e = fmt.Errorf("expired %d bundles", n)
+		}
+		done <- e
+	}()
+	go func() { done <- db.PutProofBundle(ctx, fresh) }()
+	waitRetentionLocks(t, ctx, tx, 3)
+	// All three transactions must wait on a before they touch b or any
+	// existing pin. NOWAIT catches even a plan that happens to delete a first.
+	_, err = tx.Exec(ctx, "SELECT id FROM phebs.evidence_run WHERE id='b' FOR UPDATE NOWAIT")
+	mustService(t, err)
+	_, err = tx.Exec(ctx, "SELECT run_id FROM phebs.evidence_pin FOR UPDATE NOWAIT")
+	mustService(t, err)
+	progress, err := db.SweepEvidence(ctx, time.Now(), 0)
+	mustService(t, err)
+	if progress.RunsMarkedDeleting != 0 || progress.RunsDeleted != 0 {
+		t.Fatal(progress)
+	}
+	mustService(t, tx.Commit(ctx))
+	for range 3 {
+		mustService(t, <-done)
+	}
+	checkCounts(1)
+	broken := proof(`"broken"`, cutoff)
+	broken.RunIDs = append(broken.RunIDs, "z-missing")
+	if err := db.PutProofBundle(ctx, broken); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("partial put: %v", err)
+	}
+	checkCounts(1)
+	mustService(t, db.Close(ctx))
+	db = open()
+	for _, id := range []string{old.ID, broken.ID} {
+		if _, err := db.GetProofBundle(ctx, id, nil); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("unexpected bundle %s: %v", id, err)
+		}
+	}
+	got, err := db.GetProofBundle(ctx, fresh.ID, &cutoff)
+	mustService(t, err)
+	if got.Content != fresh.Content || !slices.Equal(got.RunIDs, fresh.RunIDs) {
+		t.Fatal("lost proof")
+	}
+	if n, err := sweepEvidenceRun(ctx, db, time.Now(), 0); err != nil || n != 0 {
+		t.Fatal("protected run swept", n, err)
+	}
+	checkCounts(1)
 }
 
 func TestPostgresRetentionPublicationRace(t *testing.T) {
