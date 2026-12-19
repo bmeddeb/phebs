@@ -5098,8 +5098,11 @@ write transactions excluding ordinary empty polls. Scrapes use the same
 admission gate, so monitor 503 responses independently during outages.
 
 The existing backup and restore commands and exact accounting launches
-reject this profile. Cross-engine transfer and release qualification are
-separate work. Run `make ci-postgres` to exercise both server profiles,
+reject this profile. The PostgreSQL v10 staging inventory checks file
+sizes and hashes. It cannot establish that an export can be restored.
+Keep the source installation intact. The existing SurrealDB v8 and v9
+readers remain separate. Cross-engine transfer and release qualification
+are separate work. Run `make ci-postgres` to exercise both server profiles,
 owner loss, restart and blocked database requests in disposable fixtures.
 
 ### Candidate and resolver recovery

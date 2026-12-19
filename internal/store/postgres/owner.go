@@ -21,6 +21,7 @@ var (
 const identityFile = ".phebs-postgres-id"
 
 type ownership struct {
+	dir     string
 	ctx     context.Context
 	cancel  context.CancelFunc
 	release func()
@@ -93,7 +94,7 @@ func claim(ctx context.Context, c *pgx.ConnConfig, dir string, release func()) (
 	if err = checkSchema(ctx, conn); err != nil {
 		return nil, err
 	}
-	o := &ownership{release: release, checks: make(chan chan struct{}), stopped: make(chan struct{})}
+	o := &ownership{dir: dir, release: release, checks: make(chan chan struct{}), stopped: make(chan struct{})}
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return nil, failure(ctx, errConnection)

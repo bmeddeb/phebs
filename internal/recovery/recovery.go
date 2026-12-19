@@ -1458,6 +1458,10 @@ func decodeArchiveManifest(reader io.Reader) (Manifest, error) {
 }
 
 func writeManifest(path string, manifest Manifest) error {
+	return writeManifestFile(path, manifest)
+}
+
+func writeManifestFile(path string, manifest any) error {
 	data, err := json.Marshal(manifest)
 	if err != nil {
 		return fmt.Errorf("encode backup manifest: %w", err)

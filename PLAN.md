@@ -22879,3 +22879,20 @@ for the first service, none for the second and a missing-service error.
   SurrealDB child so a slow query or child restart cannot fail process
   liveness. Probe storage on `/readyz`. Keep both routes behind the
   PostgreSQL owner and epoch checks when that profile is selected.
+
+### PHEBS-94 PostgreSQL backup and restore
+
+- **2026-12-18.** Export a read-only repeatable-read snapshot under the
+  existing focused-index backup lock. Use a separate runtime connection
+  for export and a fresh epoch check after commit so a saturated worker
+  pool cannot stall lock release. Keep the transient snapshot token out
+  of durable metadata. Abort staging on cancellation or ownership loss.
+  No additional polling, request work or startup queries are introduced.
+- **2026-12-18.** Keep the PostgreSQL v10 staging manifest separate from
+  the SurrealDB v8 and v9 readers. Bind schema version, source UUID and
+  epoch, exact config digest, binary and six fixed file identities. Bound
+  directory enumeration and reject duplicate or unknown metadata before
+  inspecting any payload. Sealing and independent verification each read
+  the staged files once. Inventory integrity is only an initial check.
+  Database content, publication references, fresh target fencing and
+  interrupted restore quarantine must be verified before CLI enablement.

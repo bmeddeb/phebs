@@ -11,11 +11,15 @@ import (
 // Probe requires both the dedicated owner session and a connection from the
 // worker pool. A transient pool timeout does not relinquish ownership.
 func (s *Store) Probe(ctx context.Context) error {
+	return s.probeOwnership(ctx, s.pool)
+}
+
+func (s *Store) probeOwnership(ctx context.Context, q querier) error {
 	if err := s.Ready(ctx); err != nil {
 		return err
 	}
 	var current bool
-	if err := s.pool.QueryRow(ctx, "SELECT identity::text=$1 AND epoch=$2 FROM phebs.installation WHERE singleton", s.owner.id, s.owner.epoch).Scan(&current); err != nil {
+	if err := q.QueryRow(ctx, "SELECT identity::text=$1 AND epoch=$2 FROM phebs.installation WHERE singleton", s.owner.id, s.owner.epoch).Scan(&current); err != nil {
 		return failure(ctx, errConnection)
 	}
 	if !current {
