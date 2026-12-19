@@ -17,51 +17,54 @@ import (
 )
 
 type transferPreflight struct {
-	Operation    string                  `json:"operation"`
-	SourceSchema string                  `json:"source_schema"`
-	Manifest     string                  `json:"manifest_sha256"`
-	Database     string                  `json:"database_sha256"`
-	Artifacts    int                     `json:"artifacts"`
-	Target       postgres.TransferTarget `json:"target"`
+	Pending      []string                           `json:"pending,omitempty"`
+	Excluded     []string                           `json:"excluded,omitempty"`
+	Owners       map[string]postgres.TransferTotals `json:"owners,omitempty"`
+	Operation    string                             `json:"operation"`
+	SourceSchema string                             `json:"source_schema"`
+	Manifest     string                             `json:"manifest_sha256"`
+	Database     string                             `json:"database_sha256"`
+	Artifacts    int                                `json:"artifacts"`
+	Target       postgres.TransferTarget            `json:"target"`
 }
 
 // Resolve aliases before checking for nested targets. Preflight never creates
 // a directory, starts a child, or opens the source database.
-func transferDirectories(source, backup, target string) (string, string, error) {
+func transferDirectories(source, backup, target string) (string, string, string, error) {
 	paths := []string{source, backup, target}
 	invalid := errors.New("transfer requires separate existing source, backup and target directories")
 	for i, raw := range paths {
 		abs, err := filepath.Abs(raw)
 		if err != nil || raw == "" {
-			return "", "", invalid
+			return "", "", "", invalid
 		}
 		info, err := os.Lstat(abs)
 		if err != nil || !info.IsDir() {
-			return "", "", invalid
+			return "", "", "", invalid
 		}
 		dir, err := filepath.EvalSymlinks(abs)
 		if err != nil || dir == string(os.PathSeparator) {
-			return "", "", invalid
+			return "", "", "", invalid
 		}
 		for _, prior := range paths[:i] {
 			if dir == prior || strings.HasPrefix(dir, prior+string(os.PathSeparator)) || strings.HasPrefix(prior, dir+string(os.PathSeparator)) {
-				return "", "", invalid
+				return "", "", "", invalid
 			}
 		}
 		paths[i] = dir
 		if i == 2 && info.Mode().Perm() != 0700 {
-			return "", "", errors.New("transfer target directory must have mode 0700")
+			return "", "", "", errors.New("transfer target directory must have mode 0700")
 		}
 	}
 	f, err := os.Open(paths[2])
 	if err != nil {
-		return "", "", invalid
+		return "", "", "", invalid
 	}
 	defer func() { _ = f.Close() }()
 	if _, err := f.Readdirnames(1); !errors.Is(err, io.EOF) {
-		return "", "", errors.New("transfer target directory must be empty")
+		return "", "", "", errors.New("transfer target directory must be empty")
 	}
-	return paths[0], paths[1], nil
+	return paths[0], paths[1], paths[2], nil
 }
 
 func preflightPostgresTransfer(ctx context.Context, args []string, out io.Writer) error {
@@ -70,6 +73,7 @@ func preflightPostgresTransfer(ctx context.Context, args []string, out io.Writer
 	}
 	flags := flag.NewFlagSet("preflight-postgres-transfer", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	rehearse := flags.Bool("rehearse", false, "copy supported owners into a rolled-back transaction")
 	sourcePath := flags.String("config", "", "source configuration")
 	targetPath := flags.String("target-config", "", "target migration configuration")
 	backup := flags.String("backup", "", "source backup directory")
@@ -94,7 +98,7 @@ func preflightPostgresTransfer(ctx context.Context, args []string, out io.Writer
 	if !sameRecoveryPolicy(source, target) {
 		return errors.New("transfer application policy mismatch")
 	}
-	dir, archive, err := transferDirectories(source.Server.DataDir, *backup, target.Server.DataDir)
+	dir, archive, destination, err := transferDirectories(source.Server.DataDir, *backup, target.Server.DataDir)
 	if err != nil {
 		return err
 	}
@@ -119,7 +123,21 @@ func preflightPostgresTransfer(ctx context.Context, args []string, out io.Writer
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(transferPreflight{
+	report := transferPreflight{
 		Operation: "preflight", SourceSchema: m.Schema, Manifest: m.ManifestSHA256, Database: m.Inventory[0].SHA256, Artifacts: len(m.Inventory), Target: checked,
-	})
+	}
+	if *rehearse {
+		report.Operation = "rehearse-rollback"
+		report.Pending = []string{"service catalogs and tombstones", "evidence, proofs and pins", "typed intents", "artifact installation", "cutover and rebuild"}
+		report.Excluded = []string{"typed jobs and requests", "generation schedules", "derived publication pointers", "worker leases"}
+		err := recovery.WithTransferSource(ctx, dir, destination, m, func(db *store.Surreal) error {
+			owners, err := postgres.RehearseTransfer(ctx, cfg, checked, db, m.CreatedAt)
+			report.Owners = owners
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return json.NewEncoder(out).Encode(report)
 }

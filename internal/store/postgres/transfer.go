@@ -31,6 +31,11 @@ func InspectTransferTarget(ctx context.Context, cfg config.Storage) (TransferTar
 	if err := c.AfterConnect(ctx, conn); err != nil {
 		return zero, err
 	}
+	return inspectLockedTransferTarget(ctx, conn)
+}
+
+func inspectLockedTransferTarget(ctx context.Context, conn *pgx.Conn) (TransferTarget, error) {
+	var zero TransferTarget
 	id, epoch, err := lockInstallation(ctx, conn)
 	if err != nil {
 		return zero, err

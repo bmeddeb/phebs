@@ -5180,7 +5180,7 @@ remain unsupported for this experimental profile.
 #### Offline transfer preflight
 
 Use `preflight-postgres-transfer` to check a proposed SurrealDB to
-PostgreSQL transfer. This experimental command only inspects the source,
+PostgreSQL transfer. By default the command only inspects the source,
 backup and destination. It copies no rows and does not switch backends.
 
 1. With this binary, create a v9 backup of the running SurrealDB source.
@@ -5210,8 +5210,41 @@ bypass the check.
 
 The result describes the instant of inspection. Both locks are released
 on exit. A successful check cannot prove that no writes followed the
-backup. Keep the original installation authoritative. Transfer, content
-reconciliation and cutover are still pending.
+backup. Keep the original installation authoritative.
+
+To rehearse part of the transfer, keep writes stopped from before backup
+through shutdown. Use a dedicated, disposable target. Allow space in its
+private data directory for a complete copy of the stopped SurrealKV
+database and another database export. Treat that copy, PostgreSQL data,
+WAL and database logs as sensitive even after rollback.
+
+```sh
+phebs preflight-postgres-transfer -config source.yaml \
+  -backup /backups/source-01 -target-config target-migrate.yaml -rehearse
+```
+
+The rehearsal starts SurrealDB on a private copy under the target and
+requires its new v9 database export to match the backup byte for byte.
+This checks the exported database only. It cannot detect changes to
+excluded tables or independently prove filesystem freshness. If the
+exports differ, quiesce writes and repeat backup and shutdown.
+
+After rechecking the target identity and emptiness under the installation
+lock, the command copies up to 128 rows per page into one PostgreSQL
+transaction. It reads back each page and checks mapped fields, counts,
+API key ownership and retired leases. The JSON report includes row and
+page counts and SHA-256 digests in source record order for authentication,
+audit and usage history, repositories, connections, grants and jobs.
+The command always rolls back. Success requires an unused target after
+rollback. A process kill may leave a sensitive `.phebs-transfer-*`
+directory. Confirm that neither the command nor its private database
+child remains active before removing the abandoned copy.
+
+The `pending` and `excluded` lists distinguish unfinished owners from
+derived state. Evidence, service catalogs, typed intents, file installation
+and cutover remain pending. Resume the original installation after the
+check. Do not start a PostgreSQL server for this installation or direct
+clients to the rehearsal database.
 
 ### Candidate and resolver recovery
 

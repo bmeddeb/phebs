@@ -358,7 +358,7 @@ func runPhebs(args []string) (code int, retErr error) {
 func printUsage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  phebs migrate-postgres -config phebs.yaml (experimental, offline)")
-	fmt.Fprintln(os.Stderr, "  phebs preflight-postgres-transfer -config source.yaml -backup /path/to/backup -target-config target.yaml")
+	fmt.Fprintln(os.Stderr, "  phebs preflight-postgres-transfer -config source.yaml -backup /path/to/backup -target-config target.yaml [-rehearse]")
 	fmt.Fprintln(os.Stderr, "  phebs serve [-config phebs.yaml] [-addr 127.0.0.1:3070]")
 	fmt.Fprintln(os.Stderr, "  phebs backup [-config phebs.yaml] -output /path/to/backup")
 	fmt.Fprintln(os.Stderr, "  phebs restore [-config phebs.yaml] -backup /path/to/backup [-target-config target.yaml] [-resume]")

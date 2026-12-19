@@ -22937,3 +22937,15 @@ for the first service, none for the second and a missing-service error.
   table checks. Report only archive identities, artifact count and target
   identity. The checks release both locks on return. A later importer must
   recheck under lock and prove source freshness before enabling cutover.
+- **2026-12-18.** Rehearse only on request. Hold the stopped source lock
+  while copying SurrealKV and its credential into private target scratch.
+  Export the copy with the v9 options and require the database digest to
+  match before reading rows. Recheck the migrated target under its own
+  installation lock. Keep the original installation authoritative.
+- **2026-12-18.** Rehearse authentication, events, repositories, ACLs and
+  job history in one rollback-only transaction. Scan at most 128 records
+  per page in source ID order, COPY each page and fetch it by key for
+  binary comparison and hashing. Verify counts and key ownership before
+  rollback and target emptiness afterward. No live request or worker
+  pays the cold copy, full export or per-table reconciliation costs.
+  Keep incomplete owners explicit in the report and cutover disabled.
