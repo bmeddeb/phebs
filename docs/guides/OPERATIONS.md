@@ -5585,6 +5585,12 @@ expire a schedule. Catalog cleanup checks relationship pins, selected
 service views and shared members. Typed cleanup checks workspace ownership
 and reader locks before removing files or control rows.
 
+A partially collected V3 catalog stays hidden. Republishing the complete
+generation can restore it in one transaction, even after restart. The
+publisher validates the source, rewrites missing members and restores
+all edges before the candidate becomes visible. Cleanup still releases
+one edge per visit. Do not clear the collection flag manually.
+
 A short sweep can mean that a pin, lease or rollback policy still protects
 the remaining records. Review the reported cursor, scanned and deleted
 counts, and logical and physical byte totals separately. Leave the cursor

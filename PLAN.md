@@ -23208,3 +23208,12 @@ latency objective or general remote support follows from these runs.
   Migrate while stopped from an administration host. Rendering exercises
   the deployment specification only. No extra queries, timers, index
   reads or runtime selection changes are introduced by these examples.
+
+- **2026-12-19 — PHEBS-104.** A complete V3 publication under the
+  repository lock may compare immutable bytes during collection. Require
+  the same authority, repository, backend and logical size. Restore missing
+  members and edges and clear collection in the candidate transaction.
+  Reads and pin recovery still reject collecting roots. A failed write
+  leaves cleanup progress intact. Reuse the existing per-member checks
+  and one edge batch for the bounded generation. No new polling, schema
+  migration or work per cleanup visit.

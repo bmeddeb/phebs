@@ -359,15 +359,24 @@ func TestPostgresRetentionTrimRestart(t *testing.T) {
 }
 
 func TestPostgresRetentionPublicationRace(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Run("private", func(t *testing.T) { checkCatalogRepublication(t, "phebs_ret_publish", false) })
+	t.Run("shared", func(t *testing.T) { checkCatalogRepublication(t, "phebs_ret_shared", true) })
+}
+
+func checkCatalogRepublication(t *testing.T, name string, sharedMembers bool) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	const name = "phebs_ret_publish"
 	open := postgresFixture(t, name)
 	db := open()
 	seedServices(t, db)
 	admin := serviceAdmin(t, name)
-	old := servicesFixture(t, 4, "one", "old")
-	next := servicesFixture(t, 4, "two", "next")
+	// Different authority versions bind different member bytes. Changing
+	// only the source path keeps the entire logical catalog shared.
+	old := servicesFixture(t, 4096, "one", "old")
+	next := servicesFixture(t, 4096, "two", "next")
+	if sharedMembers {
+		next = servicesAtPath(t, 4096, "one", "old", serviceHead, "/other.json")
+	}
 	if old.Root.Digest > next.Root.Digest {
 		old, next = next, old
 	}
@@ -420,20 +429,72 @@ func TestPostgresRetentionPublicationRace(t *testing.T) {
 	if v.RetiredLogicalBytes == 0 || v.Cursor != "" {
 		t.Fatal(v)
 	}
-	if err := publish(); err == nil {
-		t.Fatal("reopened a collecting root")
+	hidden := func() {
+		t.Helper()
+		if _, err := db.ReadServiceCatalogV3Root(ctx, serviceRepo, old.Root.Digest); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("incomplete root visible: %v", err)
+		}
+		if err := recoverPin(); err == nil {
+			t.Fatal("pinned a collecting root")
+		}
 	}
-	if err := recoverPin(); err == nil {
-		t.Fatal("pinned a collecting root")
+	edges := func(root string) int {
+		t.Helper()
+		var n int
+		mustService(t, admin.QueryRow(ctx, "SELECT count(*) FROM phebs.catalog_edge WHERE root=$1", root).Scan(&n))
+		return n
 	}
+	total := edges(old.Root.Digest)
+	var shared int
+	mustService(t, admin.QueryRow(ctx, "SELECT count(*) FROM phebs.catalog_edge a JOIN phebs.catalog_edge b USING(member) WHERE a.root=$1 AND b.root=$2", old.Root.Digest, next.Root.Digest).Scan(&shared))
+	if total < 6 || (sharedMembers && shared != total) || (!sharedMembers && shared != 0) {
+		t.Fatalf("fixture has %d edges, %d shared", total, shared)
+	}
+	hidden()
+	race(publish) // Re-admit before the first edge is removed.
+	advance()
 	v, err = sweep()
 	mustService(t, err)
-	if v.Cursor != "" {
-		t.Fatal("first member skipped predecessor")
+	if v.RetiredLogicalBytes == 0 {
+		t.Fatal("expected a second retirement")
+	}
+	// Stop halfway. Private objects must disappear, shared ones must survive.
+	removed := total / 2
+	for visit := 1; visit <= removed; visit++ {
+		v, err = sweep()
+		mustService(t, err)
+		if v.Scanned != 1 || v.Cursor != "" || edges(old.Root.Digest) != total-visit || (v.DeletedMemberBytes == 0) != sharedMembers {
+			t.Fatalf("visit %d failed: %+v", visit, v)
+		}
+	}
+	if edges(next.Root.Digest) != total {
+		t.Fatal("damaged current candidate")
+	}
+	if _, err = db.GetServiceCatalogV3Candidate(ctx, serviceRepo); err != nil {
+		t.Fatal(err)
 	}
 	mustService(t, db.Close(ctx))
 	db = open()
-	for range 8 {
+	hidden()
+	_, err = admin.Exec(ctx, `CREATE FUNCTION phebs.reject_edge() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RAISE EXCEPTION 'interrupt edge restoration'; END $$;
+ CREATE TRIGGER reject_edge BEFORE INSERT ON phebs.catalog_edge FOR EACH ROW EXECUTE FUNCTION phebs.reject_edge()`)
+	mustService(t, err)
+	if publish() == nil || edges(old.Root.Digest) != total-removed {
+		t.Fatal("interrupted edge restoration escaped rollback")
+	}
+	hidden()
+	_, err = admin.Exec(ctx, "DROP TRIGGER reject_edge ON phebs.catalog_edge; DROP FUNCTION phebs.reject_edge()")
+	mustService(t, err)
+	race(publish) // A queued sweep must recheck the restored candidate.
+	restored, err := db.GetServiceCatalogV3Candidate(ctx, serviceRepo)
+	mustService(t, err)
+	if restored.Generation.Root.Digest != old.Root.Digest || edges(old.Root.Digest) != total {
+		t.Fatal("incomplete republished generation")
+	}
+	t.Logf("catalog members=%d shared=%d drained=%d one edge per visit, republished before drain and after restart", total, shared, removed)
+	advance()
+	for range total + 2 {
 		v, err = sweep()
 		mustService(t, err)
 		if v.DeletedRootBytes > 0 {

@@ -67,9 +67,12 @@ func putServiceObject(ctx context.Context, tx pgx.Tx, digest string, raw []byte)
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	existing, err := serviceObject(ctx, tx, digest)
-	if err != nil {
-		return err
+	// An immutable root can be halfway through collection. Only the
+	// publisher may compare its bytes here. Readers and pins still go
+	// through serviceObject until every member and edge commits.
+	var existing []byte
+	if err := tx.QueryRow(ctx, "SELECT payload FROM phebs.service_object WHERE digest=$1", digest).Scan(&existing); err != nil {
+		return serviceErr(ctx, err)
 	}
 	if !bytes.Equal(existing, raw) {
 		return store.ErrConflict
