@@ -23428,6 +23428,10 @@ failed retries followed by success.
   original errors and distinguish `unsupported_stage` from
   `authority_changed` in private diagnostics and durable typed job text.
   No additional queries, scheduling changes or schema changes.
+- The service runtime retries through the dedicated begin methods, so
+  it never replays a retired service spec through generic dispatch, which
+  reports `unsupported_stage` once both the phase plan and the requested
+  schedule have been removed.
 
 ### PHEBS-101 ready generation work beyond a blocked page
 
