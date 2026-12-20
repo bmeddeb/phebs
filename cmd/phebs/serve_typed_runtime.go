@@ -203,6 +203,10 @@ func typedServeReason(err error) string {
 		}
 	}
 	switch {
+	case errors.Is(err, store.ErrGenerationUnsupportedStage):
+		return "unsupported_stage"
+	case errors.Is(err, store.ErrGenerationStale):
+		return string(typedindex.Stale)
 	case errors.Is(err, typedexecutor.ErrHeld):
 		return "custody_held"
 	case errors.Is(err, typedexecutor.ErrUnavailable):

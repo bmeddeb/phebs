@@ -146,6 +146,8 @@ func TestTypedServeErrorPrivacyAndLifecycle(t *testing.T) {
 	}{
 		{nil, "ok"}, {private, "failed"},
 		{fmt.Errorf("private: %w", typedindex.Stale), "authority_changed"},
+		{fmt.Errorf("private: %w", store.ErrGenerationUnsupportedStage), "unsupported_stage"},
+		{fmt.Errorf("private: %w", store.ErrGenerationStale), "authority_changed"},
 		{typedindex.Refusal("private-source"), "failed"},
 		{store.WithDeferral(typedexecutor.ErrHeld), "custody_held"},
 		{typedexecutor.ErrUnavailable, "unavailable"},

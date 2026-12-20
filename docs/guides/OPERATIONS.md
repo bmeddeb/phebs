@@ -5542,6 +5542,12 @@ or profile epoch. A restored profile still needs operator revalidation.
 Deleting a repository removes its profile. Recreating the repository
 requires a fresh install.
 
+The typed-index coordinator reports `unsupported_stage` when the backend
+cannot admit the stage. Check the backend and migration level before
+retrying. `authority_changed` means the scheduled work no longer matches
+current authority. Check the latest request for the repository. An
+installed profile with no desired request cannot start indexing.
+
 An identical planning request reuses the pending job. After cancellation,
 submit a new request key. A replacement worker must claim a fresh lease
 before recording preflight. Earlier requests and attempts still count

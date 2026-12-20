@@ -23413,3 +23413,18 @@ failed retries followed by success.
   measured 738 rows in 39 transactions on first open and 465 rows in
   eight transactions on reopen. The largest batch charged 445 rows.
   Keep the existing 512-row ceiling and transaction budgets.
+
+### PHEBS-100 Generation stage admission
+
+- **2026-12-20.** PostgreSQL now has both prerequisites from PHEBS-90
+  and PHEBS-91. Service reconciliation and activation create their plans
+  through the dedicated begin methods. Generic dispatch can replay an
+  active plan. With no plan or schedule history for the request it returns
+  `ErrGenerationUnsupportedStage`. A replaced schedule returns
+  `ErrGenerationStale`. Neither refusal creates a schedule.
+- Both stores require a live typed request. An installed profile with no
+  desired request returns `typedindex.Canceled`. A coordinator overtaken
+  by a newer request gets `ErrGenerationStale` at enqueue. Preserve the
+  original errors and distinguish `unsupported_stage` from
+  `authority_changed` in private diagnostics and durable typed job text.
+  No additional queries, scheduling changes or schema changes.

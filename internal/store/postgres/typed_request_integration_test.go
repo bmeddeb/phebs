@@ -22,6 +22,7 @@ type typedCoordinator interface {
 	TypedIndexSchedule(context.Context, string) (store.GenerationScheduleSpec, error)
 	CancelTypedIndex(context.Context, string, string) error
 	EnqueueGenerationSchedule(context.Context, store.GenerationScheduleSpec) (*store.GenerationSchedule, error)
+	GetGenerationSchedule(context.Context, string, string) (*store.GenerationSchedule, error)
 	ExpandGenerationSchedule(context.Context, string, string, string) (*store.GenerationSchedule, error)
 	ClaimGenerationChunk(context.Context, store.GenerationResourceClass, string) (*store.GenerationChunk, error)
 	ReleaseGenerationChunk(context.Context, store.GenerationChunk, string) error
@@ -59,6 +60,17 @@ func checkTypedRequests(t *testing.T, db typedInstallation, open func() typedIns
 			t.Fatal("invalid request admitted")
 		}
 	}
+	// Both stores support typed work here. A profile alone authorizes
+	// no request, even if a caller supplies a well-formed schedule.
+	if _, err := db.TypedIndexSchedule(ctx, repo); !errors.Is(err, typedindex.Canceled) {
+		t.Fatalf("profile without request: %v", err)
+	}
+	if got, err := db.EnqueueGenerationSchedule(ctx, store.TypedIndexScheduleSpec(repo, universe)); got != nil || !errors.Is(err, typedindex.Canceled) {
+		t.Fatalf("schedule without request: %v, %v", got, err)
+	}
+	if _, err := db.GetGenerationSchedule(ctx, repo, store.TypedIndexScheduleStage); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing request left work: %v", err)
+	}
 	first := request("first")
 	initial, err := db.EnqueueTypedIndex(ctx, repo, first)
 	must(err)
@@ -87,8 +99,11 @@ func checkTypedRequests(t *testing.T, db typedInstallation, open func() typedIns
 	if _, err := db.EnqueueTypedIndex(ctx, repo, first); !errors.Is(err, typedindex.Stale) {
 		t.Fatalf("revived old request: %v", err)
 	}
-	if _, err := db.EnqueueGenerationSchedule(ctx, old); !errors.Is(err, store.ErrGenerationStale) {
-		t.Fatalf("old coordinator: %v", err)
+	if got, err := db.EnqueueGenerationSchedule(ctx, old); got != nil || !errors.Is(err, store.ErrGenerationStale) || errors.Is(err, store.ErrGenerationUnsupportedStage) {
+		t.Fatalf("old coordinator: %v, %v", got, err)
+	}
+	if _, err := db.GetGenerationSchedule(ctx, repo, old.Stage); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("old coordinator left work: %v", err)
 	}
 	must(db.Close(ctx))
 	db = open()

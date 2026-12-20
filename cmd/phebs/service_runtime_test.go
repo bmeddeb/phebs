@@ -582,3 +582,36 @@ func TestServiceRuntimeRepairsHoldingFromSelectedV2AfterIndexedAdvance(
 func testRuntimeDigest(fill string) string {
 	return "sha256:" + strings.Repeat(fill, 64)
 }
+
+type serviceAdmissionStore struct {
+	serviceRuntimeStore
+	stage string
+	err   error
+}
+
+func (s serviceAdmissionStore) BeginServiceStateV3Reconcile(context.Context, string) (store.ServiceStateV3Begin, error) {
+	if s.stage == store.ServiceStateV3ReconcileStage {
+		return store.ServiceStateV3Begin{}, s.err
+	}
+	return store.ServiceStateV3Begin{Noop: true}, nil
+}
+
+func (s serviceAdmissionStore) BeginServiceStateV3Activation(context.Context, string, string) (store.ServiceStateV3Begin, error) {
+	if s.stage != store.ServiceStateV3ActivateStage {
+		return store.ServiceStateV3Begin{}, errors.New("activation after refused reconciliation")
+	}
+	return store.ServiceStateV3Begin{}, s.err
+}
+
+func TestServiceRuntimeAdmissionErrors(t *testing.T) {
+	for _, stage := range []string{store.ServiceStateV3ReconcileStage, store.ServiceStateV3ActivateStage} {
+		for _, want := range []error{store.ErrGenerationUnsupportedStage, store.ErrGenerationStale} {
+			db := serviceAdmissionStore{stage: stage, err: fmt.Errorf("begin: %w", want)}
+			controller := serviceRuntimeController{store: db}
+			_, err := controller.completeV3Locked(t.Context(), "example.com/acme/services", "sha256:"+strings.Repeat("a", 64))
+			if !errors.Is(err, want) || errors.Is(err, errServiceRuntimePending) || errors.Is(err, store.ErrGenerationStale) != (want == store.ErrGenerationStale) {
+				t.Fatalf("%s admission = %v, want %v", stage, err, want)
+			}
+		}
+	}
+}

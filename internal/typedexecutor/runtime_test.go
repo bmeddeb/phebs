@@ -3,6 +3,7 @@ package typedexecutor
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,5 +51,39 @@ func TestTypedRuntimeClosedConstruction(t *testing.T) {
 	r.stale = r.heartbeat
 	if err = r.Reconcile(t.Context()); !errors.Is(err, ErrUnavailable) {
 		t.Fatal("invalid stale threshold", err)
+	}
+}
+
+type coordinatorAdmissionStore struct {
+	store.TypedExecutionStore
+	lookupErr, enqueueErr error
+	enqueues              int
+}
+
+func (s *coordinatorAdmissionStore) TypedIndexSchedule(_ context.Context, repo string) (store.GenerationScheduleSpec, error) {
+	return store.TypedIndexScheduleSpec(repo, "sha256:"+strings.Repeat("a", 64)), s.lookupErr
+}
+
+func (s *coordinatorAdmissionStore) EnqueueGenerationSchedule(context.Context, store.GenerationScheduleSpec) (*store.GenerationSchedule, error) {
+	s.enqueues++
+	return nil, s.enqueueErr
+}
+
+func TestTypedCoordinatorAdmissionErrors(t *testing.T) {
+	job := store.Job{Kind: store.JobTypedIndex, Target: "example.com/acme/index"}
+	for _, want := range []error{store.ErrGenerationUnsupportedStage, store.ErrGenerationStale} {
+		for _, enqueues := range []int{0, 1} {
+			db := &coordinatorAdmissionStore{}
+			if enqueues == 0 {
+				db.lookupErr = want
+			} else {
+				db.enqueueErr = want
+			}
+			r := Runtime{controller: &Controller{config: Config{Store: db}}}
+			err := r.Coordinator(t.Context(), job)
+			if !errors.Is(err, want) || db.enqueues != enqueues {
+				t.Fatalf("coordinator returned %v after %d enqueues, want %v after %d", err, db.enqueues, want, enqueues)
+			}
+		}
 	}
 }

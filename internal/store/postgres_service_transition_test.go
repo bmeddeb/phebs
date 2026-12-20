@@ -81,7 +81,7 @@ func TestPostgresServiceActivationTransition(t *testing.T) {
 	runServices(t, db, "")
 	b := startServices(t, db, search)
 	active := b.Schedule
-	spec := store.GenerationScheduleSpec{Repository: active.Repository, Stage: active.Stage, Generation: active.Generation, ResourceClass: active.ResourceClass, TotalItems: active.TotalItems, ChunkItems: active.ChunkItems, MaxAttempts: active.MaxAttempts, RepositoryTokens: active.RepositoryTokens}
+	spec := serviceScheduleSpec(active)
 	replay, err := db.EnqueueGenerationSchedule(ctx, spec)
 	mustService(t, err)
 	if replay.Digest != active.Digest {
@@ -194,5 +194,54 @@ func TestPostgresJobProjectionPoint(t *testing.T) {
 	mustService(t, err)
 	if state, p, err := db.GetCallerJobProjection(ctx, serviceRepo); err != nil || state != store.JobProjectionUnavailable || p != nil || n != 1 {
 		t.Fatal(state, p, n, err)
+	}
+}
+
+func serviceScheduleSpec(g *store.GenerationSchedule) store.GenerationScheduleSpec {
+	return store.GenerationScheduleSpec{
+		Repository: g.Repository, Stage: g.Stage, Generation: g.Generation, ResourceClass: g.ResourceClass,
+		TotalItems: g.TotalItems, ChunkItems: g.ChunkItems, MaxAttempts: g.MaxAttempts, RepositoryTokens: g.RepositoryTokens,
+	}
+}
+
+func TestPostgresServiceStageAdmission(t *testing.T) {
+	ctx := t.Context()
+	db := postgresFixture(t, "phebs_service_admission")()
+	seedServices(t, db)
+	// Generic dispatch cannot create the first plan for either phase.
+	for _, stage := range []string{store.ServiceStateV3ReconcileStage, store.ServiceStateV3ActivateStage} {
+		spec := store.GenerationScheduleSpec{Repository: serviceRepo, Stage: stage, Generation: candidateDigest('a'),
+			ResourceClass: store.GenerationResourceCPU, TotalItems: 2, ChunkItems: 1, MaxAttempts: store.MaxGenerationAttempts, RepositoryTokens: 1}
+		if got, err := db.EnqueueGenerationSchedule(ctx, spec); got != nil || !errors.Is(err, store.ErrGenerationUnsupportedStage) || errors.Is(err, store.ErrGenerationStale) {
+			t.Fatalf("%s without plan: %v, %v", stage, got, err)
+		}
+		if _, err := db.GetGenerationSchedule(ctx, serviceRepo, stage); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("%s created work: %v", stage, err)
+		}
+	}
+	// A new catalog replaces both plans. Replaying either old request
+	// must leave the live plan and its schedule untouched.
+	prior := map[string]store.GenerationScheduleSpec{}
+	for _, version := range []string{"old", "current"} {
+		mustService(t, db.PublishServiceCatalogV3Candidate(ctx, servicesFixture(t, 1, version, version)))
+		for _, search := range []string{"", candidateDigest('b')} {
+			active := startServices(t, db, search).Schedule
+			if active == nil {
+				t.Fatal("missing active plan")
+			}
+			spec := serviceScheduleSpec(active)
+			if old, ok := prior[spec.Stage]; ok {
+				if got, err := db.EnqueueGenerationSchedule(ctx, old); got != nil || !errors.Is(err, store.ErrGenerationStale) || errors.Is(err, store.ErrGenerationUnsupportedStage) {
+					t.Fatalf("%s replaced request: %v, %v", spec.Stage, got, err)
+				}
+			}
+			got, err := db.EnqueueGenerationSchedule(ctx, spec)
+			mustService(t, err)
+			if got == nil || got.Digest != active.Digest {
+				t.Fatalf("%s replay changed the schedule", spec.Stage)
+			}
+			prior[spec.Stage] = spec
+			runServices(t, db, search)
+		}
 	}
 }
