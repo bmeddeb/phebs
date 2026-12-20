@@ -6,16 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/analysisunit"
-	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/search"
 	"github.com/bmeddeb/phebs/internal/store"
 	"github.com/bmeddeb/phebs/internal/store/postgres"
@@ -225,29 +221,4 @@ func (m *checkpointMeter) publisher(st store.Store, label string) store.Store {
 		}{p, l}
 	}
 	return p
-}
-
-// Migration always uses the private socket. Only the runtime goes through
-// the local TLS relay. Never copy the test password into output.
-func checkpointTransport(t *testing.T, cfg config.Storage) {
-	t.Helper()
-	value := os.Getenv("PHEBS_RTT_PORT")
-	if value == "" {
-		return
-	}
-	port, err := strconv.ParseUint(value, 10, 16)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := cfg.Postgres
-	read := func(name string) []byte {
-		b, err := os.ReadFile(filepath.Join(p.Host, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	p.RootCA = read("ca.crt")
-	p.Password = strings.TrimSpace(string(read("password")))
-	p.Host, p.Port = "localhost", uint16(port)
 }

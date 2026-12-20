@@ -69,6 +69,9 @@ func requestDB(t *testing.T, backend, dir, database string) requestBackend {
 		Host: os.Getenv("PHEBS_TEST_SOCKET"), Database: database, Port: uint16(port), MaxConns: 4,
 	}}
 	requireACL(t, postgres.Migrate(ctx, cfg))
+	if os.Getenv("PHEBS_MEASURE_PATHS") == "1" {
+		postgres.IntegrationTransport(t, cfg)
+	}
 	db, err := postgres.Open(ctx, cfg, dir)
 	requireACL(t, err)
 	return db
@@ -345,6 +348,11 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 					http.Header{"Content-Type": {"application/json"}}, http.StatusOK, "csrf_token")
 				for _, client := range []*http.Client{alice.browser, alice.key, browser} {
 					assertStatus(t, client, "GET", server.URL+"/api/repos", "", nil, http.StatusOK, "example.com/alpha")
+				}
+				if os.Getenv("PHEBS_MEASURE_PATHS") == "1" {
+					measureAuthenticatedSearch(t, alice, 15)
+					measureGenerationRetry(t, pg)
+					return
 				}
 				if os.Getenv("PHEBS_MEASURE_OWNER") == "1" {
 					measureOwnerWork(t, pg, alice, browser)

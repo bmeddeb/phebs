@@ -4,10 +4,15 @@ package postgres
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"testing"
 	"time"
 
+	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -100,3 +105,29 @@ func (s *Store) IntegrationRoundTrip(ctx context.Context) error {
 
 // IntegrationConnections excludes the dedicated ownership session.
 func (s *Store) IntegrationConnections() int32 { return s.pool.Stat().TotalConns() }
+
+// IntegrationTransport selects the measured runtime connection.
+// Migration always uses the private socket. Only the runtime goes through
+// the local TLS relay. Never copy the test password into output.
+func IntegrationTransport(t *testing.T, cfg config.Storage) {
+	t.Helper()
+	value := os.Getenv("PHEBS_RTT_PORT")
+	if value == "" {
+		return
+	}
+	port, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Postgres
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(p.Host, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	p.RootCA = read("ca.crt")
+	p.Password = strings.TrimSpace(string(read("password")))
+	p.Host, p.Port = "localhost", uint16(port)
+}

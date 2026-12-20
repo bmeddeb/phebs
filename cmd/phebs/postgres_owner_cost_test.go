@@ -196,19 +196,62 @@ func measureAuthenticatedSearch(t *testing.T, alice permissionClient, samples in
 		{"mcp-key", func() []byte { return alice.tool(t, "search_code", args, true) }},
 	} {
 		for i := 0; i <= samples; i++ {
-			q, p, idle := postgres.IntegrationChecks()
-			b, c, r := postgres.IntegrationTransactions()
-			start := time.Now()
-			raw := tc.run()
-			elapsed := time.Since(start)
-			queries, pings, ticks := postgres.IntegrationChecks()
-			begins, commits, rollbacks := postgres.IntegrationTransactions()
+			var raw []byte
+			measurePath(t, "search", tc.name, i, func() { raw = tc.run() })
 			checkPermissionSearch(t, "example.com/alpha", "alphaOnly", raw)
-			if i == 0 {
-				continue
-			}
-			t.Logf("search_sample transport=%s sample=%d wall_ns=%d sql=%d owner=%d idle=%d begin=%d commit=%d rollback=%d",
-				tc.name, i, elapsed.Nanoseconds(), queries-q, pings-p, ticks-idle, begins-b, commits-c, rollbacks-r)
 		}
+	}
+}
+
+func measurePath(t *testing.T, kind, transport string, sample int, run func()) {
+	t.Helper()
+	q, p, idle := postgres.IntegrationChecks()
+	b, c, r := postgres.IntegrationTransactions()
+	start := time.Now()
+	run()
+	elapsed := time.Since(start)
+	queries, pings, ticks := postgres.IntegrationChecks()
+	begins, commits, rollbacks := postgres.IntegrationTransactions()
+	if sample > 0 {
+		t.Logf("%s_sample transport=%s sample=%d wall_ns=%d sql=%d owner=%d idle=%d begin=%d commit=%d rollback=%d",
+			kind, transport, sample, elapsed.Nanoseconds(), queries-q, pings-p, ticks-idle, begins-b, commits-c, rollbacks-r)
+	}
+}
+
+func measureGenerationRetry(t *testing.T, db *postgres.Store) {
+	t.Helper()
+	ctx := t.Context()
+	spec := store.GenerationScheduleSpec{Repository: "example.com/alpha", Stage: "test",
+		ResourceClass: store.GenerationResourceCPU, TotalItems: 1, ChunkItems: 1, MaxAttempts: 2, RepositoryTokens: 1}
+	for i := 0; i <= 5; i++ {
+		spec.Generation = fmt.Sprintf("sha256:%064x", i+1)
+		g, err := db.EnqueueGenerationSchedule(ctx, spec)
+		requireACL(t, err)
+		_, err = db.ExpandNextGenerationSchedule(ctx, spec.ResourceClass)
+		requireACL(t, err)
+		claim := func() *store.GenerationChunk {
+			t.Helper()
+			chunk, err := db.ClaimGenerationChunk(ctx, spec.ResourceClass, "worker")
+			requireACL(t, err)
+			if chunk == nil || chunk.ScheduleDigest != g.Digest {
+				t.Fatal("missing fixture chunk")
+			}
+			return chunk
+		}
+
+		first := claim()
+		var retry *store.GenerationChunk
+		measurePath(t, "retry", "generation", i, func() {
+			retry, err = db.RetryGenerationChunk(ctx, *first, "transient", time.Now())
+		})
+		requireACL(t, err)
+		if retry == nil || retry.Attempt != 1 || retry.Offset != first.Offset {
+			t.Fatal("wrong retry")
+		}
+		next := claim()
+		if next.ID != retry.ID {
+			t.Fatal("wrong retry claimed")
+		}
+		requireACL(t, db.CompleteGenerationChunk(ctx, *next))
 	}
 }
