@@ -23537,6 +23537,17 @@ failed retries followed by success.
   both selected point and list reads across restarts. On a first catalog
   with 300 private rows, invalidate the second page, verify the first
   page and pointer survive, then retry and check the next summary.
+- **2026-12-20 — Full-size rollback on Dave.** Fail the final summary
+  and its repair with 12,500 additions, then repeat with 12,500 additions
+  and 12,500 removals. Ordinary SurrealKV replacement took 3.76 s and
+  6.97 s respectively in single runs. After restart, scanning all rows
+  found zero private additions and all expected prior rows (0 and
+  12,500). These timings are observations under concurrent CI load.
+  Exact store accounting refused both replacements at the transaction
+  limit of 512 mutation targets. The candidate and sampled private rows
+  survived refusal. After reopening with fresh accounting, the same
+  catalog resumed at the last summary (26 of 26 and 75 of 75), finished,
+  and accepted the replacement. Verify its pointer after reopening.
 - **Native backup compatibility.** Admit only the exact SurrealDB 3.2.0
   field declaration exported for `service_state_v3_current.reconcile_prior`.
   Keep the existing field grammar and frozen export fixtures unchanged.
