@@ -5710,7 +5710,9 @@ SurrealDB rolls back unpublished changes in the same transaction that
 installs the replacement. A failed rollback leaves the previous candidate
 in place. If an older installation lacks a saved copy of an overwritten
 row, finish reconciliation of the same catalog before replacing it.
-Leave service rows, selected snapshots and schedule pointers intact.
+If replacement exceeds the rollback transaction limit, resume and finish
+the same catalog before trying the replacement again. Leave service
+rows, selected snapshots and schedule pointers intact.
 
 Deleting a repository retires its service-state reconciliation, activation,
 relationship-v3 and typed-index schedules. Pending chunks from those
