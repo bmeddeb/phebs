@@ -25,6 +25,9 @@ import (
 // Only the opt-in serial checkpoint collects timings. Query attempts are
 // measured at the SDK or pgx boundary. They are not equivalent statements.
 type checkpointSample struct {
+	Begins     uint64 `json:"begins"`
+	Commits    uint64 `json:"commits"`
+	Rollbacks  uint64 `json:"rollbacks"`
 	ClientNS   int64  `json:"client_ns"`
 	PingNS     int64  `json:"ping_ns"`
 	Rows       uint64 `json:"returned_rows"`
@@ -66,6 +69,7 @@ func (m *checkpointMeter) begin(phase string) {
 	m.sample.ClientNS, m.sample.PingNS, m.sample.Rows = m.counters()
 	if m.Backend == "postgresql" {
 		_, _, m.sample.Periodic = postgres.IntegrationChecks()
+		m.sample.Begins, m.sample.Commits, m.sample.Rollbacks = postgres.IntegrationTransactions()
 	}
 	m.start = time.Now()
 }
@@ -85,6 +89,10 @@ func (m *checkpointMeter) end() {
 	if m.Backend == "postgresql" {
 		_, _, ticks := postgres.IntegrationChecks()
 		m.sample.Periodic = ticks - m.sample.Periodic
+		b, c, r := postgres.IntegrationTransactions()
+		m.sample.Begins = b - m.sample.Begins
+		m.sample.Commits = c - m.sample.Commits
+		m.sample.Rollbacks = r - m.sample.Rollbacks
 	}
 	m.Samples = append(m.Samples, m.sample)
 }

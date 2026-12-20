@@ -14,6 +14,13 @@ import (
 type counter struct{}
 
 var queries, pings, idlePings, rows atomic.Uint64
+var begins, commits, rollbacks atomic.Uint64
+
+// IntegrationTransactions reports completed transaction control commands.
+// They are included in IntegrationChecks, not additional query attempts.
+func IntegrationTransactions() (uint64, uint64, uint64) {
+	return begins.Load(), commits.Load(), rollbacks.Load()
+}
 
 type returnsRows struct{}
 type queryStart struct{}
@@ -51,6 +58,14 @@ func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQue
 	}
 	if probe, ok := ctx.Value(observeAtomLock{}).(*atomLockProbe); ok && !probe.start.IsZero() && probe.insertElapsed == 0 {
 		probe.insertElapsed = time.Since(probe.start)
+	}
+	switch data.CommandTag.String() {
+	case "BEGIN":
+		begins.Add(1)
+	case "COMMIT":
+		commits.Add(1)
+	case "ROLLBACK":
+		rollbacks.Add(1)
 	}
 	if data.CommandTag.Select() || ctx.Value(returnsRows{}) == true {
 		rows.Add(uint64(data.CommandTag.RowsAffected()))

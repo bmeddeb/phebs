@@ -25,6 +25,7 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 	const samples = 15
 	user, err := db.GetUserByEmail(ctx, "alice@example.com")
 	requireACL(t, err)
+	measureAuthenticatedSearch(t, alice, samples)
 	for _, width := range []int{1, 8} {
 		measure := func(name string, run func(int) error) {
 			t.Helper()
@@ -171,6 +172,43 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 				}
 				return db.SetJobStatus(ctx, *job, store.StatusDone, "")
 			})
+		}
+	}
+}
+
+// Run one request at a time. A fresh cookie, named key or MCP session
+// setup would obscure steady-state search, so reuse the logged-in clients.
+// Check the visible match after timing each response, including warm-up.
+func measureAuthenticatedSearch(t *testing.T, alice permissionClient, samples int) {
+	t.Helper()
+	httpSearch := func(client *http.Client) func() []byte {
+		return func() []byte {
+			return assertStatus(t, client, http.MethodGet, alice.base+"/api/search?q=SharedNeedle", "", nil, http.StatusOK, "")
+		}
+	}
+	args := map[string]any{"query": "SharedNeedle"}
+	for _, tc := range []struct {
+		name string
+		run  func() []byte
+	}{
+		{"http-cookie", httpSearch(alice.browser)},
+		{"http-key", httpSearch(alice.key)},
+		{"mcp-key", func() []byte { return alice.tool(t, "search_code", args, true) }},
+	} {
+		for i := 0; i <= samples; i++ {
+			q, p, idle := postgres.IntegrationChecks()
+			b, c, r := postgres.IntegrationTransactions()
+			start := time.Now()
+			raw := tc.run()
+			elapsed := time.Since(start)
+			queries, pings, ticks := postgres.IntegrationChecks()
+			begins, commits, rollbacks := postgres.IntegrationTransactions()
+			checkPermissionSearch(t, "example.com/alpha", "alphaOnly", raw)
+			if i == 0 {
+				continue
+			}
+			t.Logf("search_sample transport=%s sample=%d wall_ns=%d sql=%d owner=%d idle=%d begin=%d commit=%d rollback=%d",
+				tc.name, i, elapsed.Nanoseconds(), queries-q, pings-p, ticks-idle, begins-b, commits-c, rollbacks-r)
 		}
 	}
 }

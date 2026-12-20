@@ -23654,3 +23654,41 @@ failed retries followed by success.
   storage profiles. [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/)
   tracks retiring the label and startup warning in the release revision
   and verifying the exact package before publication.
+
+### PHEBS-106 serial PostgreSQL calls
+
+- **2026-12-20 — Start with the qualified single-node implementation.**
+  Keep the [PHEBS-96 placement comparison](#phebs-96-postgresql-operating-cost-comparison)
+  for direct search. Measure authenticated search separately with
+  `make bin/zoekt-git-index bin/phebs-focused-index` and
+  `bash scripts/test-postgres.sh --measure-cost owner`. The permission
+  fixture uses the private socket and needs both helpers for the
+  publication checks. The checkpoint needs only the whole-repository
+  helper.
+- Reuse the logged-in HTTP session, named key and connected MCP client.
+  Warm each path once, then record 15 serial requests per path and verify
+  the permitted match after each timed call. Elapsed time includes client
+  response handling. The process-wide integration counters distinguish
+  pgx attempts, on-demand owner checks and periodic probes. Completed
+  BEGIN, COMMIT and ROLLBACK commands are a subset of the SQL attempts.
+  Count them separately for checkpoint phases too. Publication is nested
+  in the index handler. These observations cannot establish wire round
+  trips or remote support on their own. Keep the single-node decision
+  and the authorization, ownership, lease and publication checks intact.
+- **Initial measurements on Dave, Linux amd64, PostgreSQL 18.7.** At
+  `678063dc`, paired PHEBS-96 runs gave median warm direct search of
+  0.344 ms on the socket and 0.820, 39.73 and 121.80 ms over verified
+  loopback TLS with nominal 0, 5 and 20 ms added delay. Median SELECT 1
+  took 0.024, 0.216, 10.20 and 29.75 ms respectively. Use the observed
+  latency to interpret these runs. The 20 ms setting gave 2.44 s from
+  unchanged sync through verification, versus 22.87 ms on the socket.
+  Each profile includes 100 warm searches and two unchanged syncs.
+- With the opt-in counters on the same base, all 15 socket measurements
+  per authenticated path had the same counts. Cookie HTTP took ten SQL
+  attempts including one BEGIN and COMMIT pair, plus eight owner checks.
+  API-key HTTP and MCP each took six SQL attempts and six owner checks
+  with no transaction commands. In a separate zero-delay TLS checkpoint
+  the sync phase of an unchanged job used 21 SQL attempts including four
+  BEGIN and COMMIT pairs. Reaping and reclaiming took three pairs.
+  Publication of B took one pair. Stale completion rolled back once.
+  Keep timings descriptive and preserve the real-store assertions.
