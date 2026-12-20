@@ -361,7 +361,7 @@ func TestServiceStateV3AccountingCandidateKeepsNativeTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.fenceServiceStateV3CandidateAdvance(ctx, tx, plan.Repository, "prior", "next"); err != nil {
+	if err := s.fenceServiceStateV3CandidateAdvance(ctx, tx, plan.Repository, "prior", "next", 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := storeCommit(ctx, owner, tx); err != nil {
@@ -380,13 +380,14 @@ func TestServiceStateV3AccountingCandidateKeepsNativeTransaction(t *testing.T) {
 
 func TestServiceStateV3AccountingSourceCoverage(t *testing.T) {
 	writes := map[string][]string{
+		"undoServiceRows":                                   {"storeRead()", "storeWrite(uint64(len(deletes) + len(restores)))"},
 		"createServiceStateV3Plan":                          {"storeWrite(submittedRows)"},
 		"commitServiceStateV3TargetChunk":                   {"storeWrite(uint64(actualRecords))"},
 		"migrateServiceStateV3Schema":                       {"storeRead()", "storeRead()", "storeWrite(1)"},
 		"migrateServiceStateV3SnapshotSchemaWithDefinition": {"storeRead()", "storeWrite(1)", "storeWrite(1)"},
 		"backfillServiceStateV3VisibleFrom":                 {"storeRead()", "storeWrite(uint64(len(ids)))"},
 		"migrateServiceSourceGenerationCompatibility":       {"storeWrite(1)"},
-		"fenceServiceStateV3CandidateAdvance":               {"storeWrite(3)"},
+		"supersedeServicePlan":                              {"storeWrite(3)"},
 		"restoreClearWrite":                                 {"storeWrite(rows)"},
 	}
 	seen := map[string]bool{}
@@ -397,7 +398,7 @@ func TestServiceStateV3AccountingSourceCoverage(t *testing.T) {
 		"restoreSelectedServiceStateV3Snapshot": {"uint64(len(ids))", "uint64(2 * len(pairs))", "uint64(1 + len(summaryIDs))"},
 	}
 	helperCalls := 0
-	for path, want := range map[string]int{"service_state_v3.go": 34, "service_state_v3_read.go": 9, "service_state_v3_restore.go": 3, "restore_clear.go": 3} {
+	for path, want := range map[string]int{"service_state_v3.go": 34, "service_state_v3_read.go": 8, "service_state_v3_rollback.go": 4, "service_state_v3_restore.go": 3, "restore_clear.go": 3} {
 		set := token.NewFileSet()
 		file, err := parser.ParseFile(set, path, nil, 0)
 		if err != nil {

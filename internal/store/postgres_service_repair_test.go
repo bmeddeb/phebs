@@ -3,10 +3,12 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
+	sc "github.com/bmeddeb/phebs/internal/servicecatalog"
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
@@ -15,24 +17,29 @@ type repairStore interface {
 	serviceTargetStore
 	store.ServiceRuntimeSelectorWriter
 	store.ServiceRuntimeSelectorReader
+	ListServiceStateV3RowsSnapshot(context.Context, string, string, int, uint64, string) ([]sc.ServiceState, error)
 }
 
 func TestPostgresServiceRepairRestart(t *testing.T) {
-	t.Run("surrealkv", func(t *testing.T) {
-		dir := t.TempDir()
-		checkServiceRepairRestart(t, func() repairStore {
-			db, err := store.OpenLocal(t.Context(), dir)
-			mustService(t, err)
-			return db
+	for _, mode := range []string{"resume", "replace", "behind"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Run("surrealkv", func(t *testing.T) {
+				dir := t.TempDir()
+				checkServiceRepairRestart(t, mode, func() repairStore {
+					db, err := store.OpenLocal(t.Context(), dir)
+					mustService(t, err)
+					return db
+				})
+			})
+			t.Run("postgresql", func(t *testing.T) {
+				open := postgresFixture(t, "phebs_service_"+mode)
+				checkServiceRepairRestart(t, mode, func() repairStore { return open() })
+			})
 		})
-	})
-	t.Run("postgresql", func(t *testing.T) {
-		open := postgresFixture(t, "phebs_service_repair")
-		checkServiceRepairRestart(t, func() repairStore { return open() })
-	})
+	}
 }
 
-func checkServiceRepairRestart(t *testing.T, open func() repairStore) {
+func checkServiceRepairRestart(t *testing.T, mode string, open func() repairStore) {
 	t.Helper()
 	ctx := t.Context()
 	db := open()
@@ -46,6 +53,11 @@ func checkServiceRepairRestart(t *testing.T, open func() repairStore) {
 	checkSelected := func() {
 		t.Helper()
 		checkSelectedService(t, db, selected, "Before")
+		rows, e := db.ListServiceStateV3RowsSnapshot(ctx, serviceRepo, "", 3, selected.StateControlRevision, selected.StateSummaryDigest)
+		mustService(t, e)
+		if len(rows) != 1 || rows[0].ServiceKey != "svc-0000" || rows[0].DisplayName != "Before" {
+			t.Fatal("selected page changed")
+		}
 	}
 	restart := func() {
 		t.Helper()
@@ -60,6 +72,17 @@ func checkServiceRepairRestart(t *testing.T, open func() repairStore) {
 		mustService(t, err)
 		return c
 	}
+	// The selected version can lag the latest committed state. Restoring
+	// the selected value in that case would rewind a committed change.
+	if mode == "behind" {
+		mustService(t, db.PublishServiceCatalogV3Candidate(ctx, servicesFixture(t, 1, "between", "Committed")))
+		runServices(t, db, "")
+		checkSelected()
+	}
+	before, err := db.GetServiceStateV3Point(ctx, serviceRepo, "svc-0000")
+	mustService(t, err)
+	committed, err := db.GetServiceStateV3Summary(ctx, serviceRepo)
+	mustService(t, err)
 	// One changed member page and one summary. Exhaust the summary so
 	// both engines have the same committed prefix and no unclaimed suffix.
 	next := servicesFixture(t, 2, "next", "After")
@@ -110,14 +133,51 @@ func checkServiceRepairRestart(t *testing.T, open func() repairStore) {
 	}
 	mustService(t, db.FailGenerationChunk(ctx, *c, "repair interrupted"))
 	restart()
-	resume(2)
-	if n := runServices(t, db, ""); n != 0 {
-		t.Fatalf("repair rewrote %d rows", n)
+	wantRoot, wantCount := next.Root.Digest, 2
+	if mode == "resume" {
+		resume(2)
+		if n := runServices(t, db, ""); n != 0 {
+			t.Fatalf("repair rewrote %d rows", n)
+		}
+	} else {
+		mustService(t, db.PublishServiceCatalogV3Candidate(ctx, replacement))
+		restart()
+		if local, ok := db.(*store.Surreal); ok {
+			_, err := local.ValidateServiceCatalogV3Precious(ctx)
+			mustService(t, err)
+		}
+		if _, err := db.ProcessServiceStateV3Chunk(ctx, *c); err == nil {
+			t.Fatal("retired repair accepted a late chunk")
+		}
+		if _, err := db.ClaimGenerationChunk(ctx, store.GenerationResourceCPU, "late"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("obsolete work: %v", err)
+		}
+		got, err := db.GetServiceStateV3Point(ctx, serviceRepo, "svc-0000")
+		mustService(t, err)
+		if got.StateDigest != before.StateDigest || got.ControlRevision != before.ControlRevision || got.DisplayName != before.DisplayName {
+			t.Fatal("lost committed service")
+		}
+		if _, err := db.GetServiceStateV3Point(ctx, serviceRepo, "svc-0001"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("private service survived: %v", err)
+		}
+		if n := runServices(t, db, ""); n != 1 {
+			t.Fatalf("replacement applied %d rows", n)
+		}
+		wantRoot, wantCount = replacement.Root.Digest, 1
 	}
 	restart()
 	summary, err := db.GetServiceStateV3Summary(ctx, serviceRepo)
 	mustService(t, err)
-	if summary.CatalogGeneration != next.Root.Digest || summary.LiveServiceCount != 2 || summary.ControlRevision != selected.StateControlRevision+1 {
+	if summary.CatalogGeneration != wantRoot || summary.LiveServiceCount != wantCount || summary.TombstoneCount != 0 || summary.ControlRevision != committed.ControlRevision+1 {
 		t.Fatalf("wrong summary after repair: %+v", summary)
+	}
+	if mode != "resume" {
+		if n := runServices(t, db, candidateDigest('b')); n != 1 {
+			t.Fatalf("replacement activated %d rows", n)
+		}
+		restart()
+		if _, err := db.GetServiceStateV3Point(ctx, serviceRepo, "svc-0001"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("private row became visible: %v", err)
+		}
 	}
 }

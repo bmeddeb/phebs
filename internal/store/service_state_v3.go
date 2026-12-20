@@ -2846,7 +2846,11 @@ FOR $rid IN $preimage_ids {
 	} RETURN NONE;
 };
 FOR $update IN $updates {
-	UPSERT $update.rid CONTENT $update.content RETURN NONE;
+	LET $content = IF $reconciling AND $update.expected_revision > 0 AND !$update.create_preimage THEN
+		object::extend($update.content, { reconcile_prior:
+			(SELECT * OMIT id, reconcile_prior FROM $update.rid LIMIT 1)[0] })
+	ELSE $update.content END;
+	UPSERT $update.rid CONTENT $content RETURN NONE;
 };
 IF $preserve_summary {
 	LET $prior_summary_rows = SELECT summary_digest, snapshot_digest
@@ -2910,6 +2914,7 @@ COMMIT;`, map[string]any{
 		"final_live_limit":           servicecatalogv3.MaxTotalServices + 1,
 		"removal_cursor":             priorPlan.RemovalCursor,
 		"updates":                    encodedUpdates, "write_summary": writeSummary,
+		"reconciling":             priorPlan.Phase == serviceStateV3Reconcile,
 		"preimage_ids":            preimageIDs,
 		"create_summary_preimage": createSummary,
 		"payload_records":         payloadRecords,
@@ -3251,7 +3256,9 @@ COMMIT;`, map[string]any{
 // serviceStateV3EpochSchema adds the PHEBS-62 repository epoch to the current
 // and preimage summary tables. The fields are optional because legacy
 // summaries, their preimages, and restored backups carry none. The
-// definitions are idempotent and replayed at every startup.
+// definitions are idempotent and replayed at every startup. PHEBS-102
+// also saves one prior row for reconciliation when the committed state
+// is not covered by a selected preimage. Never nest older copies.
 const serviceStateV3EpochSchema = `
 DEFINE FIELD OVERWRITE active_catalog_generation ON service_state_v3_repository TYPE option<string>;
 DEFINE FIELD OVERWRITE active_source_generation ON service_state_v3_repository TYPE option<string>;
@@ -3261,6 +3268,7 @@ DEFINE FIELD OVERWRITE active_catalog_generation ON service_state_v3_repository_
 DEFINE FIELD OVERWRITE active_source_generation ON service_state_v3_repository_preimage TYPE option<string>;
 DEFINE FIELD OVERWRITE active_search_generation ON service_state_v3_repository_preimage TYPE option<string>;
 DEFINE INDEX OVERWRITE service_state_v3_repository_preimage_active_root ON service_state_v3_repository_preimage FIELDS active_catalog_generation;
+DEFINE FIELD OVERWRITE reconcile_prior ON service_state_v3_current TYPE option<object> FLEXIBLE;
 `
 
 func (s *Surreal) migrateServiceStateV3EpochSchema(ctx context.Context) error {
@@ -3370,7 +3378,7 @@ type serviceStateV3SchedulePointerRec struct {
 func (s *Surreal) fenceServiceStateV3CandidateAdvance(
 	ctx context.Context,
 	tx *surrealdb.Transaction,
-	repository, priorRoot, nextRoot string,
+	repository, priorRoot, nextRoot string, priorRevision uint64,
 ) error {
 	if priorRoot == "" || priorRoot == nextRoot {
 		return nil
@@ -3382,7 +3390,19 @@ func (s *Surreal) fenceServiceStateV3CandidateAdvance(
 		return err
 	}
 	if reconcilePlan != nil && reconcilePlan.State == serviceStateV3Running {
-		return fmt.Errorf("service catalog v3 successor refused while state reconcile is unsettled: %w", ErrConflict)
+		if reconcileSchedule.Failed == 0 || reconcileSchedule.Running != 0 {
+			return fmt.Errorf("service catalog v3 successor refused while state reconcile is unsettled: %w", ErrConflict)
+		}
+		if reconcilePlan.CatalogRoot != priorRoot || reconcilePlan.CatalogControlRevision != priorRevision ||
+			reconcileSchedule.Generation != reconcilePlan.Digest || reconcileSchedule.Status == GenerationScheduleSuperseded {
+			return ErrInvalidServiceStateV3
+		}
+		if err := s.rollbackServiceReconcile(ctx, tx, *reconcilePlan); err != nil {
+			return err
+		}
+		if err := s.supersedeServicePlan(ctx, tx, *reconcilePlan); err != nil {
+			return err
+		}
 	}
 	if reconcileSchedule != nil && reconcilePlan == nil {
 		return ErrInvalidServiceStateV3
@@ -3399,21 +3419,25 @@ func (s *Surreal) fenceServiceStateV3CandidateAdvance(
 	if activationPlan == nil {
 		return ErrInvalidServiceStateV3
 	}
+	return s.supersedeServicePlan(ctx, tx, *activationPlan)
+}
+
+func (s *Surreal) supersedeServicePlan(ctx context.Context, tx *surrealdb.Transaction, plan ServiceStateV3Plan) error {
 	results, err := storeQuery[any](ctx, s.accounting, tx, `
 UPDATE $plan_rid SET state = IF state = 'running' THEN 'superseded' ELSE state END,
 	updated_at = time::now() WHERE digest = $plan_digest RETURN NONE;
 UPDATE $schedule_rid SET status = IF status = 'active' THEN 'superseded' ELSE status END,
 	updated_at = time::now() WHERE digest = $schedule_digest RETURN NONE;
 DELETE $current_rid WHERE schedule_digest = $schedule_digest RETURN NONE;`, map[string]any{
-		"plan_rid":    serviceStateV3PlanID(activationPlan.Digest),
-		"plan_digest": activationPlan.Digest,
+		"plan_rid":    serviceStateV3PlanID(plan.Digest),
+		"plan_digest": plan.Digest,
 		"schedule_rid": models.NewRecordID(
-			"generation_schedule", strings.TrimPrefix(activationSchedule.Digest, "sha256:"),
+			"generation_schedule", strings.TrimPrefix(plan.ScheduleDigest, "sha256:"),
 		),
-		"schedule_digest": activationSchedule.Digest,
+		"schedule_digest": plan.ScheduleDigest,
 		"current_rid": models.NewRecordID(
 			"generation_schedule_current",
-			strings.TrimPrefix(generationCurrentID(repository, ServiceStateV3ActivateStage), "sha256:"),
+			strings.TrimPrefix(generationCurrentID(plan.Repository, serviceStateV3Stage(plan.Phase)), "sha256:"),
 		),
 	}, storeWrite(3))
 	if err != nil {

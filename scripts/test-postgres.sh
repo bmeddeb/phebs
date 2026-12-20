@@ -90,7 +90,8 @@ databases=(
   phebs_events phebs_event_http phebs_event_prune phebs_event_bearer
   phebs_service phebs_service_fault phebs_service_delta phebs_service_legacy phebs_service_view
   phebs_service_holding phebs_service_admission phebs_service_transition phebs_projection_point
-  phebs_service_history phebs_service_exhaust phebs_service_repair phebs_service_pending
+  phebs_service_history phebs_service_exhaust phebs_service_pending
+  phebs_service_resume phebs_service_replace phebs_service_behind
   phebs_call_leaf phebs_call_coverage phebs_call_fanout phebs_call_revision
   phebs_call_conditional phebs_call_summaries phebs_call_eligible phebs_call_page
   phebs_call_repair phebs_call_unit phebs_call_stale phebs_call_partial

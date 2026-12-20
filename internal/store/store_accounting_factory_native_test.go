@@ -205,10 +205,10 @@ func TestStoreAccountingNativeFullInitializationAndReopen(t *testing.T) {
 	t.Cleanup(closeCurrent)
 	// The fresh epoch includes both T46.1 retirement marker transactions;
 	// reopen reads their markers without repeating either destructive migration.
-	// PHEBS-99 adds one base index in both epochs. The remaining schema
-	// and migration work contributes 293 rows on first open and 20 on reopen.
+	// PHEBS-102 adds a field to the replayed service schema. Non-base schema
+	// and migration work contributes 294 rows on first open and 21 on reopen.
 	// Neither the number of transactions nor the 512-row ceiling changes.
-	startup := [...]struct{ transactions, rows uint64 }{{39, 738}, {8, 465}}
+	startup := [...]struct{ transactions, rows uint64 }{{39, 739}, {8, 466}}
 	for phase := uint32(1); phase <= 2; phase++ {
 		if phase == 1 {
 			current, err = openLocalRootWithOwner(ctx, runtime, owner)

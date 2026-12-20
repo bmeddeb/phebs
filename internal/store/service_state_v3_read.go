@@ -1008,28 +1008,23 @@ func (s *Surreal) GetServiceStateV3PointSnapshot(
 	}
 	if len(rows) == 1 && rows[0].VisibleFrom > 0 &&
 		rows[0].VisibleFrom <= snapshotRevision {
-		state, stateErr := serviceStateV3FromRec(rows[0])
-		identifier, _ := serviceStateV3ID(repository, serviceKey).ID.(string)
-		if stateErr != nil || state.Repository != repository ||
-			state.ServiceKey != serviceKey || !validServiceCatalogV3RecordID(
-			rows[0].RecID,
-			"service_state_v3_current",
-			identifier,
-		) {
-			return servicecatalog.ServiceState{}, ErrInvalidServiceStateV3
-		}
-		return cloneServiceStateV3(*state), nil
+		return decodeCurrentServiceSnapshot(repository, serviceKey, rows[0])
 	}
 	if err := readaccounting.Charge(ctx, readaccounting.StoreReadAttempt, 1); err != nil {
 		return servicecatalog.ServiceState{}, fmt.Errorf(
 			"get service state v3 point snapshot: %w", err,
 		)
 	}
+	// A rollback may have moved the selected row back to current since
+	// the fast path. Read both locations in one statement on a miss.
 	preimageResults, err := storeQuery[[]serviceStateRec](ctx, s.accounting, s.db, `
-SELECT * FROM service_state_v3_preimage
-	WHERE repository = $repository AND service_key = $service_key
-		AND snapshot_revision = $snapshot_revision
-		AND snapshot_digest = $snapshot_digest LIMIT 2`, map[string]any{
+RETURN array::concat(
+ (SELECT * FROM $rid WHERE visible_from <= $snapshot_revision),
+ (SELECT * FROM service_state_v3_preimage
+ WHERE repository = $repository AND service_key = $service_key
+ AND snapshot_revision = $snapshot_revision AND snapshot_digest = $snapshot_digest LIMIT 2)
+)`, map[string]any{
+		"rid":        serviceStateV3ID(repository, serviceKey),
 		"repository": repository, "service_key": serviceKey,
 		"snapshot_revision": snapshotRevision, "snapshot_digest": snapshotDigest,
 	}, storeRead())
@@ -1043,6 +1038,12 @@ SELECT * FROM service_state_v3_preimage
 	if len(preimages) != 1 {
 		return servicecatalog.ServiceState{}, ErrInvalidServiceStateV3
 	}
+	if row := preimages[0]; row.RecID != nil && row.RecID.Table == "service_state_v3_current" {
+		if row.VisibleFrom == 0 || row.VisibleFrom > snapshotRevision {
+			return servicecatalog.ServiceState{}, ErrInvalidServiceStateV3
+		}
+		return decodeCurrentServiceSnapshot(repository, serviceKey, row)
+	}
 	state, err := decodeServiceStateV3Preimage(
 		repository,
 		serviceKey,
@@ -1054,6 +1055,20 @@ SELECT * FROM service_state_v3_preimage
 		return servicecatalog.ServiceState{}, err
 	}
 	return state, nil
+}
+
+func decodeCurrentServiceSnapshot(repository, serviceKey string, row serviceStateRec) (servicecatalog.ServiceState, error) {
+	state, stateErr := serviceStateV3FromRec(row)
+	identifier, _ := serviceStateV3ID(repository, serviceKey).ID.(string)
+	if stateErr != nil || state.Repository != repository ||
+		state.ServiceKey != serviceKey || !validServiceCatalogV3RecordID(
+		row.RecID,
+		"service_state_v3_current",
+		identifier,
+	) {
+		return servicecatalog.ServiceState{}, ErrInvalidServiceStateV3
+	}
+	return cloneServiceStateV3(*state), nil
 }
 
 func (s *Surreal) ListServiceStateV3Rows(
@@ -1091,34 +1106,30 @@ func (s *Surreal) ListServiceStateV3RowsSnapshot(
 		snapshotRevision > math.MaxInt64 || !validSHA256Digest(snapshotDigest) {
 		return nil, ErrInvalidServiceStateV3
 	}
-	currentResults, err := storeQuery[[]serviceStateRec](ctx, s.accounting, s.db, `
-SELECT * FROM service_state_v3_current
-	WHERE repository = $repository AND service_key > $after
-		AND visible_from <= $snapshot_revision
-	ORDER BY service_key LIMIT $limit`, map[string]any{
-		"repository": repository, "after": after, "limit": limit,
-		"snapshot_revision": snapshotRevision,
-	}, storeRead())
-	if err != nil {
-		return nil, err
-	}
-	current, err := decodeServiceStateV3Rows(
-		repository,
-		firstDomainRows(currentResults),
-		limit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	preimageResults, err := storeQuery[[]serviceStateRec](ctx, s.accounting, s.db, `
-SELECT * FROM service_state_v3_preimage
-	WHERE repository = $repository AND service_key > $after
-		AND snapshot_revision = $snapshot_revision
-		AND snapshot_digest = $snapshot_digest
-	ORDER BY service_key LIMIT $limit`, map[string]any{
+	// A page must observe one side of a movement between the two tables.
+	results, err := storeQuery[[]struct {
+		Current []serviceStateRec `json:"current"`
+		History []serviceStateRec `json:"history"`
+	}](ctx, s.accounting, s.db, `
+RETURN [{
+ current: (SELECT * FROM service_state_v3_current
+ WHERE repository=$repository AND service_key>$after AND visible_from<=$snapshot_revision
+ ORDER BY service_key LIMIT $limit),
+ history: (SELECT * FROM service_state_v3_preimage
+ WHERE repository=$repository AND service_key>$after AND snapshot_revision=$snapshot_revision
+ AND snapshot_digest=$snapshot_digest ORDER BY service_key LIMIT $limit)
+}]`, map[string]any{
 		"repository": repository, "after": after, "limit": limit,
 		"snapshot_revision": snapshotRevision, "snapshot_digest": snapshotDigest,
 	}, storeRead())
+	if err != nil {
+		return nil, err
+	}
+	pages := firstDomainRows(results)
+	if len(pages) != 1 {
+		return nil, ErrInvalidServiceStateV3
+	}
+	current, err := decodeServiceStateV3Rows(repository, pages[0].Current, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1126,7 +1137,7 @@ SELECT * FROM service_state_v3_preimage
 		repository,
 		snapshotRevision,
 		snapshotDigest,
-		firstDomainRows(preimageResults),
+		pages[0].History,
 		limit,
 	)
 	if err != nil {

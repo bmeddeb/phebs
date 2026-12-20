@@ -23502,8 +23502,34 @@ failed retries followed by success.
   that repair is live. Fail the repair, reopen and let the same catalog
   finish with a second repair. Require no repeated member writes, one
   summary revision advance and an unchanged selected service after restart.
-- **Remaining difference.** The separate replacement probe on Dave
-  succeeds on PostgreSQL. SurrealDB still rejects a different catalog
-  after the repair has failed because the reconciliation plan remains
-  running. Preserve the live repair check when adding cleanup of private
-  rows. Selected history must survive the change.
+- **2026-12-20 — Replacement after failure.** The original probe reached
+  replacement on PostgreSQL but SurrealDB still treated the failed plan
+  as running. Under the candidate transaction, require the same catalog
+  root, revision, plan and schedule, a terminal chunk failure and no
+  running chunk. A live repair still blocks replacement. Restore the
+  committed rows, retire the plan and its current schedule pointer and
+  publish the replacement in that transaction. A retry for the same
+  catalog keeps its prefix.
+- **Rollback data.** Reconciliation writes the next summary revision
+  into current rows. Drop private additions. For overwrites, restore
+  the immediately preceding version from the matching selected preimage
+  or from one optional `reconcile_prior` object stored with the update
+  when the selected snapshot cannot supply it. Omit nested copies. The
+  object can remain until the next row write, but only unpublished work
+  holds rollback references. Protect its catalog roots during collection.
+  A selected snapshot may trail the latest committed summary. Retain
+  that older snapshot and restore the intervening commit. Selected page
+  reads and point fallbacks observe current and saved rows together.
+- **Bounds and failure.** Check the persisted write count and summary.
+  Page by service key, at most 256 rows and 512 mutation targets per
+  batch. The whole publication remains one transaction, so its cost
+  grows with the prefix and accounting limits apply to the aggregate.
+  Abort on a missing prior version or a mismatched revision. For a
+  legacy prefix with no recoverable prior row, finish the same catalog
+  first. The optional schema field adds one startup row on both initial
+  open and reopen (739 and 466 pre-authentication rows on Dave).
+- **Regression coverage.** Compare repair, replacement, and replacement
+  with an older selection on persisted SurrealDB and PostgreSQL. Check
+  both selected point and list reads across restarts. On a first catalog
+  with 300 private rows, invalidate the second page, verify the first
+  page and pointer survive, then retry and check the next summary.

@@ -1567,6 +1567,17 @@ LET $desired_refs = array::len(SELECT id FROM service_state_v3_current
 LET $active_refs = array::len(SELECT id FROM service_state_v3_current
 	WHERE active_catalog_generation = $digest AND (schema = $legacy_state_schema
 		OR active_desired_generation != desired_generation) LIMIT 1);
+-- A failed reconciliation may restore the preceding committed row.
+-- Only the in-flight revision can still exercise this reference.
+LET $base_revision = (SELECT summary_control_revision FROM service_state_v3_plan
+ WHERE repository = $repository AND phase = 'reconcile' AND catalog_root = $candidate
+ AND state = 'running' LIMIT 1)[0].summary_control_revision;
+LET $rollback_refs = IF $base_revision != NONE THEN array::len(
+ SELECT id FROM service_state_v3_current
+ WHERE repository = $repository AND visible_from > $base_revision
+ AND (reconcile_prior.desired_catalog_generation = $digest
+ OR reconcile_prior.active_catalog_generation = $digest) LIMIT 1
+) ELSE 0 END;
 LET $preimage_desired_refs = array::len(SELECT id FROM service_state_v3_preimage
 	WHERE desired_catalog_generation = $digest LIMIT 1);
 LET $preimage_active_refs = array::len(SELECT id FROM service_state_v3_preimage
@@ -1590,7 +1601,7 @@ LET $eligible = $row != NONE AND $row.root_digest = $digest
 	AND $row.logical_bytes = $logical_bytes AND $row.root_bytes = $root_bytes
 	AND $row.member_bytes = $member_bytes AND $candidate != $digest
 	AND $state_refs = 0 AND $relationship_refs = 0 AND $summary_refs = 0
-	AND $desired_refs = 0 AND $active_refs = 0
+	AND $desired_refs = 0 AND $active_refs = 0 AND $rollback_refs = 0
 	AND $preimage_desired_refs = 0 AND $preimage_active_refs = 0
 	AND $preimage_summary_refs = 0
 	AND $epoch_refs = 0 AND $preimage_epoch_refs = 0
