@@ -28,7 +28,12 @@ func serviceAdmin(t *testing.T, name string) *pgx.Conn {
 	return admin
 }
 
-func serviceTargetRequest(t *testing.T, db *postgres.Store, prior store.ServiceRuntimeSelector, id byte) store.ServiceRuntimeSelectionRequest {
+type serviceTargetStore interface {
+	GetServiceStateV3Summary(context.Context, string) (*sc.RepositoryState, error)
+	PinServiceCatalogV3RelationshipReference(context.Context, store.ServiceCatalogV3RelationshipReference) error
+}
+
+func serviceTargetRequest(t *testing.T, db serviceTargetStore, prior store.ServiceRuntimeSelector, id byte) store.ServiceRuntimeSelectionRequest {
 	t.Helper()
 	ctx := t.Context()
 	v, err := db.GetServiceStateV3Summary(ctx, serviceRepo)
@@ -38,6 +43,24 @@ func serviceTargetRequest(t *testing.T, db *postgres.Store, prior store.ServiceR
 	return store.ServiceRuntimeSelectionRequest{Repository: serviceRepo, ExpectedControlRevision: prior.ControlRevision, ExpectedDigest: prior.Digest, Target: store.ServiceRuntimeTarget{
 		CatalogRootDigest: r.CatalogRootDigest, CatalogControlRevision: r.CatalogControlRevision, StateControlRevision: r.StateControlRevision, StateSummaryDigest: r.StateSummaryDigest,
 		SearchGenerationDigest: v.ActiveSearchGeneration, RelationshipGenerationDigest: r.RelationshipGenerationDigest, RelationshipRootDigest: r.RelationshipRootDigest}}
+}
+
+func checkSelectedService(t *testing.T, db interface {
+	store.ServiceStateV3ReadSource
+	store.ServiceRuntimeSelectorReader
+}, sel store.ServiceRuntimeSelector, display string) {
+	ctx := t.Context()
+	t.Helper()
+	mustService(t, db.ConfirmServiceRuntimeSelector(ctx, sel))
+	reader, err := store.NewServiceStateV3Reader(db, v3.NewDefaultReadCache())
+	mustService(t, err)
+	read, err := reader.OpenServiceSelected(ctx, sel, "svc-0000")
+	mustService(t, err)
+	defer read.Close()
+	if read.Entry.State.DisplayName != display || read.Summary.SummaryDigest != sel.StateSummaryDigest || read.Root.Digest != sel.CatalogRootDigest {
+		t.Fatal("mixed generation")
+	}
+	mustService(t, reader.Confirm(ctx, read))
 }
 
 func TestPostgresServiceRecovery(t *testing.T) {
@@ -71,16 +94,7 @@ func TestPostgresServiceRecovery(t *testing.T) {
 	mustService(t, err)
 	assertSelected := func(sel store.ServiceRuntimeSelector, display string) {
 		t.Helper()
-		mustService(t, db.ConfirmServiceRuntimeSelector(ctx, sel))
-		reader, err := store.NewServiceStateV3Reader(db, v3.NewDefaultReadCache())
-		mustService(t, err)
-		read, err := reader.OpenServiceSelected(ctx, sel, "svc-0000")
-		mustService(t, err)
-		defer read.Close()
-		if read.Entry.State.DisplayName != display || read.Summary.SummaryDigest != sel.StateSummaryDigest || read.Root.Digest != sel.CatalogRootDigest {
-			t.Fatal("mixed generation")
-		}
-		mustService(t, reader.Confirm(ctx, read))
+		checkSelectedService(t, db, sel, display)
 	}
 	mustService(t, db.PublishServiceCatalogV3Candidate(ctx, servicesFixture(t, 1, "second", "After")))
 	runServices(t, db, "")

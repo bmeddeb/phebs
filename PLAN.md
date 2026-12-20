@@ -23491,3 +23491,19 @@ failed retries followed by success.
   3,075 index rows across the pass. These are operator counts. They
   exclude storage engine reads and separate due-chunk probes. Repeated
   scans can cost quadratic work over a fully blocked live backlog.
+
+### PHEBS-102 service reconciliation after a failed repair
+
+- **2026-12-20 — Restart contract.** Keep a selected service snapshot
+  readable while the next catalog has a private member page. Exercise
+  the same two-row update on persisted SurrealDB and PostgreSQL. Exhaust
+  all eight attempts of the final summary, reopen, start a repair from
+  chunk one and reopen again. A different catalog must be refused while
+  that repair is live. Fail the repair, reopen and let the same catalog
+  finish with a second repair. Require no repeated member writes, one
+  summary revision advance and an unchanged selected service after restart.
+- **Remaining difference.** The separate replacement probe on Dave
+  succeeds on PostgreSQL. SurrealDB still rejects a different catalog
+  after the repair has failed because the reconciliation plan remains
+  running. Preserve the live repair check when adding cleanup of private
+  rows. Selected history must survive the change.
