@@ -23455,6 +23455,13 @@ failed retries followed by success.
   scan to the front. A hint grants no authority. Workers can read the
   same page concurrently. Churn can move work behind the hint. This is
   a poll bound for a stable queue, with no wall-clock or churn guarantee.
+  Resetting after success lets newly eligible work at the front run
+  promptly. With the first 512 schedules still delayed, each successful
+  tail claim pays for another miss on the next pass. Starting at the
+  front, draining N ready chunks beyond that page adds N × 513 calls in
+  the delayed fixture. The measured first miss took about 0.9 seconds
+  under the race detector. The test requires a single PostgreSQL poll
+  for both the initial claim and the claim after token release.
 - **Regression.** In `TestPostgresGenerationClaimWindow` give all 513
   schedules a prior claim. Delay the first 512 with deferrals and future
   retries, hold their sole repository token, or mix the two. Claim offset

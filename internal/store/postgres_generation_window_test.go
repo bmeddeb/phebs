@@ -65,8 +65,10 @@ func checkGenerationClaimWindow(t *testing.T, mode string, db generationDB, rows
 			requireGeneration(t, err)
 		}
 	}
+	polls := 2
 	queries := store.IntegrationQueries
 	if _, ok := db.(*postgres.Store); ok {
+		polls = 1
 		queries = func() uint64 { n, _, _ := postgres.IntegrationChecks(); return n }
 	}
 	claim := func(label string) (*store.GenerationChunk, error) {
@@ -78,7 +80,7 @@ func checkGenerationClaimWindow(t *testing.T, mode string, db generationDB, rows
 	}
 	expect := func(label string, first store.GenerationChunk) {
 		t.Helper()
-		for range 2 {
+		for range polls {
 			c, err := claim(label)
 			if errors.Is(err, store.ErrNotFound) {
 				// Polling a different class must not rewind the CPU scan.
@@ -94,7 +96,7 @@ func checkGenerationClaimWindow(t *testing.T, mode string, db generationDB, rows
 			requireGeneration(t, db.CompleteGenerationChunk(ctx, *c))
 			return
 		}
-		t.Fatalf("%s: ready offset starved behind %d ineligible schedules", label, window)
+		t.Fatalf("%s: ready offset missed after %d poll(s) with a %d-schedule window", label, polls, window)
 	}
 	expect("tail", ready)
 	if c, err := claim("idle"); !errors.Is(err, store.ErrNotFound) || c != nil {
