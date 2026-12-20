@@ -1801,20 +1801,29 @@ The source-definition guard is not a database-row or memory limit.
 
 ### Reloading configuration
 
-A `serve` process started with `-config` re-reads that file on `SIGHUP` and
-activates the result without restarting, so adding a connection or changing the
-`revisions` allowlist no longer interrupts search. Only `connections` and
-`revisions` are reloadable; every other section is restart-bound. Instances
-started from defaults (no `-config`) and exact-mode semantic launches ignore
-the signal and log why, and `backup` and `restore` do not handle it.
+With supervised SurrealDB, a `serve` process started with `-config` can
+reload `connections` and `revisions` on `SIGHUP`. Other sections and
+PostgreSQL require a restart. Instances started from defaults and
+exact-mode semantic launches ignore reloads. The `backup` and `restore`
+commands do not handle reloads.
 
-Write the new file beside the old one and rename it into place, so a reload
-never reads a half-written file, then signal the process: `kill -HUP <pid>`,
-or `kubectl exec <pod> -- sh -c 'kill -HUP 1'` for the official image,
-where `phebs serve` is PID 1 (the shell builtin avoids depending on a
-`kill` binary in the image). Reloads run one at a time; a signal that arrives while
-one is running leaves a single follow-up attempt, so the final file state is
-always applied. Every outcome is a log line:
+Write one complete YAML mapping to a private file beside the active
+file, rename it into place, then run `kill -HUP <pid>`. Use an explicit
+`connections: []` to clear a populated list. Omitting that list,
+leaving a bare `connections:` key or appending another YAML document
+rejects the edit. Rejection leaves the running snapshot and backup
+digest unchanged. The log omits loader details that may contain secrets.
+
+Restart if the server started without a watched local repository and
+you add the first one. An existing watcher reads the new configuration
+on its next tick. In the community Kubernetes kit, the `copy-config`
+init container copies the ConfigMap into a private file at pod startup.
+After changing that ConfigMap, run
+`kubectl -n phebs rollout restart deploy/phebs`. Signalling the old pod
+would reread its startup copy.
+
+Reloads run one at a time. Signals during a reload queue one follow-up
+attempt. Look for these outcomes in the log.
 
 - `config reload accepted gen=N <changes> drain=complete|incomplete wait=…` —
   the new generation is live. The changes name connections, repositories and
@@ -1826,23 +1835,15 @@ always applied. Every outcome is a log line:
   configuration is unchanged; fix the file and signal again.
 - `config reload ignored: configuration is not file-backed`.
 
-`drain` reports whether readers of the previous generation finished within the
-30-second drain window. A fetch can hold its configuration snapshot while it
-waits for the mirror lock, and an index build runs much longer, so a timeout is
-reported as `incomplete` and never undone: the new generation stays live, those
-operations finish on the snapshot they started with, their completions are
-fenced from the new generation, and the next `SIGHUP` is not queued behind
-them. To roll back, restore the previous file and signal again.
+`drain` reports whether readers of the previous generation finished
+within 30 seconds. A timeout leaves the new generation active and logs
+`incomplete`. To roll back, restore the previous file and signal again.
 
-An accepted reload also republishes the raw-config digest that online backup
-binds to (see *Backup & restore* below), including for a
-comment-only edit, so `phebs backup -config <the reloaded file>` keeps
-working. A rejected candidate leaves the digest untouched: a backup made
-against the edited file fails with `backup config digest differs from the live
-server configuration` until the file is fixed and reloaded, or restored. If the
-reload went live but the digest could not be republished, the log carries a
-`WARNING` to that effect and backups fail closed the same way until a later
-reload succeeds.
+The online backup digest covers the exact file bytes, including comments.
+While PHEBS-103 is in progress, avoid concurrent backups and reloads.
+If digest publication fails or a previous build is still draining,
+restart with the intended file before backing up or relying on selector
+changes.
 
 ### Backup & restore
 

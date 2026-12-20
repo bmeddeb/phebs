@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -14,6 +16,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/diagnostics"
 	"github.com/bmeddeb/phebs/internal/recovery"
+	"gopkg.in/yaml.v3"
 )
 
 // serveReloadDrainTimeout bounds how long an accepted reload waits for readers
@@ -74,6 +77,12 @@ func reloadLoop(ctx context.Context, d *serveDeps, reload func(context.Context, 
 	}
 }
 
+// Local SurrealDB publishes a descriptor. PostgreSQL binds its backup
+// identity to the running owner session and still requires a restart.
+type localDigestPublisher interface {
+	UpdateLocalConfigDigest(string) error
+}
+
 // reloadServeConfig loads the candidate from the original -config path and
 // activates it when it is valid and reloadable. A rejected candidate returns
 // an error and leaves the running configuration and the backup digest
@@ -84,30 +93,38 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	if d.semanticLaunch != nil || d.flags.configPath == "" {
 		return result, errServeConfigNotFileBacked
 	}
+	publisher, ok := d.st.(localDigestPublisher)
+	if !ok {
+		return result, errors.New("configuration changes on this backend require a restart")
+	}
+	reload := d.snapshots.BeginReload()
+	defer reload.End()
+	active := reload.Current().Config
 	candidate, raw, err := newServeConfigSource(d.flags).load()
 	if err != nil {
-		return result, fmt.Errorf("load: %w", err)
+		// Decoder errors can quote values from the file. The signal loop logs this error.
+		return result, errors.New("load: could not read or validate configuration")
 	}
-	changes := config.Diff(d.snapshots.Current().Config, candidate)
+	if err := validateReloadDocument(raw, len(active.Connections) > 0 && len(candidate.Connections) == 0); err != nil {
+		return result, err
+	}
+	changes := config.Diff(active, candidate)
 	if len(changes.Restart) > 0 {
 		return result, fmt.Errorf("restart-bound sections changed: %s", strings.Join(changes.Restart, ", "))
 	}
-	reload := d.snapshots.BeginReload()
 	published, err := reload.Publish(candidate)
 	if err != nil {
-		reload.End()
 		return result, fmt.Errorf("publish: %w", err)
 	}
 	// The identity follows the live configuration first, so a backup made
 	// with the reloaded file passes even when the drain below times out.
-	if err := d.st.UpdateLocalConfigDigest(recovery.ConfigDigest(raw)); err != nil {
+	if err := publisher.UpdateLocalConfigDigest(recovery.ConfigDigest(raw)); err != nil {
 		result.DigestErr = err
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, serveReloadDrainTimeout)
 	defer cancel()
 	started := time.Now()
 	err = reload.WaitIdle(waitCtx)
-	reload.End()
 	result.Wait = time.Since(started)
 	switch {
 	case err == nil:
@@ -122,4 +139,30 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	result.Generation = published.Generation
 	result.Changes = changes
 	return result, nil
+}
+
+// A typed decode alone accepts null as a zero Config and stops at the
+// first YAML document. Check the very bytes that will identify the backup.
+func validateReloadDocument(raw []byte, clearing bool) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	var doc, extra yaml.Node
+	if decoder.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode ||
+		doc.Content[0].ShortTag() != "!!map" || !errors.Is(decoder.Decode(&extra), io.EOF) {
+		return errors.New("load: expected one complete YAML mapping")
+	}
+	entries := doc.Content[0].Content
+	for i := 0; i+1 < len(entries); i += 2 {
+		if entries[i].Value != "connections" {
+			continue
+		}
+		value := entries[i+1]
+		if value.ShortTag() == "!!null" || (clearing && (value.Kind != yaml.SequenceNode || len(value.Content) != 0)) {
+			return errors.New("load: use connections: [] to remove all connections")
+		}
+		return nil
+	}
+	if clearing {
+		return errors.New("load: use connections: [] to remove all connections")
+	}
+	return nil
 }

@@ -120,6 +120,59 @@ func TestReloadServeConfigIgnoresNonFileBackedInstances(t *testing.T) {
 	}
 }
 
+func TestReloadServeConfigRequiresDescriptor(t *testing.T) {
+	d, path := newReloadDeps(t, reloadOrgConnection)
+	d.st = &struct{ serveStore }{}
+	before := d.snapshots.Current()
+	rewriteReloadConfig(t, path, "connections: []\n")
+	if _, err := reloadServeConfig(t.Context(), d); err == nil || d.snapshots.Current() != before {
+		t.Fatal("reload without a descriptor must require restart")
+	}
+}
+
+func TestReloadServeConfigCompleteDocument(t *testing.T) {
+	for _, tc := range []struct{ name, raw string }{
+		{"null", "null\n"},
+		{"empty_document", "---\n"},
+		{"truncated_list", "connections:\n"},
+		{"null_list", "connections: null\n"},
+		{"missing_list", "{}\n"},
+		{"extra_restart_section", "connections: []\n---\nauth: {api_key: fake}\n"},
+		{"malformed_second_doc", "connections: []\n---\n[\n"},
+		{"empty_second_doc", "connections: []\n---\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, path := newReloadDeps(t, reloadOrgConnection)
+			before := d.snapshots.Current()
+			rewriteReloadConfig(t, path, tc.raw)
+			_, err := reloadServeConfig(t.Context(), d)
+			if err == nil || d.snapshots.Current() != before || len(reloadStoreOf(d).published()) != 0 {
+				t.Fatal("incomplete edit must preserve the active snapshot and backup digest")
+			}
+		})
+	}
+	d, path := newReloadDeps(t, reloadOrgConnection)
+	raw := rewriteReloadConfig(t, path, "---\nconnections: []\n...\n# cleared\n")
+	result, err := reloadServeConfig(t.Context(), d)
+	digests := reloadStoreOf(d).published()
+	if err != nil || result.Generation != 2 || len(d.snapshots.Current().Config.Connections) != 0 || len(digests) != 1 || digests[0] != recovery.ConfigDigest(raw) {
+		t.Fatalf("explicit clear failed: generation %d, error %v", result.Generation, err)
+	}
+	rewriteReloadConfig(t, path, "{}\n")
+	if _, err := reloadServeConfig(t.Context(), d); err != nil {
+		t.Fatalf("already empty list may be omitted: %v", err)
+	}
+}
+
+func TestReloadServeConfigDoesNotEchoDecoderDetails(t *testing.T) {
+	d, path := newReloadDeps(t, reloadOrgConnection)
+	rewriteReloadConfig(t, path, "connections: private-example-value\n")
+	_, err := reloadServeConfig(t.Context(), d)
+	if err == nil || err.Error() != "load: could not read or validate configuration" {
+		t.Fatal("loader errors must have a fixed public message")
+	}
+}
+
 func TestReloadServeConfigRejectsUnloadableCandidates(t *testing.T) {
 	cases := []struct {
 		name  string

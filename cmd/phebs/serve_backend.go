@@ -60,10 +60,6 @@ type serveStore interface {
 	typedNavigationStore
 	selectorCleanupStore
 	finalAuthorityStore
-
-	// UpdateLocalConfigDigest lets an accepted configuration reload republish
-	// the digest online backup binds to; only the supervised local store has it.
-	UpdateLocalConfigDigest(configSHA256 string) error
 }
 
 func openLocalServeStore(ctx context.Context, dataDir, digest string, bounded bool) (serveStore, error) {

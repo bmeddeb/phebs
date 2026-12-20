@@ -23591,3 +23591,22 @@ failed retries followed by success.
   field declaration exported for `service_state_v3_current.reconcile_prior`.
   Keep the existing field grammar and frozen export fixtures unchanged.
   Check a fresh operator export and the normal backup and restore paths.
+
+### PHEBS-103 SIGHUP and online backup follow-up
+
+- **2026-12-20 — Local integration.** Apply the reviewed #233 change
+  (`151fb44c`) to main after #248. Keep the generation claim cursor and
+  the supervised runtime descriptor. Only a store that can update its
+  local descriptor may reload. PostgreSQL continues to require restart
+  because its owner session binds the startup configuration.
+- **Candidate validation.** Serialize loading and validation with the
+  active snapshot. Require exactly one mapping and explicit
+  `connections: []` to clear a populated list. Reject nulls and trailing
+  documents before changing either generation or digest. Keep loader
+  details out of rejection logs. Document the first local watcher and
+  the Kubernetes startup copy.
+- **Still open.** Check source identity during Git work, serialize backup
+  with activation, handle descriptor failures on both sides of rename,
+  fence index publication after drain timeout and cover the entire
+  process lifetime with signal handling. Recheck the review regressions
+  and run the full Linux gates before integration.
