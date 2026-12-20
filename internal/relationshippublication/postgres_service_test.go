@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/config"
+	"github.com/bmeddeb/phebs/internal/pipelinerefusal"
 	"github.com/bmeddeb/phebs/internal/rpccallerposting"
 	"github.com/bmeddeb/phebs/internal/servicecatalogv3"
 	"github.com/bmeddeb/phebs/internal/store"
@@ -46,7 +47,8 @@ func (p *catalogPins) UnpinPartitionedExtractionRun(ctx context.Context, id, own
 	return p.evidence.UnpinPartitionedExtractionRun(ctx, id, owner)
 }
 
-func TestPostgresServiceRelationships(t *testing.T) {
+func openRelationshipStores(t *testing.T, database string) (*store.Surreal, *postgres.Store) {
+	t.Helper()
 	ctx := t.Context()
 	check := func(err error) {
 		t.Helper()
@@ -56,14 +58,26 @@ func TestPostgresServiceRelationships(t *testing.T) {
 	}
 	port, err := strconv.ParseUint(os.Getenv("PHEBS_TEST_PORT"), 10, 16)
 	check(err)
-	cfg := config.Storage{Backend: "postgresql", Postgres: &config.Postgres{Host: os.Getenv("PHEBS_TEST_SOCKET"), Port: uint16(port), Database: "phebs_service_view", MaxConns: 6}}
+	cfg := config.Storage{Backend: "postgresql", Postgres: &config.Postgres{Host: os.Getenv("PHEBS_TEST_SOCKET"), Port: uint16(port), Database: database, MaxConns: 6}}
 	check(postgres.Migrate(ctx, cfg))
 	pg, err := postgres.Open(ctx, cfg, t.TempDir())
 	check(err)
-	defer func() { check(pg.Close(context.Background())) }()
+	t.Cleanup(func() { check(pg.Close(context.Background())) })
 	sur, err := store.OpenLocal(ctx, t.TempDir())
 	check(err)
-	defer func() { check(sur.Close(context.Background())) }()
+	t.Cleanup(func() { check(sur.Close(context.Background())) })
+	return sur, pg
+}
+
+func TestPostgresServiceRelationships(t *testing.T) {
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sur, pg := openRelationshipStores(t, "phebs_service_view")
 	const repo = "example.com/acme/v3-relationships"
 	_, g := relationshipCatalogV3Test(t, repo, 2)
 	upstream := relationshipUpstreamV3Test(t, repo)
@@ -129,5 +143,65 @@ func TestPostgresServiceRelationships(t *testing.T) {
 			t.Fatalf("relationship query mismatch: %+v vs %+v", got, want)
 		}
 		t.Logf("%T generation=%s references=1,0 missing=not-found", db, root.GenerationDigest)
+	}
+}
+
+// A relationship build has one offset. Even a higher attempt at that
+// offset in an older schedule must not mask a current build refusal.
+func TestPostgresRelationshipTerminalFailure(t *testing.T) {
+	sur, pg := openRelationshipStores(t, "phebs_relationship_failure")
+	for name, db := range map[string]RuntimeStore{"surrealkv": sur, "postgresql": pg} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := newRuntimeHandleCleanupFixture(t)
+			f.runtime.Store = db
+			repo := f.chunk.Repository
+			binding, err := f.runtime.readBinding(repo, f.chunk.Generation)
+			check(err)
+			claim := func() store.GenerationChunk {
+				t.Helper()
+				c, err := db.ClaimGenerationChunk(ctx, store.GenerationResourceMemory, "relationship-worker")
+				check(err)
+				return *c
+			}
+			start := func(generation string) store.GenerationChunk {
+				t.Helper()
+				_, err := db.EnqueueGenerationSchedule(ctx, store.GenerationScheduleSpec{
+					Repository: repo, Stage: ScheduleStage, Generation: generation,
+					ResourceClass: store.GenerationResourceMemory, TotalItems: 1, ChunkItems: 1,
+					MaxAttempts: ScheduleMaxAttempts, RepositoryTokens: ScheduleRepositoryTokens,
+				})
+				check(err)
+				_, err = db.ExpandGenerationSchedule(ctx, repo, ScheduleStage, generation)
+				check(err)
+				return claim()
+			}
+			old := start(fixedDigest("a"))
+			_, err = db.RetryGenerationChunk(ctx, old, "private retry", time.Now().Add(-time.Second))
+			check(err)
+			check(db.CompleteGenerationChunk(ctx, claim()))
+			current := start(binding.ScheduleGeneration)
+			closed := pipelinerefusal.Limit(errors.New("private build detail"),
+				pipelinerefusal.StageRelationshipKafkaProjection, pipelinerefusal.GenerationRelationship,
+				pipelinerefusal.DimensionResidentBytes, KafkaResidentLimit+1, KafkaResidentLimit)
+			check(db.FailGenerationChunk(ctx, current, store.DurableErrorText(closed)))
+			got, err := db.GetGenerationScheduleFailure(ctx, repo, ScheduleStage, current.ScheduleDigest)
+			check(err)
+			want, ok := pipelinerefusal.From(closed)
+			if !ok || got == nil || got.Attempt != 0 || got.Refusal == nil || *got.Refusal != want {
+				t.Fatalf("wrong relationship refusal: %+v", got)
+			}
+			generation, _, terminal, err := f.runtime.scheduleIdentity(ctx, repo, binding.TargetGeneration, "")
+			check(err)
+			if !terminal || generation != binding.ScheduleGeneration {
+				t.Fatal("unchanged relationship target would replace the refused schedule")
+			}
+		})
 	}
 }

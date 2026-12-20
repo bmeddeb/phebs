@@ -23392,3 +23392,18 @@ other offset recovered at attempt 2. The shared test observed two returned
 rows per lookup (current schedule and terminal failure) for four stored
 attempts and again for 249 attempts across 32 offsets, including 217
 failed retries followed by success.
+
+- **2026-12-20 — Check database work and publication decisions.** On the
+  249-attempt fixture above, PostgreSQL 18.7 after ANALYZE read 218 rows
+  from the failed-attempt index and made 218 successor index searches.
+  The anti join returned one row. SurrealDB 3.2.0 EXPLAIN FULL reported
+  218 rows from the ready index and one after filtering. A separate
+  successor probe for offset 1 above attempt 0 returned one row from
+  the new attempt index. The outer plan omits nested scan counts.
+  Neither engine has a constant bound on candidates examined per lookup.
+- Inventory planning and relationship builds each schedule one offset.
+  Test the inventory progress reader with a retry followed by a classified
+  refusal. For relationships, let a prior digest recover at attempt 1.
+  Both stores must preserve the new digest's attempt 0 refusal at the same
+  offset, so reconciliation retains the terminal generation for an unchanged
+  target. The general schedule reader also covers two offsets in one digest.
