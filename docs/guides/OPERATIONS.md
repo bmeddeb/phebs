@@ -5195,9 +5195,12 @@ dedicated owner session. Owner checks and sequential statements add
 round trips even for an idle claim or an unchanged sync. A larger pool
 cannot shorten that serial path. Up to 64 callers already waiting for
 an ownership check can share a fresh ping. A caller arriving during a
-ping waits for a later one. Grant reads verify ownership after collecting
-the result and discard it if ownership is lost. A permission change takes
-effect on the next request with the same credentials.
+ping waits for a later one. The server checks ownership at admission and
+again after reading sessions, users, API keys, grants or repository lists.
+If the owner session disconnects during a read, the server discards the
+result. Budget six sequential owner pings for a session renewal with a
+user and grant lookup. A permission change takes effect on the next
+request with the same credentials.
 
 Keep application and database clocks synchronized. Ordinary job deadlines
 and lease ages use the application clock. Generation retries use absolute

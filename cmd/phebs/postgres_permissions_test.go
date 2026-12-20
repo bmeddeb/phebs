@@ -313,18 +313,8 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 			admin, err := db.GetUserByEmail(ctx, "admin@example.com")
 			requireACL(t, err)
 			handler := newHTTPHandler(svc, apiHandler, mcpHandler, http.NotFoundHandler(), http.NotFoundHandler(), config.Server{})
-			var baseline *httptest.Server
 			pg, isPostgres := db.(*postgres.Store)
 			if isPostgres {
-				original := handler
-				baseline = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if err := pg.Probe(r.Context()); err != nil {
-						w.WriteHeader(503)
-						return
-					}
-					original.ServeHTTP(w, r)
-				}))
-				t.Cleanup(baseline.Close)
 				deps := &serveDeps{ctx: ctx, cfg: &config.Config{}, st: pg}
 				handler = deps.admitStoreRequests(handler)
 			}
@@ -340,8 +330,16 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 			alice, bob := user("alice"), user("bob")
 			if isPostgres {
 				browser, _, _ := loginWithKey(t, server.URL, "admin@example.com")
-				measureAdmission(t, baseline.URL, server.URL, alice, browser)
-				measureOwnerWork(t, pg, alice, browser)
+				// Keep reauthentication and repository visibility in ordinary CI.
+				assertStatus(t, alice.browser, "POST", server.URL+"/api/auth/login",
+					`{"email":"alice@example.com","password":"integration-password"}`,
+					http.Header{"Content-Type": {"application/json"}}, http.StatusOK, "csrf_token")
+				for _, client := range []*http.Client{alice.browser, alice.key, browser} {
+					assertStatus(t, client, "GET", server.URL+"/api/repos", "", nil, http.StatusOK, "example.com/alpha")
+				}
+				if os.Getenv("PHEBS_MEASURE_OWNER") == "1" {
+					measureOwnerWork(t, pg, alice, browser)
+				}
 			}
 			// Hold the publication marker across authenticated requests on both
 			// backends. Only a reader who can see this repo should have to retry.
@@ -378,29 +376,5 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 				t.Fatal("recreated repo inherited grants")
 			}
 		})
-	}
-}
-
-// The cookie jar is shared across loopback ports. Reauthenticate with an
-// existing session so both paths rotate a token and persist a fresh session.
-func measureAdmission(t *testing.T, baseline, admitted string, alice permissionClient, admin *http.Client) {
-	t.Helper()
-	for _, profile := range []struct{ name, base string }{{"separate", baseline}, {"shared", admitted}} {
-		measure := func(label string, client *http.Client, reauthenticate bool) {
-			t.Helper()
-			q, p, i := postgres.IntegrationChecks()
-			start := time.Now()
-			if reauthenticate {
-				assertStatus(t, client, "POST", profile.base+"/api/auth/login", `{"email":"alice@example.com","password":"integration-password"}`, http.Header{"Content-Type": {"application/json"}}, 200, "csrf_token")
-			} else {
-				assertStatus(t, client, "GET", profile.base+"/api/repos", "", nil, 200, "example.com/alpha")
-			}
-			a, b, c := postgres.IntegrationChecks()
-			t.Logf("admission %s %s sql=%d owner=%d idle=%d duration=%s", profile.name, label, a-q, b-p, c-i, time.Since(start))
-		}
-		measure("reauthenticate", alice.browser, true)
-		measure("cookie-repos", alice.browser, false)
-		measure("named", alice.key, false)
-		measure("admin", admin, false)
 	}
 }

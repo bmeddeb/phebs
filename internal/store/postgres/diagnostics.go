@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -32,34 +31,12 @@ func (s *Store) probeOwnership(ctx context.Context, q querier) error {
 	return ctx.Err()
 }
 
-type admissionKey struct{}
-type admission struct {
-	owner   *ownership
-	checked time.Time
-	used    atomic.Bool
-}
-
-// Admit checks the worker pool and owner. Only the first immediate auth lookup
-// on this store can reuse the check. No grants or authentication data are cached.
-func (s *Store) Admit(ctx context.Context) (context.Context, error) {
-	checked := time.Now()
+// Admit checks the worker pool and owner before dispatch. Requests must
+// still validate ownership after reading authentication data.
+func (s *Store) Admit(ctx context.Context) error {
 	probe, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	if err := s.Probe(probe); err != nil {
-		return ctx, err
-	}
-	return context.WithValue(ctx, admissionKey{}, &admission{owner: s.owner, checked: checked}), nil
-}
-
-func (s *Store) checkAuthOwner(ctx context.Context) error {
-	a, _ := ctx.Value(admissionKey{}).(*admission)
-	if a == nil || a.owner != s.owner || time.Since(a.checked) > 100*time.Millisecond || !a.used.CompareAndSwap(false, true) {
-		return s.Ready(ctx)
-	}
-	if s.owner.ctx.Err() != nil {
-		return ErrOwnerLost
-	}
-	return ctx.Err()
+	return s.Probe(probe)
 }
 
 // RegisterMetrics uses the listener's private registry. Collectors inspect

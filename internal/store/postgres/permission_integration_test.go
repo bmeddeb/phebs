@@ -182,77 +182,51 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 
 	// End ownership after the driver receives a matching row, before the
 	// caller can use it. No timing or external server restart is needed.
-	admitted, err := db.Admit(ctx)
-	if err != nil {
+	if err := db.Admit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	canceled, cancel := context.WithCancel(admitted)
+	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := db.AuthStats(canceled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled authentication: %v", err)
 	}
-	admitted, err = db.Admit(ctx)
-	if err != nil {
+	if err := db.Admit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	hook := func(onRows func()) {
-		t.Helper()
-		config := db.pool.Config()
-		config.ConnConfig.Tracer = loseGrantOwner{onRows}
-		pool, err := pgxpool.NewWithConfig(ctx, config)
-		if err != nil {
-			t.Fatal(err)
-		}
-		db.pool.Close()
-		db.pool = pool
-	}
-	hook(db.owner.cancel)
-	if names, err := db.ListPermittedRepos(admitted, narrow); !errors.Is(err, ErrOwnerLost) || names != nil {
+	afterRead(t, db, "phebs.repo_permission", db.owner.cancel)
+	if names, err := db.ListPermittedRepos(ctx, narrow); !errors.Is(err, ErrOwnerLost) || names != nil {
 		t.Fatalf("grant read after owner loss = %v, %v", names, err)
 	}
-	if _, err := db.AuthStats(admitted); !errors.Is(err, ErrOwnerLost) {
+	if _, err := db.AuthStats(ctx); !errors.Is(err, ErrOwnerLost) {
 		t.Fatalf("authentication after owner loss: %v", err)
 	}
 	if err := db.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
 	db = openOwner(t, cfg, dir)
-	admitted, err = db.Admit(ctx)
-	if err != nil {
+	if err := db.Admit(ctx); err != nil {
 		t.Fatal(err)
 	}
 
 	// Disconnect the real owner after receiving the matching row. The
 	// idle watcher need not have noticed yet. A successor can acquire the
 	// advisory lock and advance the epoch while the old pool is still open.
-	control, err := pgx.ConnectConfig(ctx, db.pool.Config().ConnConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeSession(control)
 	var next *Store
-	hook(func() {
-		var stopped bool
-		err := control.QueryRow(ctx, `SELECT pg_terminate_backend(pid,5000) FROM pg_locks
- WHERE locktype='advisory' AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
- AND classid=0 AND objid=$1 AND objsubid=1`, ownershipLock).Scan(&stopped)
-		if err != nil || !stopped {
-			t.Fatalf("disconnect owner: %v", err)
-		}
+	disconnectAfterRead(t, db, "phebs.repo_permission", func() {
 		successor := t.TempDir()
 		if err := bindDirectory(successor, db.owner.id, 0); err != nil {
 			t.Fatal(err)
 		}
 		next = openOwner(t, cfg, successor)
 	})
-	names, err := db.ListPermittedRepos(admitted, narrow)
+	names, err := db.ListPermittedRepos(ctx, narrow)
 	if next == nil || next.owner.epoch != db.owner.epoch+1 {
 		t.Fatal("missing successor")
 	}
 	if !errors.Is(err, ErrOwnerLost) || names != nil {
 		t.Fatalf("replaced owner returned grants: %v, %v", names, err)
 	}
-	if err := db.DeleteRepoPermissions(admitted, repo); !errors.Is(err, ErrOwnerLost) {
+	if err := db.DeleteRepoPermissions(ctx, repo); !errors.Is(err, ErrOwnerLost) {
 		t.Fatalf("obsolete grant write: %v", err)
 	}
 	names, err = next.ListPermittedRepos(ctx, narrow)
@@ -261,15 +235,113 @@ func TestPostgresPermissionReplacement(t *testing.T) {
 	}
 }
 
-type loseGrantOwner struct{ afterRows func() }
-type grantQuery struct{}
-
-func (loseGrantOwner) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	return context.WithValue(ctx, grantQuery{}, strings.Contains(data.SQL, "FROM phebs.repo_permission"))
+func afterRead(t *testing.T, db *Store, table string, onRows func()) {
+	t.Helper()
+	ctx := t.Context()
+	config := db.pool.Config()
+	config.ConnConfig.Tracer = ownerReadHook{table, onRows}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.pool.Close()
+	db.pool = pool
 }
 
-func (tr loseGrantOwner) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if ctx.Value(grantQuery{}) == true && data.Err == nil && data.CommandTag.RowsAffected() == 1 {
+func disconnectAfterRead(t *testing.T, db *Store, table string, after func()) {
+	t.Helper()
+	ctx := t.Context()
+	control, err := pgx.ConnectConfig(ctx, db.pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeSession(control) })
+	afterRead(t, db, table, func() {
+		var stopped bool
+		err := control.QueryRow(ctx, `SELECT pg_terminate_backend(pid,5000) FROM pg_locks
+ WHERE locktype='advisory' AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+ AND classid=0 AND objid=$1 AND objsubid=1`, ownershipLock).Scan(&stopped)
+		if err != nil || !stopped {
+			t.Fatalf("disconnect owner: %v", err)
+		}
+		after()
+	})
+}
+
+type ownerReadHook struct {
+	table     string
+	afterRows func()
+}
+type ownerReadQuery struct{}
+
+func (tr ownerReadHook) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, ownerReadQuery{}, strings.Contains(data.SQL, "FROM "+tr.table))
+}
+
+func (tr ownerReadHook) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if ctx.Value(ownerReadQuery{}) == true && data.Err == nil && data.CommandTag.RowsAffected() == 1 {
 		tr.afterRows()
+	}
+}
+
+// Terminate the dedicated session after the pool delivers a result and
+// before the next idle tick. Even an immediately admitted request must
+// discard the result. Use a real, isolated owner for each subtest.
+func TestPostgresReadTakeover(t *testing.T) {
+	ctx := t.Context()
+	cfg := ownerConfig(t, "phebs_owner_reads")
+	if err := Migrate(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	db := openOwner(t, cfg, dir)
+	if _, err := db.CreateFirstUser(ctx, store.User{ID: "a", Email: "admin@example.invalid", NormalizedEmail: "admin@example.invalid"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CommitAuthSession(ctx, "session", []byte("fixture"), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateAPIKey(ctx, store.APIKey{ID: "k", Hash: "fixture-digest", UserID: "a", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertRepo(ctx, store.Repo{Name: "example.invalid/repo"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, table string
+		read        func(context.Context, *Store) (bool, error)
+	}{
+		{"session", "phebs.auth_session", func(ctx context.Context, s *Store) (bool, error) {
+			data, found, err := s.FindAuthSession(ctx, "session", time.Now())
+			return found || data != nil, err
+		}},
+		{"user", "phebs.auth_user", func(ctx context.Context, s *Store) (bool, error) {
+			u, err := s.GetUserByID(ctx, "a")
+			return u != nil, err
+		}},
+		{"key", "phebs.api_key", func(ctx context.Context, s *Store) (bool, error) {
+			k, err := s.GetAPIKey(ctx, "k")
+			return k != nil, err
+		}},
+		{"repositories", "phebs.repo", func(ctx context.Context, s *Store) (bool, error) {
+			repos, err := s.ListRepos(ctx)
+			return repos != nil, err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openOwner(t, cfg, dir)
+			disconnected := false
+			disconnectAfterRead(t, s, tc.table, func() { disconnected = true })
+			if err := s.Admit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			returned, err := tc.read(t.Context(), s)
+			if !disconnected || returned || !errors.Is(err, ErrOwnerLost) {
+				t.Fatalf("disconnected=%t returned=%t error=%v", disconnected, returned, err)
+			}
+		})
 	}
 }
