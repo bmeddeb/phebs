@@ -23350,7 +23350,7 @@ and carry no latency or remote capacity guarantee.
   Tests disconnect the owner after a matching row arrives in each of the
   four additional paths. The grant test also starts a successor.
 
-Use `make bin/zoekt-git-index` then `bash scripts/test-postgres.sh --measure-cost owner`
+Use `make bin/zoekt-git-index bin/phebs-focused-index` then `bash scripts/test-postgres.sh --measure-cost owner`
 to collect process counters in isolation. Ordinary CI retains the permission
 assertions. Each workload runs one untimed group at each width before
 15 measured groups. The following warmed results supersede the costs
@@ -23598,3 +23598,24 @@ failed retries followed by success.
   staging and post-rename sync, selection changes during a first build
   followed by retry, and Git removal and name reuse. The original #233
   tests run separately via a Go overlay against the same code.
+
+### PHEBS-107 search during publication
+
+- **2026-12-20.** A visible repository under publication invalidates the
+  whole query. Previously, MCP returned the wrapped whole-repository error
+  including the repository name. For a focused marker both transports
+  reported success with only the other repository's match. Return the same
+  public generation retry detail via HTTP 409, the stream error and an MCP
+  tool error without structured content. Readers without access to that
+  repository continue normally. Discard stream batches on error.
+- Propagate a focused marker or changed binding at admission and result
+  validation. Keep an invalid or missing focused manifest excluded.
+  The existing validation reads and query deadline still apply. A failed
+  acquisition can check the marker again. No new database call or
+  server-side retry. Release smoke retries only the specific 409 within
+  its original deadline. An unrelated conflict or HTTP 500 fails the run.
+- On each real store, hold each marker over authenticated HTTP and MCP
+  requests with two visible matches. Require both matches before and after
+  publication and check an unaffected reader during it. Separately pause
+  a focused search and stream during execution, then change scope or
+  create the marker before allowing results through.

@@ -259,9 +259,9 @@ func (c *focusedCache) positiveLease(
 	fingerprint, fingerprintErr := focusedFingerprintKnownNames(
 		ctx, c.indexDir, entry.fingerprint,
 	)
-	valid := fingerprintErr == nil &&
-		equalFocusedFingerprint(entry.fingerprint, fingerprint) &&
-		!focusedindex.IsPublishing(c.indexDir, repository)
+	publishing := focusedindex.IsPublishing(c.indexDir, repository)
+	valid := !publishing && fingerprintErr == nil &&
+		equalFocusedFingerprint(entry.fingerprint, fingerprint)
 
 	repo.mu.Lock()
 	select {
@@ -288,6 +288,9 @@ func (c *focusedCache) positiveLease(
 	repo.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if publishing {
+		return nil, errFocusedGenerationChanged
 	}
 	return nil, nil
 }
@@ -463,10 +466,12 @@ func (c *focusedCache) load(
 				ctx, c.indexDir, current.fingerprint,
 			)
 		}
+		if focusedindex.IsPublishing(c.indexDir, repository) {
+			return nil, false, errFocusedGenerationChanged
+		}
 		stable := err == nil &&
 			equalFocusedFingerprint(current.fingerprint, fingerprint) &&
-			(current.searcher == nil || current.manifestDigest != "") &&
-			!focusedindex.IsPublishing(c.indexDir, repository)
+			(current.searcher == nil || current.manifestDigest != "")
 		if stable {
 			if current.searcher != nil {
 				return nil, true, nil
@@ -517,9 +522,7 @@ func (c *focusedCache) load(
 		return nil, false, fingerprintErr
 	}
 	if !equalFocusedFingerprint(fingerprint, afterValidation) {
-		return nil, false, errors.New(
-			"focused publication changed during validation",
-		)
+		return nil, false, errFocusedGenerationChanged
 	}
 	if validateErr != nil {
 		entry.negativeFailures = 1
@@ -555,9 +558,7 @@ func (c *focusedCache) load(
 		if fingerprintErr != nil {
 			return nil, false, fingerprintErr
 		}
-		return nil, false, errors.New(
-			"focused publication changed during search binding",
-		)
+		return nil, false, errFocusedGenerationChanged
 	}
 
 	entry.manifestDigest = manifest.Digest
@@ -588,36 +589,37 @@ func focusedNegativeRetryDelay(failures int) time.Duration {
 // member batches. Artifact identity is checked once immediately before the
 // backend starts; repeating the full 2M+1-artifact fingerprint for M member
 // batches would make focused streaming O(M²) in filesystem operations.
-func (l *focusedLease) active(repo store.Repo) bool {
-	if l == nil || !focusedRepoIdentityMatches(
-		repo, l.entry.state, l.entry.revisions,
-	) {
-		return false
+func (l *focusedLease) active(repo store.Repo) (bool, error) {
+	if l == nil || repo.Deleting || repo.IndexedCommitHash == "" {
+		return false, nil
+	}
+	if !focusedRepoIdentityMatches(repo, l.entry.state, l.entry.revisions) ||
+		focusedindex.IsPublishing(l.cache.indexDir, l.repository) {
+		return false, errFocusedGenerationChanged
 	}
 	l.repo.mu.Lock()
 	active := !l.cache.isClosed() && l.repo.entry == l.entry &&
 		!l.entry.retired
 	l.repo.mu.Unlock()
-	return active &&
-		!focusedindex.IsPublishing(l.cache.indexDir, l.repository)
+	return active, nil
 }
 
 // current rechecks the committed database identity and every artifact in the
-// immutable active binding. It performs targeted Lstats only: undeclared new
-// files cannot enter the static searcher and are prefix-inventoried on the
-// next cache admission.
-func (l *focusedLease) current(ctx context.Context, repo store.Repo) bool {
-	if ctx.Err() != nil || !l.active(repo) {
-		return false
+// immutable active binding. Artifact failures alone do not imply publication.
+func (l *focusedLease) current(ctx context.Context, repo store.Repo) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if ok, err := l.active(repo); !ok {
+		return false, err
 	}
 	fingerprint, err := focusedFingerprintKnownNames(
 		ctx, l.cache.indexDir, l.entry.fingerprint,
 	)
-	if err != nil {
-		return false
+	if ok, activeErr := l.active(repo); !ok {
+		return false, activeErr
 	}
-	return l.active(repo) &&
-		equalFocusedFingerprint(l.entry.fingerprint, fingerprint)
+	return err == nil && equalFocusedFingerprint(l.entry.fingerprint, fingerprint), nil
 }
 
 func (l *focusedLease) release() {

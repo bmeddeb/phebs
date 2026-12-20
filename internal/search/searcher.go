@@ -420,7 +420,7 @@ type compiledSearch struct {
 	whole               []*wholeLease
 	searchGenerations   []*focusedindex.SearchGenerationLease
 	legacyWhole         bool
-	validateFocused     func(context.Context, *focusedLease, bool) bool
+	validateFocused     func(context.Context, *focusedLease, bool) (bool, error)
 	validateWholeLease  func(context.Context, *wholeLease, bool) bool
 	validateWhole       func(context.Context, string, store.IndexedRevision) bool
 	validateSharedWhole func(
@@ -462,9 +462,9 @@ func (c *compiledSearch) focusedCurrent(
 	ctx context.Context,
 	lease *focusedLease,
 	full bool,
-) bool {
+) (bool, error) {
 	if lease == nil || c.validateFocused == nil {
-		return true
+		return true, nil
 	}
 	return c.validateFocused(ctx, lease, full)
 }
@@ -520,42 +520,42 @@ func (c *compiledSearch) sharedWholeCurrent(
 	return true
 }
 
+// A retired or invalid binding is excluded. Observing a publication instead
+// invalidates the entire query, even if its marker disappears before we return.
 func (s *Searcher) validateFocusedLease(
-	ctx context.Context,
-	lease *focusedLease,
-	full bool,
-) bool {
-	repo, err := s.st.GetRepo(ctx, lease.repository)
-	if err != nil || repo == nil {
-		if ctx.Err() == nil {
+	ctx context.Context, lease *focusedLease, full bool,
+) (valid bool, err error) {
+	defer func() {
+		if !valid && ctx.Err() == nil {
 			lease.invalidate()
 		}
-		return false
+	}()
+	repo, readErr := s.st.GetRepo(ctx, lease.repository)
+	if readErr != nil || repo == nil {
+		return false, focusedReadError(ctx, readErr)
 	}
 	if full {
-		if !lease.current(ctx, *repo) {
-			if ctx.Err() == nil {
-				lease.invalidate()
-			}
-			return false
+		if ok, err := lease.current(ctx, *repo); !ok {
+			return false, err
 		}
-		// The artifact scan can take measurable time. Re-fetch the committed
-		// row so a scope/posture transition during that scan cannot pass by
-		// reusing the pre-scan Repo value.
-		repo, err = s.st.GetRepo(ctx, lease.repository)
-		if err != nil || repo == nil || !lease.active(*repo) {
-			if ctx.Err() == nil {
-				lease.invalidate()
-			}
-			return false
+		// Re-fetch the committed row after the artifact scan so a change
+		// during the scan cannot pass using the pre-scan snapshot.
+		repo, readErr = s.st.GetRepo(ctx, lease.repository)
+		if readErr != nil || repo == nil {
+			return false, focusedReadError(ctx, readErr)
 		}
-		return true
 	}
-	valid := ctx.Err() == nil && lease.active(*repo)
-	if !valid && ctx.Err() == nil {
-		lease.invalidate()
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
-	return valid
+	return lease.active(*repo)
+}
+
+func focusedReadError(ctx context.Context, err error) error {
+	if err == nil || errors.Is(err, store.ErrNotFound) {
+		return ctx.Err()
+	}
+	return errors.New("focused repository validation failed")
 }
 
 func (c *compiledSearch) filterCurrentWholeResult(
@@ -1047,14 +1047,14 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 			repo.IndexedAnalysisUnit.SearchIndexPosture ==
 				analysisunit.SearchIndexFocused
 		if focusedindex.IsPublishing(s.indexDir, repo.Name) {
-			if !focused {
-				releaseLeases()
-				return nil, fmt.Errorf(
-					"%w: repository %q publication is in progress",
-					ErrWholeGenerationChanged, repo.Name,
-				)
+			releaseLeases()
+			if focused {
+				return nil, errFocusedGenerationChanged
 			}
-			continue
+			return nil, fmt.Errorf(
+				"%w: repository %q publication is in progress",
+				ErrWholeGenerationChanged, repo.Name,
+			)
 		}
 		if focused {
 			lease, acquireErr := s.focused.acquire(
@@ -1065,10 +1065,18 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 					releaseLeases()
 					return nil, err
 				}
+				if focusedindex.IsPublishing(s.indexDir, repo.Name) || errors.Is(acquireErr, errFocusedGenerationChanged) {
+					releaseLeases()
+					return nil, errFocusedGenerationChanged
+				}
 				continue
 			}
-			if !s.validateFocusedLease(ctx, lease, true) {
+			if ok, err := s.validateFocusedLease(ctx, lease, true); !ok {
 				lease.release()
+				if err != nil {
+					releaseLeases()
+					return nil, err
+				}
 				continue
 			}
 			focusedLeases = append(focusedLeases, lease)

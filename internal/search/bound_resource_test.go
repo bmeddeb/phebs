@@ -199,8 +199,8 @@ func TestRunBoundSearchRetiredFocusedCannotEvictValidBase(t *testing.T) {
 		}},
 		validateFocused: func(
 			_ context.Context, lease *focusedLease, full bool,
-		) bool {
-			return lease == nil || !full
+		) (bool, error) {
+			return lease == nil || !full, nil
 		},
 	}
 	base := &resultTestStreamer{result: &zoekt.SearchResult{
@@ -295,13 +295,13 @@ func TestBoundStreamUsesOneFullGateAndConstantWorkPerMember(t *testing.T) {
 		}},
 		validateFocused: func(
 			_ context.Context, _ *focusedLease, full bool,
-		) bool {
+		) (bool, error) {
 			if full {
 				fullChecks.Add(1)
 			} else {
 				quickChecks.Add(1)
 			}
-			return true
+			return true, nil
 		},
 	}
 	var batches int

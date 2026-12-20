@@ -963,12 +963,12 @@ func TestFocusedCacheActualMaterializationHitsWithoutRevalidation(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	if !first.current(ctx, store.Repo{
+	if ok, err := first.current(ctx, store.Repo{
 		Name:                repository,
 		IndexedCommitHash:   head,
 		IndexedRevisions:    revisions,
 		IndexedAnalysisUnit: state,
-	}) {
+	}); !ok || err != nil {
 		t.Fatal(
 			"undeclared artifact invalidated immutable active binding",
 		)
@@ -1397,12 +1397,17 @@ func TestStreamStaleVersionDoesNotConsumeDisplayCap(t *testing.T) {
 }
 
 func TestFocusedResultTimeGateDropsScopeChangedQuery(t *testing.T) {
-	for _, stream := range []bool{false, true} {
-		name := "search"
-		if stream {
-			name = "stream"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		stream, marker bool
+	}{
+		{"search/scope", false, false},
+		{"search/marker", false, true},
+		{"stream/scope", true, false},
+		{"stream/marker", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := tc.stream
 			indexDir := t.TempDir()
 			repository := "example.com/acme/result-time"
 			commit := "1111111111111111111111111111111111111111"
@@ -1489,8 +1494,9 @@ func TestFocusedResultTimeGateDropsScopeChangedQuery(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("focused backend did not start")
 			}
-			st.setState(newState)
-			if err := os.WriteFile(
+			if !tc.marker {
+				st.setState(newState)
+			} else if err := os.WriteFile(
 				filepath.Join(indexDir, focusedindex.PublishingName(repository)),
 				[]byte(repository+"\n"), 0o600,
 			); err != nil {
@@ -1498,8 +1504,8 @@ func TestFocusedResultTimeGateDropsScopeChangedQuery(t *testing.T) {
 			}
 			close(blocking.release)
 			got := <-done
-			if got.err != nil {
-				t.Fatal(got.err)
+			if !errors.Is(got.err, errFocusedGenerationChanged) {
+				t.Fatalf("expected focused publication retry, got %v", got.err)
 			}
 			if len(got.files) != 0 {
 				t.Fatalf(

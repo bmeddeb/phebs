@@ -149,6 +149,8 @@ if [[ -n ${PHEBS_MEASURE_OWNER:-} ]]; then
   exit 0
 fi
 if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
+  export PHEBS_FOCUSED_INDEX="$PWD/bin/phebs-focused-index"
+  test -x "$PHEBS_FOCUSED_INDEX" || { echo 'run make bin/phebs-focused-index first' >&2; exit 1; }
   export PHEBS_ZOEKT_GIT_INDEX="$PWD/bin/zoekt-git-index"
   test -x "$PHEBS_ZOEKT_GIT_INDEX" || { echo 'run make bin/zoekt-git-index first' >&2; exit 1; }
   if $measure_cost; then
