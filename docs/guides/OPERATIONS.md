@@ -5627,6 +5627,23 @@ exercise the PostgreSQL path on a disposable database. The
 [scheduler comparison](../../PLAN.md#phebs-86-generation-scheduling-and-recovery)
 covers restart between pages, lease recovery and lost commit responses.
 
+A poll can find no work while schedules are pending. Check retry deadlines
+and the number of running chunks sharing each repository's tokens. With
+a stable queue and no competing claims or locks, PostgreSQL can skip a
+blocked prefix in one poll. SurrealDB checks up to 512 schedules per poll
+in each class. Starting at the front, allow one extra poll for each full
+page of blocked schedules ahead of ready work. Keep polling after an empty
+result. If a token becomes available behind the current scan position,
+SurrealDB returns to the front after a claim or a short page, including an
+empty page. Restarting the store also starts the scan at the front.
+
+These poll counts assume the queue has stopped changing. Concurrent
+workers may scan the same page. Inserting or retiring a schedule during
+a scan can move work behind the cursor until the next pass. The 512-row
+page limits what the client receives. SurrealDB can still scan and sort
+the entire active class on each poll. For a slow idle queue, check the
+size of the active backlog separately from archived schedules.
+
 Deleting a repository retires its service-state reconciliation, activation,
 relationship-v3 and typed-index schedules. Pending chunks from those
 schedules can no longer be claimed. A worker that already holds a lease

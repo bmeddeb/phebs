@@ -106,6 +106,7 @@ databases=(
   phebs_ev_lifecycle phebs_ev_downgrade phebs_ev_retired phebs_ev_repair
 
   phebs_publication phebs_pub_commit phebs_pub_recovery
+  phebs_gen_window_mixed phebs_gen_window_deferred phebs_gen_window_tokens
   phebs_generation phebs_gen_failure phebs_observation_progress phebs_relationship_failure phebs_gen_runner phebs_gen_recovery
   phebs_gen_delete phebs_status phebs_enum phebs_lease phebs_commit phebs_checkpoint
 )

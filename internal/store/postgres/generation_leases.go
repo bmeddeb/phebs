@@ -35,28 +35,25 @@ func scanChunk(row pgx.Row, extra ...any) (*store.GenerationChunk, error) {
 	return &c, nil
 }
 
-// Only active schedules enter the bounded fairness window. Skip busy
-// repositories and schedules with no due work before taking a token.
-// Only retry successors (priority $4) store an absolute application
+// Check the repository token and due work before limiting the result.
+// An ineligible prefix can keep its fairness positions indefinitely.
+// Only retry successors (priority $2) store an absolute application
 // timestamp. Release, reaping and relative deferral reset priority to
 // stale and write a database deadline, including on a retried chunk.
 // Compare each deadline on its originating clock in both claim checks.
 const generationDue = `(c.not_before IS NULL OR c.not_before<=
- CASE WHEN c.priority=$4 THEN $3::timestamptz ELSE statement_timestamp() END)`
+ CASE WHEN c.priority=$2 THEN $3::timestamptz ELSE statement_timestamp() END)`
 
-// generationDue binds $3 to application time and $4 to retry priority.
-const generationCandidate = `SELECT g.digest FROM (
- SELECT digest,repository,tokens,last_claimed_at,created_at,stage,succeeded FROM phebs.generation_schedule
- WHERE class=$1 AND status='active' AND pending>0
- ORDER BY last_claimed_at NULLS FIRST,created_at,repository,stage LIMIT $2
- ) g JOIN phebs.generation_repo r ON r.repository=g.repository
- WHERE r.running<g.tokens AND EXISTS (
+// generationDue binds $2 to retry priority and $3 to application time.
+const generationCandidate = `SELECT g.digest FROM phebs.generation_schedule g
+ JOIN phebs.generation_repo r ON r.repository=g.repository
+ WHERE g.class=$1 AND g.status='active' AND g.pending>0 AND r.running<g.tokens AND EXISTS (
  SELECT 1 FROM phebs.generation_chunk c WHERE c.digest=g.digest AND c.status='pending'
  AND (g.stage NOT IN ('service-state-v3-reconcile','service-state-v3-activate') OR c.item_offset=g.succeeded)
  AND ` + generationDue + ` LIMIT 1 OFFSET 0)
  ORDER BY g.last_claimed_at NULLS FIRST,g.created_at,g.repository,g.stage LIMIT 1 FOR UPDATE OF r SKIP LOCKED`
 
-// Use the same $3 and $4 bindings as generationCandidate for the locked recheck.
+// Use the same $2 and $3 bindings as generationCandidate for the locked recheck.
 const claimGeneration = `WITH candidate AS (
  SELECT c.id FROM phebs.generation_chunk c JOIN phebs.generation_schedule g ON g.digest=c.digest
  WHERE c.digest=$1 AND c.status='pending'
@@ -64,7 +61,7 @@ const claimGeneration = `WITH candidate AS (
  AND ` + generationDue + `
  ORDER BY priority,item_offset,attempt LIMIT 1 FOR UPDATE OF c)
  UPDATE phebs.generation_chunk c SET status='running',lease=replace(gen_random_uuid()::text,'-',''),
- claimed_by=$2,claimed_at=statement_timestamp(),heartbeat_at=statement_timestamp(),not_before=NULL
+ claimed_by=$4,claimed_at=statement_timestamp(),heartbeat_at=statement_timestamp(),not_before=NULL
  FROM candidate x,phebs.generation_schedule g,phebs.generation_repo r
  WHERE c.id=x.id AND g.digest=$1 AND g.status='active' AND g.pending>0
  AND r.repository=g.repository AND r.running<g.tokens RETURNING ` + chunkFields
@@ -76,8 +73,7 @@ func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.Generation
 	var chunk *store.GenerationChunk
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var digest string
-		const limit = store.MaxGenerationClaimCandidates * store.MaxGenerationActiveStagesPerRepository
-		err := tx.QueryRow(ctx, generationCandidate, class, limit, queueNow(ctx), store.GenerationPriorityRetry).Scan(&digest)
+		err := tx.QueryRow(ctx, generationCandidate, class, store.GenerationPriorityRetry, queueNow(ctx)).Scan(&digest)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return store.ErrNotFound
 		}
@@ -85,7 +81,7 @@ func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.Generation
 			return failure(ctx, errGeneration)
 		}
 		// Recheck eligibility on a fresh snapshot after locking the repository.
-		chunk, err = scanChunk(tx.QueryRow(ctx, claimGeneration, digest, worker, queueNow(ctx), store.GenerationPriorityRetry))
+		chunk, err = scanChunk(tx.QueryRow(ctx, claimGeneration, digest, store.GenerationPriorityRetry, queueNow(ctx), worker))
 		if err != nil {
 			return err
 		}

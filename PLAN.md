@@ -23428,3 +23428,66 @@ failed retries followed by success.
   original errors and distinguish `unsupported_stage` from
   `authority_changed` in private diagnostics and durable typed job text.
   No additional queries, scheduling changes or schema changes.
+- The service runtime retries through the dedicated begin methods, so
+  it never replays a retired service spec through generic dispatch, which
+  reports `unsupported_stage` once both the phase plan and the requested
+  schedule have been removed.
+
+### PHEBS-101 ready generation work beyond a blocked page
+
+- **2026-12-20 — Advance past a stable ineligible prefix.** Supersede the
+  PHEBS-86 claim window. On main, two polls on each backend missed ready
+  work behind 512 mixed delayed and token-limited schedules. Keep the
+  fairness order, per-class selection, within-schedule priorities, serial
+  service offsets and final transactional checks. PostgreSQL applies due
+  time and repository capacity before limiting the result to one unlocked
+  repository. Check both clocks again under the lock.
+- **Poll bound.** Assume stable order, no competing claims, no locked
+  repositories and a continuously eligible first ready schedule. From
+  the front with K blocked schedules ahead, allow one PostgreSQL poll
+  or `1 + floor(K / 512)` sequential SurrealDB polls on the same store
+  and class. SurrealDB remembers the next offset after a full missed
+  page. Success, a short page (including empty) or restart returns the
+  scan to the front. A hint grants no authority. Workers can read the
+  same page concurrently. Churn can move work behind the hint. This is
+  a poll bound for a stable queue, with no wall-clock or churn guarantee.
+- **Regression.** In `TestPostgresGenerationClaimWindow` give all 513
+  schedules a prior claim. Delay the first 512 with deferrals and future
+  retries, hold their sole repository token, or mix the two. Claim offset
+  one of schedule 513, check for idle, then release the first held token
+  where present. PostgreSQL claimed in one poll and SurrealDB in two,
+  including after release. Poll another class between misses.
+- **Dave, one race-enabled run.** For delayed, token-limited and mixed
+  pages respectively, SurrealDB made 513, 1 and 257 calls on a first
+  miss and again on idle. Each returned 512 schedules. Idle took 903,
+  83 and 456 ms. The next tail poll took three calls and returned three
+  rows. After release an empty page took one call before the successful
+  three-call poll returned 514 rows across its queries. PostgreSQL used
+  seven SQL calls and three returned rows per claim and four calls and
+  one returned row on idle (2.7–3.7 ms). These counts include control
+  queries. Timings are observations under load.
+- **Database work.** Separate PostgreSQL idle EXPLAIN ANALYZE runs after
+  the fixture finished visited 512, 511 and 511 pending schedules in
+  the same order, with one pending chunk index probe per schedule and
+  0, 511 and 255 repository probes. Two cases had already drained the
+  released repository. The 10,000-schedule archive fixture still measured
+  three relation rows for candidate selection, five for claim and zero
+  on idle. Live backlogs can cost a full scan of active pending work.
+  SurrealDB client rows exclude internal scans and skipped offsets.
+- **Concurrent changes.** Compare immutable page identities when advancing
+  or wrapping the per-store, per-class hint. A late miss from an earlier
+  pass cannot advance the same offset on a later pass. Retire the first
+  delayed schedule after a full miss, race four workers against expansion
+  of its replacement and check both offsets on both backends. Only the
+  replacement can run. Offset one must wait for offset zero to return
+  the sole repository token. After changes stop, allow the current pass
+  to finish before counting from the front.
+- **SurrealDB 3.2.0 on Dave.** Run EXPLAIN FULL on the production page
+  query in `TestPostgresGenerationSurrealScan`. With 10,000 superseded
+  schedules and no active ones, generation_schedule_ready emitted zero
+  rows. With 1,025 active schedules holding their sole token, the index
+  and sort each emitted 1,025 rows per poll at starts 0, 512 and 1,024.
+  The client received 512, 512 and 1. Three polls therefore processed
+  3,075 index rows across the pass. These are operator counts. They
+  exclude storage engine reads and separate due-chunk probes. Repeated
+  scans can cost quadratic work over a fully blocked live backlog.
