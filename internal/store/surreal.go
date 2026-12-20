@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -37,6 +38,7 @@ type Surreal struct {
 	stop             func()          // non-nil when we supervise a local child
 	engine           *localEngine    // exact unreaped child, never recovered from a runtime file
 	accounting       *storeCallOwner // captured for selected background calls; ordinary opens leave nil
+	claimStart       sync.Map        // GenerationResourceClass -> int, only after a full page of misses
 	boundedJobClaims bool            // immutable opt-in; captured before the store is exposed
 }
 

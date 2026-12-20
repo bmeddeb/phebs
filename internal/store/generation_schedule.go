@@ -1782,17 +1782,27 @@ func (s *Surreal) ClaimGenerationChunk(
 		worker == "" || len(worker) > MaxGenerationWorkerBytes || !utf8.ValidString(worker) {
 		return nil, errors.New("claim generation chunk: invalid class or worker")
 	}
+	// An ineligible prefix can keep its fairness positions indefinitely.
+	// Resume only a completely missed page. The hint belongs to this store
+	// and class. It never authorizes work or holds a lock over database I/O.
+	hint, _ := s.claimStart.Load(class)
+	start, _ := hint.(int)
 	results, err := storeQuery[[]generationScheduleRec](ctx, s.accounting, s.db, `
 SELECT * FROM generation_schedule WHERE resource_class = $class
 	AND status = 'active' AND pending > 0
 	ORDER BY last_claimed_at, created_at, repository, stage
-	LIMIT $limit`, map[string]any{"class": class, "limit": maxGenerationScheduleClaimCandidates}, storeRead())
+	LIMIT $limit START $start`, map[string]any{"class": class, "limit": maxGenerationScheduleClaimCandidates, "start": start}, storeRead())
 	if err != nil {
 		return nil, fmt.Errorf("claim generation chunk candidates: %w", err)
 	}
 	candidates := generationScheduleRows(results)
 	for _, record := range candidates {
 		schedule := record.schedule()
+		// This schedule alone can fill the repository. Other stages still
+		// share its tokens, so the authoritative check stays in the claim.
+		if schedule.Running >= schedule.RepositoryTokens {
+			continue
+		}
 		lease, leaseErr := newLeaseToken()
 		if leaseErr != nil {
 			return nil, leaseErr
@@ -1864,8 +1874,22 @@ SELECT * FROM generation_schedule WHERE resource_class = $class
 			if chunkErr != nil {
 				return nil, chunkErr
 			}
+			if start != 0 {
+				s.claimStart.CompareAndDelete(class, start)
+			}
 			return &chunk, nil
 		}
+	}
+	// Concurrent workers may have scanned the same page. Advance once,
+	// and wrap on a short page even if the active set shrank meanwhile.
+	if len(candidates) == maxGenerationScheduleClaimCandidates {
+		if start == 0 {
+			s.claimStart.LoadOrStore(class, len(candidates))
+		} else {
+			s.claimStart.CompareAndSwap(class, start, start+len(candidates))
+		}
+	} else if start != 0 {
+		s.claimStart.CompareAndDelete(class, start)
 	}
 	return nil, fmt.Errorf("claim generation chunk: %w", ErrNotFound)
 }
