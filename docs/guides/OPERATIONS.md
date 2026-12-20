@@ -5108,6 +5108,15 @@ scale, migration/decommission conclusion, or release authority.
 
 ### Experimental PostgreSQL server
 
+**Qualification status, 2026-12-20.** The
+[readiness decision](../../PLAN.md#phebs-97-single-node-readiness-decision)
+covers one Linux amd64 server with co-located PostgreSQL 18 and persistent
+local storage. The qualified candidate still logs the experimental warning
+and has not been published. The public v0.3.28 package predates this
+backend. Use a package whose release notes include PostgreSQL support
+and [verify it on both profiles](#check-a-local-build-on-both-backends)
+before deploying.
+
 Omitting `storage` keeps supervised SurrealDB. An explicit
 `storage.backend: surrealdb` also selects it. Use PostgreSQL 18 only on a
 dedicated experimental installation. There is one writer process. The

@@ -20991,6 +20991,15 @@ real-store suite, `ci-static`, `ci-go`, `ci-race`, documentation and glossary
 results. Hold promotion for outstanding verification, unresolved correctness
 or recovery issues, or changes to the tested integration head.
 
+**2026-12-20 · PHEBS-97 complete.** The [single-node decision](../PLAN.md#phebs-97-single-node-readiness-decision)
+covers the Linux amd64 candidate from `678063dc`. Both built-in trust
+checks and both upgrade and recovery paths passed. All five gates ran on
+that revision, including 99 PostgreSQL integration tests in ten packages.
+[PHEBS-107](https://kite.meddeb.me/phebs/browse/PHEBS-107/) covers
+publication retries over HTTP and MCP on both stores. See
+[PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/) for the package
+identity and results. Publication is a separate release step.
+
 ### T48.1a current inventory
 
 *Its remaining-lane table is superseded for current sequencing by the

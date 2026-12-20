@@ -6333,6 +6333,15 @@ show that even unchanged work is sensitive to round trips. Remote capacity,
 additional PostgreSQL majors and horizontal scaling remain outside this
 decision. Existing installations continue using SurrealDB 3.2.0.
 
+**2026-12-20 readiness decision.** [PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/)
+qualified optional PostgreSQL 18 for one Linux amd64 Phebs process, a
+dedicated co-located database and persistent local storage. SurrealDB
+remains the default. The [signed candidate](../PLAN.md#phebs-97-single-node-readiness-decision)
+is unpublished. Verify the distribution package on both profiles before
+shipping. Remote database placement remains a separate
+[PHEBS-106](https://kite.meddeb.me/phebs/browse/PHEBS-106/) investigation.
+P6 remains unscheduled.
+
 ## On demand
 
 Epic 32 measured the target whole repository and did not trigger P6. P6 remains
