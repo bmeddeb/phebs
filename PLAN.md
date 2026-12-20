@@ -23533,3 +23533,7 @@ failed retries followed by success.
   both selected point and list reads across restarts. On a first catalog
   with 300 private rows, invalidate the second page, verify the first
   page and pointer survive, then retry and check the next summary.
+- **Native backup compatibility.** Admit only the exact SurrealDB 3.2.0
+  field declaration exported for `service_state_v3_current.reconcile_prior`.
+  Keep the existing field grammar and frozen export fixtures unchanged.
+  Check a fresh operator export and the normal backup and restore paths.
