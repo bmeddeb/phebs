@@ -154,7 +154,7 @@ func hostPrefix(base string) (string, error) {
 }
 
 // cloneOrigin returns the scheme and host a connection's clone URLs must
-// live on; empty host means unconstrained (operator-configured git URLs).
+// live on. Generic Git is checked separately against its full resolved URL.
 func cloneOrigin(conn config.Connection) (scheme, host string) {
 	switch conn.Type {
 	case "github":
@@ -181,6 +181,15 @@ func cloneOrigin(conn config.Connection) (scheme, host string) {
 var testAllowOffOriginClones = false
 
 func checkCloneURL(conn config.Connection, cloneURL string) error {
+	// Generic Git has one configured target. A persistent claim by name
+	// can outlive removal and reuse of that name, even on the same host.
+	if conn.Type == "git" {
+		source, err := resolveGenericGitSource(conn.URL)
+		if err != nil || source.cloneURL != cloneURL {
+			return errors.New("stored clone target differs from configured Git source")
+		}
+		return nil
+	}
 	if testAllowOffOriginClones {
 		return nil
 	}

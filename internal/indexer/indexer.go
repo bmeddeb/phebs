@@ -307,7 +307,7 @@ type Indexer struct {
 	// Snapshots supplies the validated per-repository selector -> full Git ref
 	// allowlist. Each index job resolves it from the current configuration
 	// generation. HEAD is always implicit and is never present in that map.
-	Snapshots config.Source
+	Snapshots *config.Snapshots
 	// AnalysisUnits is the validated repository-keyed semantic scope. Its
 	// presence selects the focused child and manifest-bound publication.
 	AnalysisUnits map[string]analysisunit.Scope
@@ -436,16 +436,32 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 			return fmt.Errorf("index %s: derived-artifact admission: %w", repo.Name, err)
 		}
 	}
+	publish := func(fn func() error) error {
+		current, err := ix.Snapshots.WithRevisions(snap, repo.Name, fn)
+		if !current {
+			return store.WithDeferral(errors.New("index selectors changed during build"))
+		}
+		return err
+	}
 	if unit == nil {
-		reactivated, reactivateErr := focusedindex.ReactivatePriorSearchGeneration(
-			ctx, indexDir, repo.Name, revisions,
-		)
-		if reactivateErr != nil {
-			return fmt.Errorf("index %s: reactivate prior search generation: %w", repo.Name, reactivateErr)
+		var reactivated bool
+		err := publish(func() error {
+			var err error
+			reactivated, err = focusedindex.ReactivatePriorSearchGeneration(ctx, indexDir, repo.Name, revisions)
+			if err != nil {
+				return fmt.Errorf("index %s: reactivate prior search generation: %w", repo.Name, err)
+			}
+			if !reactivated {
+				return nil
+			}
+			return ix.commitPublishedIndex(ctx, repo, head, revisions, unit, indexDir)
+		})
+		if err != nil {
+			return err
 		}
 		if reactivated {
 			ix.verbosef("index %s: reactivated retained prior search generation", repo.Name)
-			if err := ix.commitPublishedIndex(ctx, repo, head, revisions, unit, indexDir); err != nil {
+			if err := ix.afterIndexed(ctx, repo.Name, head); err != nil {
 				return err
 			}
 			return ix.observeReuse(ctx, repo.Name, head, IndexReuseReactivated)
@@ -718,16 +734,23 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 			repo.Name, result.OpenedBlobCount, result.OpenedBlobBytes,
 			result.OutOfUnitBlobReads, result.ShardCount,
 		)
-		if err := focusedindex.PublishFocused(
-			ctx, indexDir, stageDir, repo.Name, unit, revisions,
+	}
+	if err := publish(func() error {
+		if unit != nil {
+			if err := focusedindex.PublishFocused(
+				ctx, indexDir, stageDir, repo.Name, unit, revisions,
+			); err != nil {
+				return ix.failPublication(ctx, repo.Name, indexDir, err, false)
+			}
+		} else if err := focusedindex.PublishWholeGenerationDelta(
+			ctx, indexDir, stageDir, sourceStageDir, repo.Name, revisions,
+			sourceManifest, delta,
 		); err != nil {
-			return ix.failPublication(ctx, repo.Name, indexDir, err, false)
+			return ix.failPublication(ctx, repo.Name, indexDir, err, true)
 		}
-	} else if err := focusedindex.PublishWholeGenerationDelta(
-		ctx, indexDir, stageDir, sourceStageDir, repo.Name, revisions,
-		sourceManifest, delta,
-	); err != nil {
-		return ix.failPublication(ctx, repo.Name, indexDir, err, true)
+		return ix.commitPublishedIndex(ctx, repo, head, revisions, unit, indexDir)
+	}); err != nil {
+		return err
 	}
 	totalShardBytes := dirBytes(indexDir)
 	shardBytes.Set(totalShardBytes)
@@ -735,7 +758,7 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 		"index %s: %s complete duration=%s total_shard_bytes=%.0f",
 		repo.Name, childName, duration.Round(time.Millisecond), totalShardBytes,
 	)
-	return ix.commitPublishedIndex(ctx, repo, head, revisions, unit, indexDir)
+	return ix.afterIndexed(ctx, repo.Name, head)
 }
 
 func (ix *Indexer) commitPublishedIndex(
@@ -794,7 +817,7 @@ func (ix *Indexer) commitPublishedIndex(
 		return fmt.Errorf("index %s: expose committed publication: %w", repo.Name, err)
 	}
 	ix.verbosef("index %s: committed index state at %s", repo.Name, head)
-	return ix.afterIndexed(ctx, repo.Name, head)
+	return nil
 }
 
 func finishCommittedPublication(

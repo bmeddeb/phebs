@@ -22640,6 +22640,10 @@ fixture does not exercise partition inventory and observation file reads.
   connections segment (Ben's #223 review follow-up).** Guarding the first
   segment on `len(c.Connections) > 0` keeps a precedence-only change to
   `connections order: <names>`; the test now asserts the exact line.
+- **2026-12-18 — Issue #220 PR 3.** The initial SIGHUP and online
+  backup implementation from #233 follows #232. See PHEBS-103 below
+  for the integrated behavior and remaining reconciliation scope.
+
 ### PHEBS-90 Service catalogs and activation
 
 **2026-12-16.** Schema 14 stores canonical catalog objects, authority
@@ -23537,3 +23541,42 @@ failed retries followed by success.
   field declaration exported for `service_state_v3_current.reconcile_prior`.
   Keep the existing field grammar and frozen export fixtures unchanged.
   Check a fresh operator export and the normal backup and restore paths.
+
+### PHEBS-103 SIGHUP and online backup follow-up
+
+- **2026-12-20 — Local integration.** Apply the reviewed #233 change
+  (`151fb44c`) to main after #248. Keep the generation claim cursor and
+  the supervised runtime descriptor. Only a store that can update its
+  local descriptor may reload. PostgreSQL continues to require restart
+  because its owner session binds the startup configuration.
+- **Candidate validation.** Serialize loading and validation with the
+  active snapshot. Require exactly one mapping and explicit
+  `connections: []` to clear a populated list. Reject nulls and trailing
+  documents before changing either generation or digest. Keep loader
+  details out of rejection logs. Document the first local watcher and
+  the Kubernetes startup copy.
+- **Fetch.** Resolve the generic Git URL as for sync and compare the
+  entire clone target before choosing credentials. A name can survive
+  removal and reuse. Host connectors retain their origin checks.
+- **Activation.** Serialize reloads through the bounded drain. Take the
+  shared publication lock and the configuration writer lock, check the
+  runtime token and replace the descriptor before swapping the snapshot.
+  Failure before rename keeps the old pair. A directory sync error after
+  rename warns and activates the new pair. Release publication locks
+  before waiting up to 30 seconds for readers. Online backup compares
+  the full runtime, including token and digest, under its exclusive lock
+  before opening the store. The digest includes comments and whitespace.
+- **Index publication.** Compare the resolved snapshot's selector map
+  with the active map under the read side of the configuration lock.
+  Hold it across shard selection, the durable row and final visibility
+  for retained, focused and whole generations. Defer a changed binding.
+  Child builds, downstream callbacks and the drain run outside this
+  lock. An unrelated edit can leave the selector map unchanged.
+  Reconciliation of previously published indexes is separate work.
+- **Signals.** Subscribe before advertising readiness. Coalesce signals
+  during a reload, stop processing on cancellation and unsubscribe after
+  deferred cleanup. Subprocesses signal at listen and during shutdown.
+- **Regression coverage.** Exercise both backup lock orders, failed
+  staging and post-rename sync, selection changes during a first build
+  followed by retry, and Git removal and name reuse. The original #233
+  tests run separately via a Go overlay against the same code.

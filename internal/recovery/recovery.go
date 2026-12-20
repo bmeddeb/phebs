@@ -402,6 +402,18 @@ func Create(ctx context.Context, opts BackupOptions) (_ Manifest, retErr error) 
 		return Manifest{}, fmt.Errorf("acquire consistent index backup lock: %w", err)
 	}
 	defer releaseBackup()
+	// The initial check precedes staging and may have waited behind a
+	// publisher. Reload holds the shared side across descriptor and snapshot.
+	current, err := store.ReadLocalRuntime(dataDir)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("discover live phebs store: %w", err)
+	}
+	if current.ConfigSHA256 != configSHA256 {
+		return Manifest{}, errors.New("backup config digest differs from the live server configuration")
+	}
+	if current != runtime {
+		return Manifest{}, errors.New("discover live phebs store: runtime changed while waiting for backup lock")
+	}
 	validationStore, err := store.Open(
 		ctx, runtime.Endpoint, "root", runtime.Pass, "phebs", "phebs",
 	)

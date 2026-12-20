@@ -509,3 +509,37 @@ func TestReloadMisuseAfterEnd(t *testing.T) {
 		t.Fatalf("Current().Generation = %d, want 2", got)
 	}
 }
+
+func TestIndexPublicationOrdersReload(t *testing.T) {
+	s := NewSnapshots(&Config{Revisions: RevisionAllowlist{"repo": {"one": "refs/heads/a"}}})
+	snap := s.Current()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan bool, 1)
+	go func() {
+		ok, err := s.WithRevisions(snap, "repo", func() error { close(entered); <-release; return nil })
+		finished <- ok && err == nil
+	}()
+	<-entered
+	// TryLock checks that a writer cannot enter between the check and commit.
+	if s.publication.TryLock() {
+		s.publication.Unlock()
+		close(release)
+		t.Fatal("configuration swap admitted during publication")
+	}
+	if s.Current() != snap {
+		t.Fatal("snapshot changed")
+	}
+	close(release)
+	if !<-finished {
+		t.Fatal("publication refused")
+	}
+	r := s.BeginReload()
+	defer r.End()
+	if _, err := r.Publish(&Config{Revisions: RevisionAllowlist{"repo": {"one": "refs/heads/b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := s.WithRevisions(snap, "repo", func() error { t.Fatal("retargeted selector published"); return nil }); ok {
+		t.Fatal("old binding admitted")
+	}
+}

@@ -16,6 +16,11 @@ Every referenced environment variable in a secret field must exist and be
 non-empty; this applies to legacy API/webhook secrets, bootstrap passwords,
 OIDC client secrets, PATs, inline App keys, and Git HTTP credentials. A
 missing variable stops startup rather than silently weakening authentication.
+A file-backed server with supervised SurrealDB can reload `connections`
+and `revisions` on `SIGHUP`. Use one complete YAML mapping. To remove
+all configured connections, write `connections: []` explicitly. Restart
+for other sections or for PostgreSQL. For reload and backup details see
+[OPERATIONS.md](OPERATIONS.md) under *Reloading configuration*.
 
 ### Config file permissions
 

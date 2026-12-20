@@ -1,0 +1,188 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/bmeddeb/phebs/internal/config"
+	"github.com/bmeddeb/phebs/internal/diagnostics"
+	"github.com/bmeddeb/phebs/internal/focusedindex"
+	"github.com/bmeddeb/phebs/internal/recovery"
+	"github.com/bmeddeb/phebs/internal/store"
+	"gopkg.in/yaml.v3"
+)
+
+// serveReloadDrainTimeout bounds how long an accepted reload waits for readers
+// of older generations before it releases the reload lock. A fetch can hold
+// its snapshot while it waits for the mirror lock and an index build runs much
+// longer than revision resolution, so the wait is advisory: a timeout leaves
+// the new generation live and only records that older readers are still
+// finishing on their own snapshots. Tests shorten it.
+var serveReloadDrainTimeout = 30 * time.Second
+
+var errServeConfigNotFileBacked = errors.New("configuration is not file-backed")
+
+// reloadResult reports an accepted reload. Drain is "complete" when every
+// older reader finished within the timeout, "incomplete" when some are still
+// running, or "interrupted" when the process started shutting down.
+type reloadResult struct {
+	Generation uint64
+	Changes    config.Changes
+	Drain      string
+	Wait       time.Duration
+	// DigestErr reports a durability warning after a successful rename.
+	DigestErr error
+}
+
+// startServeReload handles SIGHUP once every consumer is wired. The loop
+// stops with the process context.
+func startServeReload(d *serveDeps) {
+	// Register synchronously before the listener can advertise readiness.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP)
+	d.stopReloadSignals = func() { signal.Stop(signals) }
+	d.runBackground(func() { reloadLoop(d.ctx, d, signals, reloadServeConfig) })
+}
+
+// reloadLoop applies SIGHUP one reload at a time. A signal that arrives while
+// a reload is running leaves one pending attempt in the channel, so the final
+// file state is always applied.
+func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, reload func(context.Context, *serveDeps) (reloadResult, error)) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-signals:
+			if ctx.Err() != nil {
+				return
+			}
+		}
+		result, err := reload(ctx, d)
+		switch {
+		case errors.Is(err, errServeConfigNotFileBacked):
+			diagnostics.Logf("config reload ignored: %v", err)
+		case err != nil:
+			diagnostics.Logf("config reload rejected: %v", err)
+		default:
+			diagnostics.Logf("config reload accepted gen=%d %s drain=%s wait=%s", result.Generation, result.Changes, result.Drain, result.Wait.Round(time.Millisecond))
+			if result.DigestErr != nil {
+				log.Printf("WARNING: config reload gen=%d is live but backup descriptor durability is uncertain", result.Generation)
+			}
+		}
+	}
+}
+
+// Local SurrealDB publishes a descriptor. PostgreSQL binds its backup
+// identity to the running owner session and still requires a restart.
+type localDigestPublisher interface {
+	UpdateLocalConfigDigest(string) error
+}
+
+// reloadServeConfig loads the candidate from the original -config path and
+// activates it when it is valid and reloadable. A rejected candidate returns
+// an error and leaves the running configuration and the backup digest
+// untouched. An accepted one is published even when older readers outlast the
+// drain timeout; only a shutdown interrupts the wait.
+func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) {
+	var result reloadResult
+	if d.semanticLaunch != nil || d.flags.configPath == "" {
+		return result, errServeConfigNotFileBacked
+	}
+	publisher, ok := d.st.(localDigestPublisher)
+	if !ok {
+		return result, errors.New("configuration changes on this backend require a restart")
+	}
+	reload := d.snapshots.BeginReload()
+	defer reload.End()
+	active := reload.Current().Config
+	candidate, raw, err := newServeConfigSource(d.flags).load()
+	if err != nil {
+		// Decoder errors can quote values from the file. The signal loop logs this error.
+		return result, errors.New("load: could not read or validate configuration")
+	}
+	if err := validateReloadDocument(raw, len(active.Connections) > 0 && len(candidate.Connections) == 0); err != nil {
+		return result, err
+	}
+	changes := config.Diff(active, candidate)
+	if len(changes.Restart) > 0 {
+		return result, fmt.Errorf("restart-bound sections changed: %s", strings.Join(changes.Restart, ", "))
+	}
+	// Share the mutation side with index work. An exclusive backup either
+	// finishes first or revalidates the new descriptor. Release before drain.
+	release, err := focusedindex.AcquireMutationLock(ctx, filepath.Join(active.Server.DataDir, "index"))
+	if err != nil {
+		return result, errors.New("cannot acquire backup exclusion")
+	}
+	published, err := reload.PublishPrepared(candidate, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := publisher.UpdateLocalConfigDigest(recovery.ConfigDigest(raw))
+		if errors.Is(err, store.ErrRuntimeDurability) {
+			result.DigestErr = err
+			return nil
+		}
+		if err != nil {
+			return errors.New("cannot publish backup descriptor")
+		}
+		return nil
+	})
+	release()
+	if err != nil {
+		return result, fmt.Errorf("publish: %w", err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, serveReloadDrainTimeout)
+	defer cancel()
+	started := time.Now()
+	err = reload.WaitIdle(waitCtx)
+	result.Wait = time.Since(started)
+	switch {
+	case err == nil:
+		result.Drain = "complete"
+	case errors.Is(err, context.DeadlineExceeded):
+		result.Drain = "incomplete"
+	case ctx.Err() != nil:
+		result.Drain = "interrupted"
+	default:
+		return result, fmt.Errorf("wait: %w", err)
+	}
+	result.Generation = published.Generation
+	result.Changes = changes
+	return result, nil
+}
+
+// A typed decode alone accepts null as a zero Config and stops at the
+// first YAML document. Check the very bytes that will identify the backup.
+func validateReloadDocument(raw []byte, clearing bool) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	var doc, extra yaml.Node
+	if decoder.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode ||
+		doc.Content[0].ShortTag() != "!!map" || !errors.Is(decoder.Decode(&extra), io.EOF) {
+		return errors.New("load: expected one complete YAML mapping")
+	}
+	entries := doc.Content[0].Content
+	for i := 0; i+1 < len(entries); i += 2 {
+		if entries[i].Value != "connections" {
+			continue
+		}
+		value := entries[i+1]
+		if value.ShortTag() == "!!null" || (clearing && (value.Kind != yaml.SequenceNode || len(value.Content) != 0)) {
+			return errors.New("load: use connections: [] to remove all connections")
+		}
+		return nil
+	}
+	if clearing {
+		return errors.New("load: use connections: [] to remove all connections")
+	}
+	return nil
+}

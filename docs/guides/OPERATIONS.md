@@ -1734,6 +1734,7 @@ $DATA/                     # server.data_dir, default ~/.phebs
 ├── .surreal-child-pass    # mode-0600 root password bound to this db/; back up with db/
 ├── .surreal-runtime.json  # private, process-owned live-backup rendezvous
 ├── .surreal-runtime.lock  # owner lock a running server holds; empty, never deleted
+├── .surreal-runtime-*   # transient staging file while a reload republishes the digest; a crash can leave one behind, harmless and safe to delete while no server runs
 ├── repos/<host>/<path>.git  # bare mirrors
 ├── candidates/            # derived candidate manifests and NDJSON members
 ├── observation-plans/     # restartable derived Go partition planning state
@@ -1797,6 +1798,61 @@ committed. Startup reports the error without retrying the failed group or
 falling back to individual statements. A transport failure does not establish
 whether the transaction committed; investigate the error before restarting.
 The source-definition guard is not a database-row or memory limit.
+
+### Reloading configuration
+
+With supervised SurrealDB, a `serve` process started with `-config` can
+reload `connections` and `revisions` on `SIGHUP`. Other sections and
+PostgreSQL require a restart. Instances started from defaults and
+exact-mode semantic launches ignore reloads. The `backup` and `restore`
+commands do not handle reloads.
+
+Write one complete YAML mapping to a private file beside the active
+file, rename it into place, then run `kill -HUP <pid>`. Use an explicit
+`connections: []` to clear a populated list. Omitting that list,
+leaving a bare `connections:` key or appending another YAML document
+rejects the edit. Rejection leaves the running snapshot and backup
+digest unchanged. The log omits loader details that may contain secrets.
+
+Restart if the server started without a watched local repository and
+you add the first one. An existing watcher reads the new configuration
+on its next tick. In the community Kubernetes kit, the `copy-config`
+init container copies the ConfigMap into a private file at pod startup.
+After changing that ConfigMap, run
+`kubectl -n phebs rollout restart deploy/phebs`. Signalling the old pod
+would reread its startup copy.
+
+Reloads run one at a time. Signals during a reload queue one follow-up
+attempt. Look for these outcomes in the log.
+
+- `config reload accepted gen=N <changes> drain=complete|incomplete wait=…` —
+  the new generation is live. The changes name connections, repositories and
+  selectors, never secret values; a comment-only or whitespace-only edit is
+  accepted as `no changes`.
+- `config reload rejected: …` — the candidate failed the same permission
+  check, strict parse and validation as startup, or changed a restart-bound
+  section, which the line names. Nothing was published and the running
+  configuration is unchanged; fix the file and signal again.
+- `config reload ignored: configuration is not file-backed`.
+
+`drain` reports whether readers of the previous generation finished
+within 30 seconds. A timeout leaves the new generation active and logs
+`incomplete`. To roll back, restore the previous file and signal again.
+
+The online backup digest covers the exact file bytes, including comments.
+A running backup delays activation. A waiting backup rechecks the
+server identity and digest after acquiring its lock. If the server
+or file changed, retry with the active configuration. A descriptor
+write failure before rename leaves the previous configuration active.
+A directory sync warning after rename means the new configuration is
+live and the renamed descriptor may be lost on a crash. Check storage
+health and retry the reload after resolving the sync failure.
+
+When a Git connection name is reused with a different URL, a fetch
+against an old stored target is refused. Sync that connection to refresh
+its repository claims. An index build whose selectors changed during
+the build is deferred for retry. Reload alone does not schedule a full
+reconciliation of existing indexes.
 
 ### Backup & restore
 

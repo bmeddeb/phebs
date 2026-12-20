@@ -745,6 +745,7 @@ func serve(ctx context.Context, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	startServeReload(d)
 	return runServeListener(d, handler)
 }
 

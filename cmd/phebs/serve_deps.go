@@ -43,7 +43,8 @@ type serveDeps struct {
 	// deferred holds every deferred shutdown action in registration order.
 	// runDeferred drains it LIFO when serve returns, exactly matching the
 	// ordering the inline defers had.
-	deferred []func(retErr *error)
+	deferred          []func(retErr *error)
+	stopReloadSignals func()
 
 	flags          *serveFlags
 	exactReports   bool
@@ -133,6 +134,11 @@ func (d *serveDeps) deferFunc(fn func(retErr *error)) {
 }
 
 func (d *serveDeps) runDeferred(retErr *error) {
+	// Keep SIGHUP caught after the reload loop exits, including while
+	// the store and the other deferred owners are shutting down.
+	if d.stopReloadSignals != nil {
+		defer d.stopReloadSignals()
+	}
 	for _, fn := range d.deferred {
 		defer fn(retErr)
 	}

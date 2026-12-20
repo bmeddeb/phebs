@@ -1105,6 +1105,90 @@ func publishLocalRuntime(owner *localRuntimeOwner, runtime LocalRuntime) (func()
 	}, nil
 }
 
+// publishedLocalRuntime remembers the descriptor a supervised local store
+// published, so a configuration reload can republish its config digest while
+// the owner lock stays held.
+type publishedLocalRuntime struct {
+	dataDir string
+	token   string
+	mu      sync.Mutex
+}
+
+// ErrRuntimeDurability means rename already installed the new descriptor.
+// Its directory sync failed. The new digest must still go live.
+var ErrRuntimeDurability = errors.New("local runtime directory sync failed after rename")
+
+// UpdateLocalConfigDigest republishes the live-backup rendezvous with the
+// digest of the configuration being activated, so an online backup made
+// with that configuration file passes recovery's digest check. The rewrite is
+// atomic: a concurrent backup reads either the previous or the new descriptor,
+// never a partial one. Stores that do not supervise the local child are
+// refused, as is a digest that is not a SHA-256.
+func (s *Surreal) UpdateLocalConfigDigest(configSHA256 string) error {
+	if s.local == nil {
+		return errors.New("update local config digest: the store does not supervise a local child")
+	}
+	return s.local.republishConfigDigest(configSHA256)
+}
+
+func (p *publishedLocalRuntime) republishConfigDigest(configSHA256 string) error {
+	if !validSHA256(configSHA256) {
+		return errors.New("update local config digest: digest is invalid")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	current, err := ReadLocalRuntime(p.dataDir)
+	if err != nil {
+		return fmt.Errorf("update local config digest: %w", err)
+	}
+	if current.Token != p.token {
+		return errors.New("update local config digest: descriptor is not the one this server published")
+	}
+	current.ConfigSHA256 = configSHA256
+	if err := writeLocalRuntime(p.dataDir, current, fsyncDir); err != nil {
+		return fmt.Errorf("update local config digest: %w", err)
+	}
+	return nil
+}
+
+// writeLocalRuntime replaces the descriptor atomically: the replacement is
+// written and synced beside it under a private mode, then renamed over it,
+// so a concurrent reader sees either complete version. Only failures before
+// rename preserve the old descriptor.
+func writeLocalRuntime(dataDir string, runtime LocalRuntime, syncDir func(string) error) error {
+	if err := validateRuntime(runtime); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(runtime)
+	if err != nil {
+		return fmt.Errorf("encode local runtime: %w", err)
+	}
+	encoded = append(encoded, '\n')
+	temp, err := os.CreateTemp(dataDir, ".surreal-runtime-*")
+	if err != nil {
+		return fmt.Errorf("stage local runtime: %w", err)
+	}
+	defer func() { _ = os.Remove(temp.Name()) }() // a no-op once the rename succeeded
+	if _, err := temp.Write(encoded); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write local runtime: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("sync local runtime: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close local runtime: %w", err)
+	}
+	if err := os.Rename(temp.Name(), filepath.Join(dataDir, localRuntimeName)); err != nil {
+		return fmt.Errorf("replace local runtime: %w", err)
+	}
+	if err := syncDir(dataDir); err != nil {
+		return fmt.Errorf("%w: %w", ErrRuntimeDurability, err)
+	}
+	return nil
+}
+
 // ReadLocalRuntime reads and validates the private live-backup rendezvous.
 func ReadLocalRuntime(dataDir string) (LocalRuntime, error) {
 	path := filepath.Join(dataDir, localRuntimeName)
