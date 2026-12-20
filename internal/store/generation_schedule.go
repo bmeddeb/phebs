@@ -1584,8 +1584,9 @@ COMMIT;`, map[string]any{
 	return ErrGenerationStale
 }
 
-// GetGenerationScheduleFailure returns only the final failed attempt for an
-// exact current settled schedule. The caller must still re-read the schedule
+// GetGenerationScheduleFailure considers only failed attempts with no
+// successor at that offset. Prefer the highest terminal attempt, then
+// the lowest offset. The caller must still re-read the current schedule
 // after composing a larger projection to close the ordinary read fence.
 func (s *Surreal) GetGenerationScheduleFailure(
 	ctx context.Context,
@@ -1602,7 +1603,10 @@ func (s *Surreal) GetGenerationScheduleFailure(
 	results, err := storeQuery[[]generationChunkRec](ctx, s.accounting, s.db, `
 SELECT * FROM generation_schedule_chunk
 	WHERE schedule_digest = $digest AND status = 'failed'
-	ORDER BY attempt DESC LIMIT 1`, map[string]any{"digest": scheduleDigest}, storeRead())
+	AND array::len((SELECT VALUE id FROM generation_schedule_chunk
+		WHERE schedule_digest = $digest AND offset = $parent.offset
+		AND attempt > $parent.attempt LIMIT 1)) = 0
+	ORDER BY attempt DESC, offset ASC LIMIT 1`, map[string]any{"digest": scheduleDigest}, storeRead())
 	if err != nil {
 		return nil, fmt.Errorf("read generation schedule failure: %w", err)
 	}

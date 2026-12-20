@@ -177,7 +177,7 @@ func TestLocalGenerationChunkReaderReportsAuthoritativeLeaseState(t *testing.T) 
 		"example.invalid/relationship-progress", "sha256:"+strings.Repeat("8", 64),
 	)
 	failureSpec.Stage = "service-relationship"
-	failureSpec.TotalItems, failureSpec.ChunkItems = 1, 1
+	failureSpec.TotalItems, failureSpec.ChunkItems = 2, 1
 	failureSchedule, err := state.EnqueueGenerationSchedule(t.Context(), failureSpec)
 	if err != nil {
 		t.Fatal(err)
@@ -212,17 +212,34 @@ func TestLocalGenerationChunkReaderReportsAuthoritativeLeaseState(t *testing.T) 
 	); err != nil {
 		t.Fatal(err)
 	}
+	// A sibling recovers on attempt two. Its private retry failures must
+	// not obscure the original typed relationship refusal in progress.
+	for attempt := range 3 {
+		sibling, err := state.ClaimGenerationChunk(t.Context(), failureSpec.ResourceClass, "relationship-worker")
+		if err != nil || sibling.Offset != 1 || sibling.Attempt != attempt {
+			t.Fatalf("claim sibling attempt %d: %v", attempt, err)
+		}
+		if attempt == 2 {
+			err = state.CompleteGenerationChunk(t.Context(), *sibling)
+		} else {
+			_, err = state.RetryGenerationChunk(t.Context(), *sibling, "private transient failure", time.Now().Add(-time.Second))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	progress, err := reader.GenerationScheduleProgress(
 		t.Context(), failureSpec.Repository, failureSpec.Stage,
 	)
 	if err != nil || progress.Schema != GenerationScheduleProgressSchema ||
 		progress.ScheduleDigest != failureSchedule.Digest ||
 		progress.Generation != failureSpec.Generation ||
-		progress.Status != GenerationScheduleSettled || progress.Total != 1 ||
-		progress.Pending != 0 || progress.Running != 0 || progress.Succeeded != 0 ||
+		progress.Status != GenerationScheduleSettled || progress.Total != 2 ||
+		progress.Pending != 0 || progress.Running != 0 || progress.Succeeded != 1 ||
 		progress.Failed != 1 || progress.Failure == nil ||
-		progress.Failure.ScheduleDigest != failureSchedule.Digest ||
+		progress.Failure.ScheduleDigest != failureSchedule.Digest || progress.Failure.Attempt != 0 ||
 		progress.Failure.Refusal == nil ||
+		progress.Failure.Refusal.Classification != pipelinerefusal.ClassificationLimit ||
 		progress.Failure.Refusal.Stage != pipelinerefusal.StageRelationshipKafkaProjection ||
 		progress.Failure.Refusal.Dimension != pipelinerefusal.DimensionResidentBytes {
 		t.Fatalf("settled relationship progress = %+v, %v", progress, err)

@@ -392,8 +392,11 @@ func (s *Store) GetGenerationScheduleFailure(ctx context.Context, repo, stage, d
 	var message string
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	err = s.pool.QueryRow(ctx, `SELECT attempt,error FROM phebs.generation_chunk
- WHERE digest=$1 AND status='failed' ORDER BY attempt DESC LIMIT 1`, digest).Scan(&attempt, &message)
+	err = s.pool.QueryRow(ctx, `SELECT c.attempt,c.error FROM phebs.generation_chunk c
+ WHERE c.digest=$1 AND c.status='failed' AND NOT EXISTS (
+     SELECT 1 FROM phebs.generation_chunk newer
+     WHERE newer.digest=c.digest AND newer.item_offset=c.item_offset AND newer.attempt>c.attempt)
+ ORDER BY c.attempt DESC,c.item_offset ASC LIMIT 1`, digest).Scan(&attempt, &message)
 	if err != nil || attempt < 0 || attempt >= g.MaxAttempts {
 		return nil, failure(ctx, errGeneration)
 	}

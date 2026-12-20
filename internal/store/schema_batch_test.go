@@ -15,13 +15,17 @@ import (
 	connectionhttp "github.com/surrealdb/surrealdb.go/pkg/connection/http"
 )
 
+// Keep an independent count so adding a schema definition requires
+// reviewing both the native result shape and the accounting totals.
+const expectedBaseSchemaDefinitions = 445
+
 func TestSchemaBatchTrustedRecipes(t *testing.T) {
 	for _, test := range []struct {
 		name        string
 		definitions string
 		count       int
 	}{
-		{"base", schema, 444},
+		{"base", schema, expectedBaseSchemaDefinitions},
 		{"API pre-migration", apiKeyCapabilityPreMigrationSchema, 1},
 		{"API capability", apiKeyCapabilitySchema, 3},
 		{"evidence pre-migration", evidencePreMigrationSchema, 2},
@@ -152,7 +156,7 @@ func TestSchemaBatchNativeAtomicityAndSelfHealing(t *testing.T) {
 	// The direct SDK check establishes the pinned server's complete result
 	// shape; the pure transport test binds applySchemaBatch to these exact bytes.
 	results, err := surrealdb.Query[any](ctx, s.db, "BEGIN;\n"+schema+"\nCOMMIT;", nil)
-	if err != nil || results == nil || len(*results) != 446 {
+	if err != nil || results == nil || len(*results) != expectedBaseSchemaDefinitions+2 {
 		t.Fatalf("fresh complete schema batch: results=%v err=%v", results, err)
 	}
 	for index, result := range *results {

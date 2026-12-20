@@ -23367,3 +23367,49 @@ SQL counts stayed the same across all nine workloads. No idle ticks
 fell inside measured groups. Serial empty claims still took one ping,
 and claims, heartbeats and settlements took two each. Concurrent ping
 counts and timings depend on scheduling.
+
+### PHEBS-99 terminal generation failures
+
+- **2026-12-19 — Resolve retries within their offset.** A successful
+  retry leaves earlier failed rows in both stores. For an exact current
+  settled schedule with failures, exclude a failed row if the same digest
+  and offset have a later attempt of any status. Among terminal failures
+  keep the highest attempt number and break ties by lowest item offset.
+  Preserve the caller's current-schedule recheck and expose only a valid
+  closed refusal. An unclassified terminal failure has no receipt.
+- **Cost.** PostgreSQL has a unique index on digest, item offset and
+  attempt. Add the corresponding non-unique SurrealDB index to support
+  successor lookups. This costs an initial index build on existing chunks
+  and one index entry per attempt. No extra application round trips,
+  stored error fields or authorization changes. The server may examine
+  many failed candidates before selecting one. The counters measure
+  rows returned to Go. They do not measure internal database work.
+
+On Dave with PostgreSQL 18.7 and SurrealDB 3.2.0, the original two-offset
+fixture returned attempt 1 without a refusal on both stores. After the
+change, both return the classified refusal at attempt 0 even though the
+other offset recovered at attempt 2. The shared test observed two returned
+rows per lookup (current schedule and terminal failure) for four stored
+attempts and again for 249 attempts across 32 offsets, including 217
+failed retries followed by success.
+
+- **2026-12-20 — Check database work and publication decisions.** On the
+  249-attempt fixture above, PostgreSQL 18.7 after ANALYZE read 218 rows
+  from the failed-attempt index and made 218 successor index searches.
+  The anti join returned one row. SurrealDB 3.2.0 EXPLAIN FULL reported
+  218 rows from the ready index and one after filtering. A separate
+  successor probe for offset 1 above attempt 0 returned one row from
+  the new attempt index. The outer plan omits nested scan counts.
+  Neither engine has a constant bound on candidates examined per lookup.
+- Inventory planning and relationship builds each schedule one offset.
+  Test the inventory progress reader with a retry followed by a classified
+  refusal. For relationships, let a prior digest recover at attempt 1.
+  Both stores must preserve the new digest's attempt 0 refusal at the same
+  offset, so reconciliation retains the terminal generation for an unchanged
+  target. The general schedule reader also covers two offsets in one digest.
+- **SurrealDB initialization.** The attempt index brings the base schema
+  to 445 definitions and the explicit transaction to 447 native results
+  including BEGIN and COMMIT. Native accounting before authentication
+  measured 738 rows in 39 transactions on first open and 465 rows in
+  eight transactions on reopen. The largest batch charged 445 rows.
+  Keep the existing 512-row ceiling and transaction budgets.

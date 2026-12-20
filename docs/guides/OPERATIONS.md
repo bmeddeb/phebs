@@ -6295,6 +6295,12 @@ schedule, repository, and visibility fences before emission. A denied or
 deleted repository is indistinguishable from absence and invokes no progress
 read.
 
+For observation and relationship schedules, a failed attempt with a later
+attempt at the same offset in the same schedule is retry history. When
+several offsets fail terminally, the failure report selects the highest
+terminal attempt number, then the lowest offset. Only a validated refusal
+can supply the classification. Raw worker errors stay private.
+
 If an observation schedule exhausts its attempts, the prior complete
 publication remains current. Reconciliation keeps already validated staged
 members and creates a domain-separated recovery schedule identity bound to the
