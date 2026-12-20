@@ -5700,6 +5700,14 @@ page limits what the client receives. SurrealDB can still scan and sort
 the entire active class on each poll. For a slow idle queue, check the
 size of the active backlog separately from archived schedules.
 
+SurrealDB returns to the front after each successful claim so newly
+eligible work there gets another turn. If the first 512 schedules remain
+delayed, every claim behind them pays for that page again. In the
+delayed fixture, each miss cost 513 calls and about 0.9 seconds under
+the race detector. Starting at the front, draining N ready chunks
+behind that page adds N × 513 calls, even when each claim takes only
+two polls.
+
 If service reconciliation fails after writing part of a catalog, retry
 that catalog to resume from the saved position. A different catalog can
 replace a failed repair after its worker leases have settled. An active
