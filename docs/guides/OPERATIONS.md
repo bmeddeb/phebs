@@ -1840,10 +1840,19 @@ within 30 seconds. A timeout leaves the new generation active and logs
 `incomplete`. To roll back, restore the previous file and signal again.
 
 The online backup digest covers the exact file bytes, including comments.
-While PHEBS-103 is in progress, avoid concurrent backups and reloads.
-If digest publication fails or a previous build is still draining,
-restart with the intended file before backing up or relying on selector
-changes.
+A running backup delays activation. A waiting backup rechecks the
+server identity and digest after acquiring its lock. If the server
+or file changed, retry with the active configuration. A descriptor
+write failure before rename leaves the previous configuration active.
+A directory sync warning after rename means the new configuration is
+live and the renamed descriptor may be lost on a crash. Check storage
+health and retry the reload after resolving the sync failure.
+
+When a Git connection name is reused with a different URL, a fetch
+against an old stored target is refused. Sync that connection to refresh
+its repository claims. An index build whose selectors changed during
+the build is deferred for retry. Reload alone does not schedule a full
+reconciliation of existing indexes.
 
 ### Backup & restore
 

@@ -863,3 +863,17 @@ func TestOpenLocalUpdateConfigDigestRoundTrip(t *testing.T) {
 		t.Fatalf("descriptor survived Close after a digest rewrite: %v", err)
 	}
 }
+
+func TestLocalRuntimeSyncFailureAfterRename(t *testing.T) {
+	runtime := testLocalRuntime(os.Getpid(), "a")
+	_, dir := publishedTestStore(t, runtime)
+	runtime.ConfigSHA256 = "sha256:" + strings.Repeat("d", 64)
+	err := writeLocalRuntime(dir, runtime, func(string) error { return errors.New("sync failed") })
+	if !errors.Is(err, ErrRuntimeDurability) {
+		t.Fatalf("expected durability warning: %v", err)
+	}
+	got, err := ReadLocalRuntime(dir)
+	if err != nil || got != runtime {
+		t.Fatal("rename did not publish complete descriptor")
+	}
+}

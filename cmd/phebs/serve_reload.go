@@ -9,13 +9,16 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/diagnostics"
+	"github.com/bmeddeb/phebs/internal/focusedindex"
 	"github.com/bmeddeb/phebs/internal/recovery"
+	"github.com/bmeddeb/phebs/internal/store"
 	"gopkg.in/yaml.v3"
 )
 
@@ -37,30 +40,32 @@ type reloadResult struct {
 	Changes    config.Changes
 	Drain      string
 	Wait       time.Duration
-	// DigestErr is set when the configuration went live but the backup
-	// digest could not be republished; backups fail closed until a later
-	// reload succeeds.
+	// DigestErr reports a durability warning after a successful rename.
 	DigestErr error
 }
 
 // startServeReload handles SIGHUP once every consumer is wired. The loop
 // stops with the process context.
 func startServeReload(d *serveDeps) {
-	d.runBackground(func() { reloadLoop(d.ctx, d, reloadServeConfig) })
+	// Register synchronously before the listener can advertise readiness.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP)
+	d.stopReloadSignals = func() { signal.Stop(signals) }
+	d.runBackground(func() { reloadLoop(d.ctx, d, signals, reloadServeConfig) })
 }
 
 // reloadLoop applies SIGHUP one reload at a time. A signal that arrives while
 // a reload is running leaves one pending attempt in the channel, so the final
 // file state is always applied.
-func reloadLoop(ctx context.Context, d *serveDeps, reload func(context.Context, *serveDeps) (reloadResult, error)) {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGHUP)
-	defer signal.Stop(signals)
+func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, reload func(context.Context, *serveDeps) (reloadResult, error)) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-signals:
+			if ctx.Err() != nil {
+				return
+			}
 		}
 		result, err := reload(ctx, d)
 		switch {
@@ -71,7 +76,7 @@ func reloadLoop(ctx context.Context, d *serveDeps, reload func(context.Context, 
 		default:
 			diagnostics.Logf("config reload accepted gen=%d %s drain=%s wait=%s", result.Generation, result.Changes, result.Drain, result.Wait.Round(time.Millisecond))
 			if result.DigestErr != nil {
-				log.Printf("WARNING: config reload gen=%d is live but the backup digest was not republished: %v", result.Generation, result.DigestErr)
+				log.Printf("WARNING: config reload gen=%d is live but backup descriptor durability is uncertain", result.Generation)
 			}
 		}
 	}
@@ -112,14 +117,29 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	if len(changes.Restart) > 0 {
 		return result, fmt.Errorf("restart-bound sections changed: %s", strings.Join(changes.Restart, ", "))
 	}
-	published, err := reload.Publish(candidate)
+	// Share the mutation side with index work. An exclusive backup either
+	// finishes first or revalidates the new descriptor. Release before drain.
+	release, err := focusedindex.AcquireMutationLock(ctx, filepath.Join(active.Server.DataDir, "index"))
+	if err != nil {
+		return result, errors.New("cannot acquire backup exclusion")
+	}
+	published, err := reload.PublishPrepared(candidate, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := publisher.UpdateLocalConfigDigest(recovery.ConfigDigest(raw))
+		if errors.Is(err, store.ErrRuntimeDurability) {
+			result.DigestErr = err
+			return nil
+		}
+		if err != nil {
+			return errors.New("cannot publish backup descriptor")
+		}
+		return nil
+	})
+	release()
 	if err != nil {
 		return result, fmt.Errorf("publish: %w", err)
-	}
-	// The identity follows the live configuration first, so a backup made
-	// with the reloaded file passes even when the drain below times out.
-	if err := publisher.UpdateLocalConfigDigest(recovery.ConfigDigest(raw)); err != nil {
-		result.DigestErr = err
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, serveReloadDrainTimeout)
 	defer cancel()

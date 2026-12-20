@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/recovery"
+	"github.com/bmeddeb/phebs/internal/store"
 )
 
 // reloadStore records digest publications; embedding a nil serveStore makes
@@ -27,10 +27,14 @@ type reloadStore struct {
 	err     error
 }
 
+func (*reloadStore) Probe(context.Context) error { return nil }
+
 func (s *reloadStore) UpdateLocalConfigDigest(configSHA256 string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.digests = append(s.digests, configSHA256)
+	if s.err == nil || errors.Is(s.err, store.ErrRuntimeDurability) {
+		s.digests = append(s.digests, configSHA256)
+	}
 	return s.err
 }
 
@@ -52,6 +56,7 @@ connections:
 // running instance would hold after loading it, plus the file path.
 func newReloadDeps(t *testing.T, contents string) (*serveDeps, string) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	path := filepath.Join(t.TempDir(), "phebs.yaml")
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
@@ -314,8 +319,8 @@ func TestReloadServeConfigAcceptsReloadableChanges(t *testing.T) {
 }
 
 // TestReloadServeConfigHoldsTheReloadLockThroughTheBoundedWait pins the
-// bounded-wait contract: the generation goes live at once, the digest follows
-// it, a second reload cannot overtake the wait, a timeout is reported rather
+// bounded-wait contract: the descriptor and generation go live
+// together, a second reload cannot overtake the wait, a timeout is reported rather
 // than undone, and End releases the lock so the next reload proceeds while
 // the old reader is still running on its own snapshot.
 func TestReloadServeConfigHoldsTheReloadLockThroughTheBoundedWait(t *testing.T) {
@@ -434,19 +439,20 @@ func TestReloadServeConfigShutdownInterruptsTheWaitWithoutUndoingTheReload(t *te
 	}
 }
 
-func TestReloadServeConfigDigestFailureKeepsTheConfigurationLive(t *testing.T) {
+func TestReloadServeConfigDescriptorFailures(t *testing.T) {
 	d, path := newReloadDeps(t, reloadOrgConnection)
-	rewriteReloadConfig(t, path, reloadOrgConnection+"  - name: infra\n    type: git\n    url: /srv/git/infra.git\n")
-	reloadStoreOf(d).err = errors.New("disk full")
-	result, err := reloadServeConfig(context.Background(), d)
-	if err != nil {
-		t.Fatalf("reloadServeConfig() error = %v, want the live configuration reported", err)
+	before := d.snapshots.Current()
+	raw := rewriteReloadConfig(t, path, "connections: []\n")
+	st := reloadStoreOf(d)
+	st.err = errors.New("disk full")
+	if _, err := reloadServeConfig(t.Context(), d); err == nil || d.snapshots.Current() != before || len(st.published()) != 0 {
+		t.Fatal("pre-rename failure changed active state")
 	}
-	if result.Generation != 2 || result.DigestErr == nil || result.DigestErr.Error() != "disk full" {
-		t.Fatalf("result = gen %d digest err %v", result.Generation, result.DigestErr)
-	}
-	if len(d.snapshots.Current().Config.Connections) != 2 {
-		t.Fatal("the configuration did not go live")
+	st.err = store.ErrRuntimeDurability
+	result, err := reloadServeConfig(t.Context(), d)
+	digests := st.published()
+	if err != nil || result.Generation != 2 || !errors.Is(result.DigestErr, store.ErrRuntimeDurability) || len(digests) != 1 || digests[0] != recovery.ConfigDigest(raw) || len(d.snapshots.Current().Config.Connections) != 0 {
+		t.Fatalf("post-rename failure split active state: %+v, %v", result, err)
 	}
 }
 
@@ -454,11 +460,7 @@ func TestReloadServeConfigDigestFailureKeepsTheConfigurationLive(t *testing.T) {
 // blocking reload: three signals during one reload lead to exactly one
 // follow-up, and cancelling the context ends the loop.
 func TestReloadLoopCoalescesSignalsAndStopsWithTheProcess(t *testing.T) {
-	// Keep the process safe until the loop's own subscription is in place.
-	guard := make(chan os.Signal, 8)
-	signal.Notify(guard, syscall.SIGHUP)
-	defer signal.Stop(guard)
-
+	signals := make(chan os.Signal, 1)
 	d, _ := newReloadDeps(t, "{}\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -474,18 +476,14 @@ func TestReloadLoopCoalescesSignalsAndStopsWithTheProcess(t *testing.T) {
 		return reloadResult{Generation: uint64(calls + 1), Drain: "complete"}, nil
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); reloadLoop(ctx, d, loopy) }()
-	time.Sleep(20 * time.Millisecond)
-
-	// Standard signals are not queued by the kernel, so send one at a time
-	// and let each reach the loop before sending the next.
+	go func() { defer close(done); reloadLoop(ctx, d, signals, loopy) }()
 	hup := func() {
-		t.Helper()
-		if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
-			t.Fatal(err)
+		select {
+		case signals <- syscall.SIGHUP:
+		default:
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
+
 	hup()
 	select {
 	case <-entered:
@@ -525,7 +523,7 @@ func TestReloadLoopReportsOutcomes(t *testing.T) {
 		{"ignored", reloadResult{}, errServeConfigNotFileBacked, []string{"config reload ignored: configuration is not file-backed"}, []string{"rejected", "accepted"}},
 		{"rejected", reloadResult{}, errors.New("load: boom"), []string{"config reload rejected: load: boom"}, []string{"accepted"}},
 		{"accepted", reloadResult{Generation: 4, Changes: config.Changes{}, Drain: "complete", Wait: 2 * time.Millisecond}, nil, []string{"config reload accepted gen=4 no changes drain=complete wait=2ms"}, []string{"WARNING"}},
-		{"digest failure", reloadResult{Generation: 5, Changes: config.Changes{}, Drain: "incomplete", DigestErr: errors.New("disk full")}, nil, []string{"accepted gen=5", "drain=incomplete", "WARNING: config reload gen=5 is live but the backup digest was not republished: disk full"}, nil},
+		{"digest failure", reloadResult{Generation: 5, Changes: config.Changes{}, Drain: "incomplete", DigestErr: errors.New("disk full")}, nil, []string{"accepted gen=5", "drain=incomplete", "WARNING: config reload gen=5 is live but backup descriptor durability is uncertain"}, []string{"disk full"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -537,12 +535,10 @@ func TestReloadLoopReportsOutcomes(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			loopy := func(context.Context, *serveDeps) (reloadResult, error) { return tc.result, tc.err }
+			signals := make(chan os.Signal, 1)
 			done := make(chan struct{})
-			go func() { defer close(done); reloadLoop(ctx, d, loopy) }()
-			time.Sleep(20 * time.Millisecond)
-			if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
-				t.Fatal(err)
-			}
+			go func() { defer close(done); reloadLoop(ctx, d, signals, loopy) }()
+			signals <- syscall.SIGHUP
 			deadline := time.Now().Add(5 * time.Second)
 			for logs.Len() == 0 && time.Now().Before(deadline) {
 				time.Sleep(5 * time.Millisecond)

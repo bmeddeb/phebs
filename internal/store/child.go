@@ -1114,8 +1114,12 @@ type publishedLocalRuntime struct {
 	mu      sync.Mutex
 }
 
+// ErrRuntimeDurability means rename already installed the new descriptor.
+// Its directory sync failed. The new digest must still go live.
+var ErrRuntimeDurability = errors.New("local runtime directory sync failed after rename")
+
 // UpdateLocalConfigDigest republishes the live-backup rendezvous with the
-// digest of the configuration the server now runs, so an online backup made
+// digest of the configuration being activated, so an online backup made
 // with that configuration file passes recovery's digest check. The rewrite is
 // atomic: a concurrent backup reads either the previous or the new descriptor,
 // never a partial one. Stores that do not supervise the local child are
@@ -1141,7 +1145,7 @@ func (p *publishedLocalRuntime) republishConfigDigest(configSHA256 string) error
 		return errors.New("update local config digest: descriptor is not the one this server published")
 	}
 	current.ConfigSHA256 = configSHA256
-	if err := writeLocalRuntime(p.dataDir, current); err != nil {
+	if err := writeLocalRuntime(p.dataDir, current, fsyncDir); err != nil {
 		return fmt.Errorf("update local config digest: %w", err)
 	}
 	return nil
@@ -1149,9 +1153,9 @@ func (p *publishedLocalRuntime) republishConfigDigest(configSHA256 string) error
 
 // writeLocalRuntime replaces the descriptor atomically: the replacement is
 // written and synced beside it under a private mode, then renamed over it,
-// so a concurrent reader sees either complete version. A failed write leaves
-// the previous descriptor in place.
-func writeLocalRuntime(dataDir string, runtime LocalRuntime) error {
+// so a concurrent reader sees either complete version. Only failures before
+// rename preserve the old descriptor.
+func writeLocalRuntime(dataDir string, runtime LocalRuntime, syncDir func(string) error) error {
 	if err := validateRuntime(runtime); err != nil {
 		return err
 	}
@@ -1179,13 +1183,8 @@ func writeLocalRuntime(dataDir string, runtime LocalRuntime) error {
 	if err := os.Rename(temp.Name(), filepath.Join(dataDir, localRuntimeName)); err != nil {
 		return fmt.Errorf("replace local runtime: %w", err)
 	}
-	dir, err := os.Open(dataDir)
-	if err != nil {
-		return fmt.Errorf("open data directory: %w", err)
-	}
-	defer func() { _ = dir.Close() }()
-	if err := dir.Sync(); err != nil {
-		return fmt.Errorf("sync data directory: %w", err)
+	if err := syncDir(dataDir); err != nil {
+		return fmt.Errorf("%w: %w", ErrRuntimeDurability, err)
 	}
 	return nil
 }

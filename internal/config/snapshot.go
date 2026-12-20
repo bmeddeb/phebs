@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 	"sync/atomic"
 )
@@ -28,11 +29,12 @@ type Source interface {
 // strictly monotonic), and Reload.WaitIdle lets a transition prove that no
 // worker still holds an older configuration.
 type Snapshots struct {
-	mu         sync.Mutex
-	current    *Snapshot
-	readers    map[uint64]int
-	changed    chan struct{}
-	transition sync.Mutex
+	mu          sync.Mutex
+	current     *Snapshot
+	readers     map[uint64]int
+	changed     chan struct{}
+	transition  sync.Mutex
+	publication sync.RWMutex
 }
 
 // NewSnapshots publishes cfg as generation 1.
@@ -110,6 +112,13 @@ func (r *Reload) Current() *Snapshot {
 // generation, and a later WaitIdle failure happens with that generation
 // already visible.
 func (r *Reload) Publish(cfg *Config) (*Snapshot, error) {
+	return r.PublishPrepared(cfg, nil)
+}
+
+// PublishPrepared validates the transition before prepare installs the
+// backup descriptor. Once prepare succeeds the remaining swap cannot fail.
+// Callers retain backup exclusion across both steps.
+func (r *Reload) PublishPrepared(cfg *Config, prepare func() error) (*Snapshot, error) {
 	if r.ended.Load() {
 		return nil, errors.New("config: reload already ended")
 	}
@@ -120,6 +129,13 @@ func (r *Reload) Publish(cfg *Config) (*Snapshot, error) {
 		return nil, errors.New("config: reload published no configuration")
 	}
 	s := r.snapshots
+	s.publication.Lock()
+	defer s.publication.Unlock()
+	if prepare != nil {
+		if err := prepare(); err != nil {
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	next := &Snapshot{Config: cfg, Generation: s.current.Generation + 1}
 	s.current = next
@@ -197,4 +213,16 @@ func (s *Snapshots) readersBelowLocked(gen uint64) bool {
 func (s *Snapshots) notifyLocked() {
 	close(s.changed)
 	s.changed = make(chan struct{})
+}
+
+// WithRevisions orders the final index publication against a configuration
+// swap. Builds and the subsequent drain stay outside this lock. A reload
+// that left this repository's selector bindings intact permits reuse.
+func (s *Snapshots) WithRevisions(snap *Snapshot, repository string, publish func() error) (bool, error) {
+	s.publication.RLock()
+	defer s.publication.RUnlock()
+	if !maps.Equal(snap.Config.Revisions[repository], s.Current().Config.Revisions[repository]) {
+		return false, nil
+	}
+	return true, publish()
 }

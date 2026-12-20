@@ -22640,59 +22640,9 @@ fixture does not exercise partition inventory and observation file reads.
   connections segment (Ben's #223 review follow-up).** Guarding the first
   segment on `len(c.Connections) > 0` keeps a precedence-only change to
   `connections order: <names>`; the test now asserts the exact line.
-- **2026-12-18 — Issue #220 PR 3: reload lifecycle and backup compatibility
-  (SIGHUP, bounded drain, digest republish).** PR 2 (#232) merged. This is the
-  first change with operator-visible behavior: a file-backed `serve` reloads
-  `connections` and `revisions` on `SIGHUP` instead of requiring a restart.
-  - **Decision.** One background goroutine owns the `SIGHUP` subscription for
-    `serve` only. Instances without `-config` and exact-mode semantic launches
-    log and ignore the signal; `backup` and `restore` keep their existing
-    signal context, and SIGINT/SIGTERM handling is unchanged. Reloads run one
-    at a time; a signal that arrives during one leaves a single follow-up
-    attempt, so the final file state is always applied.
-  - **Decision.** A reload loads the candidate through the startup
-    `serveConfigSource` (same permission policy, strict parse, environment
-    expansion), diffs it against the current snapshot and rejects it before
-    touching anything when loading fails or the `Restart` list is non-empty;
-    the log names the stage or the sections. An accepted candidate runs
-    `BeginReload` → `Publish` → digest republish → bounded `WaitIdle` → `End`,
-    so the whole activation stays inside the PR 2 serialization lock and a
-    second reload cannot overtake the wait.
-  - **Decision.** The drain wait is bounded (a 30 s constant in this PR) and
-    advisory. A fetch can hold its snapshot while it waits for the mirror lock
-    and an index build outlasts revision resolution, so a timeout is reported
-    as `drain=incomplete` and never undoes the reload: the generation is live,
-    older operations finish on the snapshot they started with behind the
-    `IsCurrent` fence, and `End` releases the lock so the next reload is not
-    queued behind them. Only a shutdown interrupts the wait (`interrupted`),
-    and the published generation survives it.
-  - **Decision.** The backup digest follows the live configuration inside the
-    same critical section. `(*store.Surreal).UpdateLocalConfigDigest` rewrites
-    `config_sha256` in `.surreal-runtime.json` atomically — a private staged
-    file renamed over the descriptor, with the token checked and every other
-    field preserved — so a concurrent `phebs backup` reads either complete
-    version. A comment-only edit is accepted (`no changes`) and republishes
-    the digest, which is what makes backup work again after such an edit; a
-    rejected candidate leaves the descriptor untouched, so a backup against
-    the edited file fails closed exactly as before. When the configuration is
-    live but the republish failed, the reload reports a `WARNING` and backups
-    keep failing closed until a later reload succeeds; the instance never
-    pretends the identity changed.
-  - **Decision.** No reconciliation in this PR: new `connections` and
-    `revisions` reach the resync and webhook accessors through the per-operation
-    snapshots, targeted scheduling is PR 4/5, and the admin-facing reload
-    status and the full documentation are PR 7.
-  - **Scope.** Tests pin: the non-file-backed and rejection paths leave the
-    generation and the digest untouched (deleted, invalid, truncated,
-    world-readable file; restart-bound sections); a comment-only edit and a
-    byte-identical candidate republish the right digest; the reload lock is
-    held through the bounded wait and released after a timeout while an older
-    reader is still registered; a shutdown interrupts the wait without undoing
-    the reload; a failed digest republish keeps the configuration live; the
-    signal loop coalesces and stops with the process; the descriptor rewrite
-    is atomic under concurrent readers, refuses foreign tokens and invalid
-    digests, and leaves no staged file behind. The store-backed round trip
-    needs the pinned SurrealDB binary and runs in CI.
+- **2026-12-18 — Issue #220 PR 3.** The initial SIGHUP and online
+  backup implementation from #233 follows #232. See PHEBS-103 below
+  for the integrated behavior and remaining reconciliation scope.
 
 ### PHEBS-90 Service catalogs and activation
 
@@ -23605,8 +23555,28 @@ failed retries followed by success.
   documents before changing either generation or digest. Keep loader
   details out of rejection logs. Document the first local watcher and
   the Kubernetes startup copy.
-- **Still open.** Check source identity during Git work, serialize backup
-  with activation, handle descriptor failures on both sides of rename,
-  fence index publication after drain timeout and cover the entire
-  process lifetime with signal handling. Recheck the review regressions
-  and run the full Linux gates before integration.
+- **Fetch.** Resolve the generic Git URL as for sync and compare the
+  entire clone target before choosing credentials. A name can survive
+  removal and reuse. Host connectors retain their origin checks.
+- **Activation.** Serialize reloads through the bounded drain. Take the
+  shared publication lock and the configuration writer lock, check the
+  runtime token and replace the descriptor before swapping the snapshot.
+  Failure before rename keeps the old pair. A directory sync error after
+  rename warns and activates the new pair. Release publication locks
+  before waiting up to 30 seconds for readers. Online backup compares
+  the full runtime, including token and digest, under its exclusive lock
+  before opening the store. The digest includes comments and whitespace.
+- **Index publication.** Compare the resolved snapshot's selector map
+  with the active map under the read side of the configuration lock.
+  Hold it across shard selection, the durable row and final visibility
+  for retained, focused and whole generations. Defer a changed binding.
+  Child builds, downstream callbacks and the drain run outside this
+  lock. An unrelated edit can leave the selector map unchanged.
+  Reconciliation of previously published indexes is separate work.
+- **Signals.** Subscribe before advertising readiness. Coalesce signals
+  during a reload, stop processing on cancellation and unsubscribe after
+  deferred cleanup. Subprocesses signal at listen and during shutdown.
+- **Regression coverage.** Exercise both backup lock orders, failed
+  staging and post-rename sync, selection changes during a first build
+  followed by retry, and Git removal and name reuse. The original #233
+  tests run separately via a Go overlay against the same code.

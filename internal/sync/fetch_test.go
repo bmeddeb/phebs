@@ -86,6 +86,23 @@ func TestFetchHandler(t *testing.T) {
 		t.Errorf("no indexing job chained for %s (jobs %+v)", name, jobs)
 	}
 
+	// Membership survives removal from configuration. Reusing the name
+	// must not reuse the previous clone target, even before another sync.
+	source := config.NewSnapshots(cfg)
+	fetch := FetchHandler(source, st)
+	for _, connections := range [][]config.Connection{nil, {{Name: "c1", Type: "git", URL: t.TempDir()}}} {
+		reload := source.BeginReload()
+		_, err := reload.Publish(&config.Config{Server: cfg.Server, Connections: connections})
+		reload.End()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = fetch(ctx, store.Job{Target: name})
+		if err == nil || len(connections) > 0 && !strings.Contains(err.Error(), "stored clone target differs") {
+			t.Fatalf("stale Git claim: %v", err)
+		}
+	}
+
 	// a repo removed after its job was queued is a terminal no-op
 	if err := FetchHandler(config.NewSnapshots(cfg), st)(ctx, store.Job{Target: "github.com/x/y"}); err != nil {
 		t.Errorf("fetch of deleted repo = %v, want no-op", err)
@@ -143,7 +160,9 @@ func TestCheckCloneURL(t *testing.T) {
 		{"gitea wrong port", gt, "http://git.internal:9999/acme/core.git", false},
 		{"gitlab default origin", gl, "https://gitlab.com/g/p.git", true},
 		{"gitlab off-host", gl, "https://attacker.example/g/p.git", false},
-		{"git type unconstrained", git, "ssh://elsewhere/r.git", true},
+		{"git exact source", git, git.URL, true},
+		{"git different host", git, "ssh://elsewhere/r.git", false},
+		{"git different path", git, "https://anywhere.example/other.git", false},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
