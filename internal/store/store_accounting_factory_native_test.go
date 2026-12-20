@@ -205,14 +205,10 @@ func TestStoreAccountingNativeFullInitializationAndReopen(t *testing.T) {
 	t.Cleanup(closeCurrent)
 	// The fresh epoch includes both T46.1 retirement marker transactions;
 	// reopen reads their markers without repeating either destructive migration.
-	// Base schema: 444 definitions (45 more than the previous 397, plus T45.8b's
-	// two optional repo link fields); the eighth queue adds one pending-index
-	// definition only to fresh migration. PHEBS-62 adds the six repository
-	// epoch fields and their two active-root indexes as eight more definitions
-	// in both epochs, plus one fresh-epoch migration transaction and one
-	// reopen-epoch schema transaction. Thus fresh 681+47+1+8=737 rows in 39
-	// transactions; reopen 409+47+8=464 rows in 8.
-	startup := [...]struct{ transactions, rows uint64 }{{39, 737}, {8, 464}}
+	// PHEBS-99 adds one base index in both epochs. The remaining schema
+	// and migration work contributes 293 rows on first open and 20 on reopen.
+	// Neither the number of transactions nor the 512-row ceiling changes.
+	startup := [...]struct{ transactions, rows uint64 }{{39, 738}, {8, 465}}
 	for phase := uint32(1); phase <= 2; phase++ {
 		if phase == 1 {
 			current, err = openLocalRootWithOwner(ctx, runtime, owner)
@@ -238,7 +234,7 @@ func TestStoreAccountingNativeFullInitializationAndReopen(t *testing.T) {
 		}
 		initial := beforeAuth.Phases[phase-1]
 		want := startup[phase-1]
-		if initial.Transactions != want.transactions || initial.Rows != want.rows || initial.MaximumRows != 444 {
+		if initial.Transactions != want.transactions || initial.Rows != want.rows || initial.MaximumRows != expectedBaseSchemaDefinitions {
 			t.Fatalf("selected initialization phase=%d prefix=%+v", phase, initial)
 		}
 		t.Logf("phase=%d pre_auth_transactions=%d pre_auth_rows=%d maximum_rows=%d tables=%d", phase,
@@ -265,7 +261,7 @@ func TestStoreAccountingNativeFullInitializationAndReopen(t *testing.T) {
 		}
 		prefix, err := controller.Snapshot()
 		if err != nil || prefix.Phases[phase-1].Transactions != want.transactions+1 ||
-			prefix.Phases[phase-1].Rows != want.rows+2 || prefix.Phases[phase-1].MaximumRows != 444 {
+			prefix.Phases[phase-1].Rows != want.rows+2 || prefix.Phases[phase-1].MaximumRows != expectedBaseSchemaDefinitions {
 			t.Fatalf("actual initialization prefix=%+v %v", prefix, err)
 		}
 		t.Logf("phase=%d transactions=%d rows=%d maximum_rows=%d tables=%d", phase,

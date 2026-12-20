@@ -23407,3 +23407,9 @@ failed retries followed by success.
   Both stores must preserve the new digest's attempt 0 refusal at the same
   offset, so reconciliation retains the terminal generation for an unchanged
   target. The general schedule reader also covers two offsets in one digest.
+- **SurrealDB initialization.** The attempt index brings the base schema
+  to 445 definitions and the explicit transaction to 447 native results
+  including BEGIN and COMMIT. Native accounting before authentication
+  measured 738 rows in 39 transactions on first open and 465 rows in
+  eight transactions on reopen. The largest batch charged 445 rows.
+  Keep the existing 512-row ceiling and transaction budgets.
