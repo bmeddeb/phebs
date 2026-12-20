@@ -5,6 +5,7 @@ package store_test
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,8 +100,87 @@ func checkGenerationClaimWindow(t *testing.T, mode string, db generationDB, rows
 	if c, err := claim("idle"); !errors.Is(err, store.ErrNotFound) || c != nil {
 		t.Fatalf("ineligible work ran: %+v %v", c, err)
 	}
-	if mode != "deferred" {
+	if mode == "deferred" {
+		checkGenerationWindowChurn(t, db)
+	} else {
 		requireGeneration(t, db.CompleteGenerationChunk(ctx, held))
 		expect("released", held)
 	}
+}
+
+// The preceding idle poll missed a full page. Retire its first schedule,
+// then race publication of two fresh offsets at the front with four workers.
+// A worker looking past the shrunken queue must wrap. A stale page cannot
+// authorize the old generation, a delayed retry or a second token.
+func checkGenerationWindowChurn(t *testing.T, db generationDB) {
+	t.Helper()
+	ctx := t.Context()
+	spec := scheduleSpec("window-0000", 2)
+	spec.TotalItems = 2
+	g, err := db.EnqueueGenerationSchedule(ctx, spec)
+	requireGeneration(t, err)
+	const workers = 4
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var expandErr error
+	wg.Go(func() {
+		<-start
+		_, expandErr = db.ExpandGenerationSchedule(ctx, spec.Repository, spec.Stage, spec.Generation)
+	})
+	type result struct {
+		chunk *store.GenerationChunk
+		err   error
+	}
+	var claims [workers]result
+	for i := range claims {
+		wg.Go(func() {
+			<-start
+			claims[i].chunk, claims[i].err = db.ClaimGenerationChunk(ctx, store.GenerationResourceCPU, fmt.Sprintf("churn-%d", i))
+		})
+	}
+	close(start)
+	wg.Wait()
+	requireGeneration(t, expandErr)
+	var held *store.GenerationChunk
+	accept := func(c *store.GenerationChunk, err error) {
+		t.Helper()
+		if c == nil && errors.Is(err, store.ErrNotFound) {
+			return
+		}
+		requireGeneration(t, err)
+		if held != nil || c == nil || c.ScheduleDigest != g.Digest || c.Offset != 0 || c.Attempt != 0 {
+			t.Fatalf("unexpected or duplicate claim: held=%+v got=%+v", held, c)
+		}
+		held = c
+	}
+	for _, r := range claims {
+		accept(r.chunk, r.err)
+	}
+	poll := func() (*store.GenerationChunk, error) {
+		return db.ClaimGenerationChunk(ctx, store.GenerationResourceCPU, "after-churn")
+	}
+	for i := 0; i < 2 && held == nil; i++ {
+		accept(poll())
+	}
+	if held == nil {
+		t.Fatal("missed replacement after queue stabilized")
+	}
+	// Visit both pages with one token held before allowing offset one.
+	for range 2 {
+		accept(poll())
+	}
+	requireGeneration(t, db.CompleteGenerationChunk(ctx, *held))
+	for range 2 {
+		c, err := poll()
+		if c == nil && errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		requireGeneration(t, err)
+		if c == nil || c.ScheduleDigest != g.Digest || c.Offset != 1 || c.Attempt != 0 {
+			t.Fatalf("unexpected successor: %+v", c)
+		}
+		requireGeneration(t, db.CompleteGenerationChunk(ctx, *c))
+		return
+	}
+	t.Fatal("missed replacement after token release")
 }

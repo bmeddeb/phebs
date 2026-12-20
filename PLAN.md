@@ -23470,3 +23470,20 @@ failed retries followed by success.
   three relation rows for candidate selection, five for claim and zero
   on idle. Live backlogs can cost a full scan of active pending work.
   SurrealDB client rows exclude internal scans and skipped offsets.
+- **Concurrent changes.** Compare immutable page identities when advancing
+  or wrapping the per-store, per-class hint. A late miss from an earlier
+  pass cannot advance the same offset on a later pass. Retire the first
+  delayed schedule after a full miss, race four workers against expansion
+  of its replacement and check both offsets on both backends. Only the
+  replacement can run. Offset one must wait for offset zero to return
+  the sole repository token. After changes stop, allow the current pass
+  to finish before counting from the front.
+- **SurrealDB 3.2.0 on Dave.** Run EXPLAIN FULL on the production page
+  query in `TestPostgresGenerationSurrealScan`. With 10,000 superseded
+  schedules and no active ones, generation_schedule_ready emitted zero
+  rows. With 1,025 active schedules holding their sole token, the index
+  and sort each emitted 1,025 rows per poll at starts 0, 512 and 1,024.
+  The client received 512, 512 and 1. Three polls therefore processed
+  3,075 index rows across the pass. These are operator counts. They
+  exclude storage engine reads and separate due-chunk probes. Repeated
+  scans can cost quadratic work over a fully blocked live backlog.

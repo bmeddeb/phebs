@@ -1773,6 +1773,32 @@ IF array::len($claimed) = 1 {
 RETURN $claimed;
 COMMIT;`
 
+// A page is immutable. Comparing its identity prevents a slow worker from
+// advancing a later scan that has wrapped to the same numeric offset.
+type generationClaimPage struct{ start int }
+
+func (s *Surreal) generationPage(class GenerationResourceClass) *generationClaimPage {
+	hint, ok := s.claimStart.Load(class)
+	if !ok {
+		hint, _ = s.claimStart.LoadOrStore(class, &generationClaimPage{})
+	}
+	return hint.(*generationClaimPage)
+}
+
+func (s *Surreal) finishGenerationPage(class GenerationResourceClass, page *generationClaimPage, fullMiss bool) {
+	next := &generationClaimPage{}
+	if fullMiss {
+		next.start = page.start + maxGenerationScheduleClaimCandidates
+	}
+	s.claimStart.CompareAndSwap(class, page, next)
+}
+
+const generationClaimPageSQL = `
+SELECT * FROM generation_schedule WHERE resource_class = $class
+	AND status = 'active' AND pending > 0
+	ORDER BY last_claimed_at, created_at, repository, stage
+	LIMIT $limit START $start`
+
 func (s *Surreal) ClaimGenerationChunk(
 	ctx context.Context,
 	class GenerationResourceClass,
@@ -1785,13 +1811,10 @@ func (s *Surreal) ClaimGenerationChunk(
 	// An ineligible prefix can keep its fairness positions indefinitely.
 	// Resume only a completely missed page. The hint belongs to this store
 	// and class. It never authorizes work or holds a lock over database I/O.
-	hint, _ := s.claimStart.Load(class)
-	start, _ := hint.(int)
-	results, err := storeQuery[[]generationScheduleRec](ctx, s.accounting, s.db, `
-SELECT * FROM generation_schedule WHERE resource_class = $class
-	AND status = 'active' AND pending > 0
-	ORDER BY last_claimed_at, created_at, repository, stage
-	LIMIT $limit START $start`, map[string]any{"class": class, "limit": maxGenerationScheduleClaimCandidates, "start": start}, storeRead())
+	page := s.generationPage(class)
+	results, err := storeQuery[[]generationScheduleRec](ctx, s.accounting, s.db, generationClaimPageSQL, map[string]any{
+		"class": class, "limit": maxGenerationScheduleClaimCandidates, "start": page.start,
+	}, storeRead())
 	if err != nil {
 		return nil, fmt.Errorf("claim generation chunk candidates: %w", err)
 	}
@@ -1874,23 +1897,13 @@ SELECT * FROM generation_schedule WHERE resource_class = $class
 			if chunkErr != nil {
 				return nil, chunkErr
 			}
-			if start != 0 {
-				s.claimStart.CompareAndDelete(class, start)
-			}
+			s.finishGenerationPage(class, page, false)
 			return &chunk, nil
 		}
 	}
 	// Concurrent workers may have scanned the same page. Advance once,
 	// and wrap on a short page even if the active set shrank meanwhile.
-	if len(candidates) == maxGenerationScheduleClaimCandidates {
-		if start == 0 {
-			s.claimStart.LoadOrStore(class, len(candidates))
-		} else {
-			s.claimStart.CompareAndSwap(class, start, start+len(candidates))
-		}
-	} else if start != 0 {
-		s.claimStart.CompareAndDelete(class, start)
-	}
+	s.finishGenerationPage(class, page, len(candidates) == maxGenerationScheduleClaimCandidates)
 	return nil, fmt.Errorf("claim generation chunk: %w", ErrNotFound)
 }
 
