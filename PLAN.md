@@ -23491,3 +23491,49 @@ failed retries followed by success.
   3,075 index rows across the pass. These are operator counts. They
   exclude storage engine reads and separate due-chunk probes. Repeated
   scans can cost quadratic work over a fully blocked live backlog.
+
+### PHEBS-102 service reconciliation after a failed repair
+
+- **2026-12-20 — Restart contract.** Keep a selected service snapshot
+  readable while the next catalog has a private member page. Exercise
+  the same two-row update on persisted SurrealDB and PostgreSQL. Exhaust
+  all eight attempts of the final summary, reopen, start a repair from
+  chunk one and reopen again. A different catalog must be refused while
+  that repair is live. Fail the repair, reopen and let the same catalog
+  finish with a second repair. Require no repeated member writes, one
+  summary revision advance and an unchanged selected service after restart.
+- **2026-12-20 — Replacement after failure.** The original probe reached
+  replacement on PostgreSQL but SurrealDB still treated the failed plan
+  as running. Under the candidate transaction, require the same catalog
+  root, revision, plan and schedule, a terminal chunk failure and no
+  running chunk. A live repair still blocks replacement. Restore the
+  committed rows, retire the plan and its current schedule pointer and
+  publish the replacement in that transaction. A retry for the same
+  catalog keeps its prefix.
+- **Rollback data.** Reconciliation writes the next summary revision
+  into current rows. Drop private additions. For overwrites, restore
+  the immediately preceding version from the matching selected preimage
+  or from one optional `reconcile_prior` object stored with the update
+  when the selected snapshot cannot supply it. Omit nested copies. The
+  object can remain until the next row write, but only unpublished work
+  holds rollback references. Protect its catalog roots during collection.
+  A selected snapshot may trail the latest committed summary. Retain
+  that older snapshot and restore the intervening commit. Selected page
+  reads and point fallbacks observe current and saved rows together.
+- **Bounds and failure.** Check the persisted write count and summary.
+  Page by service key, at most 256 rows and 512 mutation targets per
+  batch. The whole publication remains one transaction, so its cost
+  grows with the prefix and accounting limits apply to the aggregate.
+  Abort on a missing prior version or a mismatched revision. For a
+  legacy prefix with no recoverable prior row, finish the same catalog
+  first. The optional schema field adds one startup row on both initial
+  open and reopen (739 and 466 pre-authentication rows on Dave).
+- **Regression coverage.** Compare repair, replacement, and replacement
+  with an older selection on persisted SurrealDB and PostgreSQL. Check
+  both selected point and list reads across restarts. On a first catalog
+  with 300 private rows, invalidate the second page, verify the first
+  page and pointer survive, then retry and check the next summary.
+- **Native backup compatibility.** Admit only the exact SurrealDB 3.2.0
+  field declaration exported for `service_state_v3_current.reconcile_prior`.
+  Keep the existing field grammar and frozen export fixtures unchanged.
+  Check a fresh operator export and the normal backup and restore paths.

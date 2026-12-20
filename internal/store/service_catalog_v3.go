@@ -457,11 +457,13 @@ func (s *Surreal) publishServiceCatalogV3CandidateOnce(
 		return ErrConflict
 	}
 	priorRoot := ""
+	var priorRevision uint64
 	if len(candidateRows) == 1 {
+		priorRevision = candidateRows[0].ControlRevision
 		priorRoot = candidateRows[0].RootDigest
 	}
 	if err := s.fenceServiceStateV3CandidateAdvance(
-		ctx, tx, root.Binding.Repository, priorRoot, root.Digest,
+		ctx, tx, root.Binding.Repository, priorRoot, root.Digest, priorRevision,
 	); err != nil {
 		return err
 	}

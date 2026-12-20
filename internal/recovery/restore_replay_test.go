@@ -389,6 +389,23 @@ func TestRestoreReplayOwnedExportFixture(t *testing.T) {
 	t.Logf("neutral owned-schema fixture retained: %s bytes=%d digest=%s", path, artifact.Size, artifact.SHA256)
 }
 
+func TestRestoreReplayServicePriorDefinition(t *testing.T) {
+	const field = "DEFINE FIELD OVERWRITE reconcile_prior ON service_state_v3_current TYPE none | object FLEXIBLE PERMISSIONS FULL;"
+	if !restoreReplayOwnedDefinition(field) {
+		t.Fatal("service rollback field refused")
+	}
+	for _, line := range []string{
+		strings.Replace(field, "reconcile_prior", "other", 1),
+		strings.Replace(field, "service_state_v3_current", "service_state_v3_preimage", 1),
+		strings.Replace(field, "none | object", "object", 1),
+		strings.Replace(field, "PERMISSIONS FULL", "PERMISSIONS NONE", 1),
+	} {
+		if restoreReplayOwnedDefinition(line) {
+			t.Fatalf("unexpected declaration accepted: %s", line)
+		}
+	}
+}
+
 func TestRestoreReplayTypedOperatorDefinitions(t *testing.T) {
 	for _, tc := range []struct {
 		line string

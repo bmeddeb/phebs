@@ -5644,6 +5644,18 @@ page limits what the client receives. SurrealDB can still scan and sort
 the entire active class on each poll. For a slow idle queue, check the
 size of the active backlog separately from archived schedules.
 
+If service reconciliation fails after writing part of a catalog, retry
+that catalog to resume from the saved position. A different catalog can
+replace a failed repair after its worker leases have settled. An active
+repair without a terminal failure still blocks replacement. The selected
+service snapshot stays available while the new catalog is prepared.
+
+SurrealDB rolls back unpublished changes in the same transaction that
+installs the replacement. A failed rollback leaves the previous candidate
+in place. If an older installation lacks a saved copy of an overwritten
+row, finish reconciliation of the same catalog before replacing it.
+Leave service rows, selected snapshots and schedule pointers intact.
+
 Deleting a repository retires its service-state reconciliation, activation,
 relationship-v3 and typed-index schedules. Pending chunks from those
 schedules can no longer be claimed. A worker that already holds a lease
