@@ -30,6 +30,20 @@ var ErrWholeGenerationChanged = errors.New(
 	"whole-repository generation changed during query",
 )
 
+var errFocusedGenerationChanged = errors.New("focused repository generation changed during query")
+
+// GenerationRetryDetail is the public response on HTTP, streaming and MCP.
+// Wrapped causes may contain private repository names.
+const GenerationRetryDetail = "search generation is warming; retry"
+
+// RetryGeneration reports whether the caller should discard the query and
+// retry within its original budget.
+func RetryGeneration(err error) bool {
+	return errors.Is(err, ErrWholeGenerationWarming) ||
+		errors.Is(err, ErrWholeGenerationChanged) ||
+		errors.Is(err, errFocusedGenerationChanged)
+}
+
 const maxBoundWorkers = 8
 
 func boundBackends(
@@ -119,13 +133,13 @@ func runBoundSearch(
 				// This post-search full-generation check is the focused
 				// authorization linearization point. Discard the entire
 				// outcome before it can evict valid lower-ranked candidates.
-				if result != nil &&
-					!compiled.focusedCurrent(
-						ctx, job.backend.focused, true,
-					) {
-					result = nil
+				if result != nil && err == nil {
+					if ok, checkErr := compiled.focusedCurrent(ctx, job.backend.focused, true); !ok {
+						result, err = nil, checkErr
+					}
 				}
 				if err != nil {
+					result = nil
 					cancelOnce.Do(cancel)
 				}
 				// The caller drains until the waiter closes outcomes, so this
@@ -388,7 +402,10 @@ func runBoundStream(
 				if ctx.Err() != nil {
 					return
 				}
-				if !compiled.focusedCurrent(ctx, backend.focused, true) {
+				if ok, err := compiled.focusedCurrent(ctx, backend.focused, true); !ok {
+					if err != nil {
+						events <- event{err: err}
+					}
 					continue
 				}
 				err := backend.searcher.StreamSearch(
@@ -447,7 +464,11 @@ func runBoundStream(
 			}
 			continue
 		}
-		if !compiled.focusedCurrent(ctx, event.focused, false) {
+		if ok, err := compiled.focusedCurrent(ctx, event.focused, false); !ok {
+			if err != nil {
+				streamErr = err
+				cancel()
+			}
 			if event.ack != nil {
 				close(event.ack)
 			}

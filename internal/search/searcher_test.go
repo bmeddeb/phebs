@@ -273,7 +273,9 @@ func TestFocusedManifestAndPublicationMarkerFailClosed(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	assertFiles("FocusedSearchNeedle", 0)
+	if result, err := searcher.Search(ctx, "FocusedSearchNeedle", search.Options{}); result != nil || !search.RetryGeneration(err) {
+		t.Fatalf("publishing focused repo: result=%+v error=%v", result, err)
+	}
 }
 
 func TestFocusedSameCommitNarrowingIgnoresStaleSharedSearcher(t *testing.T) {

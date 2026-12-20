@@ -151,6 +151,9 @@ func NewServer(opts Options) *sdk.Server {
 			Kind: in.Scope, Repository: in.Repository, ServiceKey: in.ServiceKey,
 		}, in.Query,
 			search.Options{MaxMatches: in.MaxMatches, ContextLines: in.ContextLines})
+		if search.RetryGeneration(err) {
+			return nil, search.Result{}, errors.New(search.GenerationRetryDetail)
+		}
 		if err != nil {
 			return nil, search.Result{}, err
 		}

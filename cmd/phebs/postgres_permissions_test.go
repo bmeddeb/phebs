@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/bmeddeb/phebs/internal/analysisunit"
 	"github.com/bmeddeb/phebs/internal/api"
 	"github.com/bmeddeb/phebs/internal/auth"
 	"github.com/bmeddeb/phebs/internal/codenav"
@@ -102,7 +103,7 @@ func permissionOrigin(t *testing.T, marker string) string {
 	return "file://" + dir
 }
 
-func indexPermissionRepo(t *testing.T, db requestBackend, dir, name, origin string) {
+func indexPermissionRepo(t *testing.T, db requestBackend, dir, name, origin string, focused bool) {
 	t.Helper()
 	ctx := t.Context()
 	requireACL(t, reposync.Mirror(ctx, origin, reposync.RepoDir(dir, name)))
@@ -114,6 +115,13 @@ func indexPermissionRepo(t *testing.T, db requestBackend, dir, name, origin stri
 	bin, err := indexer.FindBinary()
 	requireACL(t, err)
 	ix := indexer.Indexer{Snapshots: config.NewSnapshots(&config.Config{}), Store: db, DataDir: dir, Bin: bin}
+	if focused {
+		ix.FocusedBin, err = focusedindex.FindBinary()
+		requireACL(t, err)
+		ix.AnalysisUnits = map[string]analysisunit.Scope{
+			name: {Repository: name, Name: "shared", Primary: []string{"shared.txt"}},
+		}
+	}
 	requireACL(t, ix.Handle(ctx, *job))
 	requireACL(t, db.SetJobStatus(ctx, *job, store.StatusDone, ""))
 }
@@ -288,8 +296,8 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 			ctx := t.Context()
 			db := requestDB(t, backend, dir, "phebs_visibility")
 			t.Cleanup(func() { requireACL(t, db.Close(context.Background())) })
-			indexPermissionRepo(t, db, dir, alpha, originA)
-			indexPermissionRepo(t, db, dir, beta, originB)
+			indexPermissionRepo(t, db, dir, alpha, originA, false)
+			indexPermissionRepo(t, db, dir, beta, originB, false)
 			requireACL(t, db.SetRepoPermissions(ctx, alpha, []string{" Host:Alice ", "host:alice"}))
 			requireACL(t, db.SetRepoPermissions(ctx, beta, []string{"host:bob"}))
 			reader := &permissionReader{PermissionStore: db}
@@ -341,16 +349,9 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 					measureOwnerWork(t, pg, alice, browser)
 				}
 			}
-			// Hold the publication marker across authenticated requests on both
-			// backends. Only a reader who can see this repo should have to retry.
-			marker := filepath.Join(dir, "index", focusedindex.PublishingName(alpha))
-			requireACL(t, os.WriteFile(marker, []byte(alpha+"\n"), 0600))
-			body := assertStatus(t, alice.browser, "GET", server.URL+"/api/search?q=SharedNeedle", "", nil, http.StatusConflict, api.SearchGenerationWarmingDetail)
-			if bytes.Contains(body, []byte(alpha)) {
-				t.Fatal("generation retry leaked repository")
-			}
-			bob.search(t, beta, "betaOnly")
-			requireACL(t, os.Remove(marker))
+			t.Run("publication", func(t *testing.T) {
+				checkPublicationRetry(t, db, dir, alpha, beta, alice, bob)
+			})
 			alice.search(t, alpha, "alphaOnly")
 			bob.search(t, beta, "betaOnly")
 			alice.navigate(t, alpha, "alphaOnly", true)
@@ -376,5 +377,62 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 				t.Fatal("recreated repo inherited grants")
 			}
 		})
+	}
+}
+
+// Give Alice two matching repositories so a silent omission would look
+// like a successful partial search. Bob cannot see either publication.
+func checkPublicationRetry(t *testing.T, db requestBackend, dir, whole, other string, alice, bob permissionClient) {
+	t.Helper()
+	const focused = "example.com/focused"
+	indexPermissionRepo(t, db, dir, focused, permissionOrigin(t, "focusedOnly"), true)
+	requireACL(t, db.SetRepoPermissions(t.Context(), focused, []string{"host:alice"}))
+	t.Cleanup(func() { requireACL(t, db.SetRepoPermissions(context.Background(), focused, nil)) })
+	args := map[string]any{"query": "SharedNeedle"}
+	target := alice.base + "/api/search?q=SharedNeedle"
+	checkBoth := func() {
+		t.Helper()
+		for _, body := range [][]byte{
+			assertStatus(t, alice.browser, "GET", target, "", nil, http.StatusOK, ""),
+			alice.tool(t, "search_code", args, true),
+		} {
+			var result search.Result
+			requireACL(t, json.Unmarshal(body, &result))
+			if len(result.Files) != 2 || !bytes.Contains(body, []byte("alphaOnly")) || !bytes.Contains(body, []byte("focusedOnly")) {
+				t.Fatalf("expected both matches, got %s", body)
+			}
+		}
+	}
+	checkBoth()
+	for _, tc := range []struct{ name, repo string }{{"whole", whole}, {"focused", focused}} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := tc.repo
+			marker := filepath.Join(dir, "index", focusedindex.PublishingName(repo))
+			requireACL(t, os.WriteFile(marker, []byte(repo+"\n"), 0600))
+			t.Cleanup(func() { requireACL(t, os.Remove(marker)) })
+			t.Run("HTTP", func(t *testing.T) {
+				for _, client := range []*http.Client{alice.browser, alice.key} {
+					body := assertStatus(t, client, "GET", target, "", nil, http.StatusConflict, api.SearchGenerationWarmingDetail)
+					var problem struct{ Detail string }
+					requireACL(t, json.Unmarshal(body, &problem))
+					if problem.Detail != api.SearchGenerationWarmingDetail || bytes.Contains(body, []byte("example.com/")) || bytes.Contains(body, []byte(`"files"`)) {
+						t.Fatalf("unsafe retry response: %s", body)
+					}
+				}
+			})
+			t.Run("MCP", func(t *testing.T) {
+				result, err := alice.mcp.CallTool(t.Context(), &sdk.CallToolParams{Name: "search_code", Arguments: args})
+				requireACL(t, err)
+				if !result.IsError || result.StructuredContent != nil || len(result.Content) != 1 {
+					t.Fatalf("expected only a retry error, got %+v", result)
+				}
+				msg, ok := result.Content[0].(*sdk.TextContent)
+				if !ok || msg.Text != api.SearchGenerationWarmingDetail {
+					t.Fatalf("unexpected retry detail: %+v", msg)
+				}
+			})
+			bob.search(t, other, "betaOnly")
+		})
+		checkBoth()
 	}
 }

@@ -29,16 +29,12 @@ import (
 
 const (
 	SearchPath                    = "/api/search"
-	SearchGenerationWarmingDetail = "search generation is warming; retry"
+	SearchGenerationWarmingDetail = search.GenerationRetryDetail
 )
-
-func retrySearchGeneration(err error) bool {
-	return errors.Is(err, search.ErrWholeGenerationWarming) || errors.Is(err, search.ErrWholeGenerationChanged)
-}
 
 func searchHTTPError(err error) error {
 	switch {
-	case retrySearchGeneration(err):
+	case search.RetryGeneration(err):
 		return huma.Error409Conflict(SearchGenerationWarmingDetail)
 	case errors.Is(err, search.ErrInvalidQuery),
 		errors.Is(err, search.ErrInvalidScopeSelector):
@@ -393,7 +389,7 @@ func New(opts Options) http.Handler {
 			func(r *search.Result) { _ = send(sse.Message{Data: r}) })
 		if err != nil {
 			message := err.Error()
-			if retrySearchGeneration(err) {
+			if search.RetryGeneration(err) {
 				message = SearchGenerationWarmingDetail
 			}
 			_ = send(sse.Message{Data: &streamErr{Message: message}})

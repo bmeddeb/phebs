@@ -3672,9 +3672,11 @@ If the request deadline expires while that same cache-owned validation or
 exact-reader fill is still active, `/api/search` returns status 409 with the
 fixed detail `search generation is warming; retry`. The validation continues
 under its independent ten-minute ceiling. The same retry response applies
-if publication is in progress or the whole-repository generation changes
-during a query. Discard partial stream results on this error and retry the
-whole query within the original time budget. Investigate a persistent
+when a visible whole or focused repository is publishing or its bound
+generation changes during a query. The MCP `search_code` tool returns
+the same detail as a tool error with no structured results. Discard partial
+stream results on this error and retry the entire query within the original
+time budget. Investigate a persistent
 mismatch between indexed revisions and the published root. Cancellation,
 completed validation failures, corruption and ordinary query or backend
 deadlines do not trigger this retry response.
