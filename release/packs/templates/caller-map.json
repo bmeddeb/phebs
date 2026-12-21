@@ -1,15 +1,15 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.grpc.caller.go-1.4.5",
-  "release_version": "1.4.5",
+  "release_id": "rel-phebs.grpc.caller.go-1.4.7",
+  "release_version": "1.4.7",
   "pack_id": "phebs.grpc.caller.go",
   "pack_claim_version": "1.4.0",
   "card": {
-    "artifact_id": "caller-map-card-1.4.0.md",
+    "artifact_id": "caller-map-card-1.4.0-r20261221.md",
     "digest": ""
   },
   "manifest": {
-    "artifact_id": "caller-map-manifest-1.4.0.json",
+    "artifact_id": "caller-map-manifest-1.4.0-r20261221.json",
     "digest": ""
   },
   "implementation": {
@@ -20,10 +20,10 @@
   },
   "referenced_artifacts_root_digest": "",
   "validation": {
-    "artifact_id": "caller-map-validation-1.4.0.json",
+    "artifact_id": "caller-map-validation-1.4.0-r20261221.json",
     "digest": "",
     "applies": true,
-    "expires_at": "2027-01-15T23:59:59Z",
+    "expires_at": "2027-03-20T23:59:59Z",
     "expiry_trigger": null
   },
   "derived_status": "released",

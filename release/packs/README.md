@@ -50,5 +50,20 @@ against the in-tree trust anchor.
   `release_version` and `release_id` for each new package. Claims, approvals
   and expiry stay as the owning ticket qualified them.
 
-Validation expiries start on 2027-01-10. After that date a package admits
-only the packs whose validation is still current.
+## December 2026 renewal
+
+[PHEBS-109](https://kite.meddeb.me/phebs/browse/PHEBS-109/) adds a new card,
+manifest and validation result for each of the 16 templates. Files ending in
+`-r20261221` record the bounded checks on `a23461ac` and retain the earlier
+claim scope. The 174 earlier artifacts keep their original bytes. Each new
+record version advances one patch from the published v0.3.29 package.
+
+The renewal covers December 21 through March 20, 2027. Admission stops at
+2027-03-20T23:59:59Z or earlier on withdrawal. The original approval records
+describe the unchanged claims. Historical measurements keep their original
+scope. See the new validation files for commands, counts and log digests.
+
+These inputs take effect only in a newly signed package. The records shipped
+in v0.3.29 still expire January 10–16, 2027. Review the
+[upgrade and revocation instructions](../../docs/guides/OPERATIONS.md#pack-release-status-expiry-suspension-and-rollback-t484)
+before replacing a package.

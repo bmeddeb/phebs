@@ -1,15 +1,15 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.thrift.field.apache-1.0.31",
-  "release_version": "1.0.31",
+  "release_id": "rel-phebs.thrift.field.apache-1.0.33",
+  "release_version": "1.0.33",
   "pack_id": "phebs.thrift.field.apache",
   "pack_claim_version": "1.0.0",
   "card": {
-    "artifact_id": "apache-card-1.0.0.md",
+    "artifact_id": "apache-card-1.0.0-r20261221.md",
     "digest": ""
   },
   "manifest": {
-    "artifact_id": "apache-manifest-1.0.0.json",
+    "artifact_id": "apache-manifest-1.0.0-r20261221.json",
     "digest": ""
   },
   "implementation": {
@@ -20,10 +20,10 @@
   },
   "referenced_artifacts_root_digest": "",
   "validation": {
-    "artifact_id": "apache-validation-1.0.0.json",
+    "artifact_id": "apache-validation-1.0.0-r20261221.json",
     "digest": "",
     "applies": true,
-    "expires_at": "2027-01-16T23:59:59Z",
+    "expires_at": "2027-03-20T23:59:59Z",
     "expiry_trigger": null
   },
   "derived_status": "released",

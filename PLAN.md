@@ -23798,3 +23798,31 @@ failed retries followed by success.
   search, pinned reads, paired backup, restore and rollback. Record
   the revision, digests and results on
   [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/).
+
+### PHEBS-109 validation renewal
+
+- **2026-12-21 — Renew the existing claims on bounded integration evidence.**
+  The published [v0.3.29](https://github.com/bmeddeb/phebs/releases/tag/v0.3.29)
+  established PostgreSQL 18 support on the PHEBS-108 profile. Its signed
+  selection remains immutable. Use those release versions as the floor,
+  one patch higher than the templates on main. Advance each by another
+  patch for this renewal. Preserve the approved claims, approval history,
+  implementation recipes and all 174 previous artifacts.
+- Use 90 calendar days including December 21. The common expiry is
+  2027-03-20T23:59:59Z. Earlier withdrawal and revalidation triggers
+  still apply. WIRE Buf retains its 1.72.0 pin, WIRE policy, input bounds
+  and verdict implementation. Change Impact references both the new WIRE
+  and Go field validations. Kafka Topics references both renewed Kafka
+  planes. The gRPC and Thrift reports and comparisons depend on the
+  corresponding caller evidence. A composed claim cannot outlive an input.
+- [PHEBS-109](https://kite.meddeb.me/phebs/browse/PHEBS-109/) records bounded
+  tests on `a23461ac`, including the standalone checker with pinned Buf
+  and the opt-in Kafka posting diagnostic. Only integration was measured.
+  Keep earlier quality and operating samples tied to their own binaries.
+  Test the full selection with an ephemeral key and an explicit clock.
+  Publication needs new signatures, exact executable verification and
+  a package upgrade before the January 10 deadline.
+- The startup census grows from 174 to 222 files, adding 167,322 bytes
+  under the existing 1,024-file and 64 MiB limits. The same single pass
+  also runs on restart. No additional request, sync, retry, publication
+  or steady-state work, locks, caches or helper processes.
