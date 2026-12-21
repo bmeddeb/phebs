@@ -23842,3 +23842,12 @@ failed retries followed by success.
   exclusion. Publish the prepared snapshot on success. On an uncertain
   result, retire the owner session and stop serving. No new pool session,
   durable marker, schema change or extra query on ordinary requests.
+- **2026-12-21 — Overlap and recovery.** Exercise both orders on a
+  disposable PostgreSQL 18.7 installation. During export capture the old
+  digest stays authoritative. After activation a queued backup with the
+  old file fails before publishing, even with a new sync job present.
+  A fresh backup can finish while an old reader drains. Interrupting that
+  drain preserves the new snapshot. Terminating the lock holder before
+  the digest update blocks publication. After owner loss, restart with
+  the last accepted file. Test real SIGHUP, stale and rejected files and
+  successful backups against both PostgreSQL and supervised SurrealDB.
