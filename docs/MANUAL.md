@@ -9,6 +9,8 @@ workflows, and operations do not compete in one long document.
 | Task | Guide |
 |---|---|
 | Install prerequisites, build, and complete first-administrator setup | [Getting started](./guides/GETTING_STARTED.md) |
+| Install [v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30) or upgrade signed packs | [Installation](../README.md#install-a-release-linux-amd64) and [release IDs and expiry](./guides/OPERATIONS.md#pack-release-status-expiry-suspension-and-rollback-t484) |
+| Configure PostgreSQL 18 or move an existing SurrealDB installation | [Single-node setup](./guides/OPERATIONS.md#single-node-postgresql-server) and [offline transfer](./guides/OPERATIONS.md#offline-transfer-from-surrealdb) |
 | Configure authentication, connectors, synchronization, and repository discovery | [Configuration and connections](./guides/CONFIGURATION.md) |
 | Search, browse, use SCIP/history, call HTTP/MCP, or evaluate the experimental workflows | [Product workflows](./guides/WORKFLOWS.md) |
 | Run the complete neutral service-centered change walkthrough | [Microservice change workflow](./guides/MICROSERVICE_WORKFLOW.md) |
@@ -22,15 +24,17 @@ and acceptance criteria belong in [BACKLOG.md](./BACKLOG.md).
 ## Product at a glance
 
 
-phebs mirrors git repositories to local disk, builds
-[zoekt](https://github.com/sourcegraph/zoekt) trigram indexes over them, and
-serves fast regex-capable code search through a web UI and an OpenAPI HTTP
-API — all from a single process with zero external services.
+phebs mirrors Git repositories to local disk, builds
+[zoekt](https://github.com/sourcegraph/zoekt) trigram indexes and serves
+code search through the web UI and OpenAPI HTTP API. One process manages
+sync and indexing workers, an optional Buf compatibility child and the
+in-process searcher.
 
-One process supervises a SurrealDB state/queue child, sync and index workers,
-an optional Buf compatibility child, and an in-process searcher over the shard
-directory; the [project README](../README.md#architecture) and
-[PLAN.md](../PLAN.md) own the architecture and its decisions.
+By default, phebs supervises SurrealDB 3.2.0 for state and jobs. The
+[PostgreSQL 18 profile](./guides/OPERATIONS.md#single-node-postgresql-server)
+uses a dedicated database on the same Linux amd64 host. Both profiles
+keep Git mirrors and indexes on local disk. See the
+[architecture overview](../README.md#architecture) and [PLAN.md](../PLAN.md).
 
 Managed SCIP navigation can be explicitly installed with a digest-bound local
 `managed_scip` configuration on Linux. Its administrator generation workflow,

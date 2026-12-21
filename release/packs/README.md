@@ -58,12 +58,14 @@ manifest and validation result for each of the 16 templates. Files ending in
 claim scope. The 174 earlier artifacts keep their original bytes. Each new
 record version advances one patch from the published v0.3.29 package.
 
-The renewal covers December 21 through March 20, 2027. Admission stops at
+[v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30) shipped the
+renewed records on December 21, 2026. Its 222 artifacts include the 174
+preserved files and 48 new ones. Admission stops at
 2027-03-20T23:59:59Z or earlier on withdrawal. The original approval records
 describe the unchanged claims. Historical measurements keep their original
 scope. See the new validation files for commands, counts and log digests.
 
-These inputs take effect only in a newly signed package. The records shipped
+The renewal applies to the v0.3.30 executable. The records shipped
 in v0.3.29 still expire January 10–16, 2027. Review the
 [upgrade and revocation instructions](../../docs/guides/OPERATIONS.md#pack-release-status-expiry-suspension-and-rollback-t484)
 before replacing a package.

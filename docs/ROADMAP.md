@@ -5,6 +5,32 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
 [completed backlog](./BACKLOG_COMPLETED.md), and architecture decisions live in
 [PLAN.md](../PLAN.md).
 
+## Release and next work
+
+- **Shipped.** [v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30)
+  renews all 16 signed evidence packs. The [single-node PostgreSQL track](#single-node-postgresql-before-p6)
+  is complete. SurrealDB remains the default.
+- **Next contributor work.** [Issue #220](https://github.com/bmeddeb/phebs/issues/220)
+  covers runtime repository configuration. After the reload and backup
+  changes in [#250](https://github.com/bmeddeb/phebs/pull/250), the
+  [agreed next step](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7901000677)
+  is to reconcile changed revisions on known repositories. The
+  [remaining plan](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7707035846)
+  covers connection discovery and watchers, retirement and orphan handling,
+  then administrator visibility and documentation. Today, file-backed
+  SurrealDB servers can [reload `connections` and `revisions`](./guides/OPERATIONS.md#reloading-configuration).
+  PostgreSQL still requires a restart.
+- **Scheduled maintenance.** [PHEBS-110](https://kite.meddeb.me/phebs/browse/PHEBS-110/)
+  targets March 12, 2027 for the next renewal. All v0.3.30 records expire
+  on March 20, 2027 at 23:59:59 UTC.
+- **Deferred.** [P6 fleet deployment](#on-demand) remains unscheduled.
+  The absolute freshness target for large repositories is still undecided.
+
+## Historical planning notes
+
+The dated plans and measurements below preserve earlier decisions. Their
+“Now” and “Next” headings refer to the work at the time of each entry.
+
 **Execution host baseline (2026-10-06):** all future rehearsals, ceremonies,
 and reruns of earlier workloads target the current Ubuntu Linux amd64 machine
 with 14.89 GiB measured physical RAM. The former Darwin/arm64 and 24-GiB
@@ -159,31 +185,21 @@ checks do not establish native geometry, pressure/restore execution or readiness
 
 ## Current product posture
 
-**Release posture (2026-12-21, release `b46e90be`):** the latest release is
-[`v0.3.29`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.29). It adds
-single-node PostgreSQL 18 support alongside the SurrealDB default. Since
-`v0.3.0` (T48.6, 2026-11-22) its Linux amd64 package turns all sixteen signed
-evidence packs on by default: protobuf and Thrift Contract Atlas, gRPC and
-Thrift Caller Map and caller comparison, protobuf change impact, gRPC and
-Thrift operation impact, protobuf, Apache Thrift and thriftrw field
-references, Kafka topics, producers and consumers, and Buf WIRE. Source builds without signed
-records stay dark. Each release passes `ci-static`, `ci-go` and `ci-race` on
-its exact commit and is verified on `dave`. The current records expire
-between 2027-01-10 and 2027-01-16, so renewal needs a new signed release
-before then. The external validation result stays `NOT_ESTABLISHED`, and no
-accuracy, completeness, scale or SLO claim follows. On the Kite board,
-PHEBS-64 is the open PHEBS-60 follow-up: extraction partition reuse, and an
-a-return converge wait now traced to the service-state preimage drain.
-PHEBS-68, the PR #203 follow-ups that `v0.3.28` lists as known issues, is
-also open. Statements below that call these stacks experimental or
-default-dark predate `v0.3.0`.
+**Release posture (2026-12-21).** The Linux amd64 package for
+[v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30) ships from
+[`9799d15c`](https://github.com/bmeddeb/phebs/commit/9799d15c8675abceec0062cf399b0648fab76e1e).
+[PHEBS-109](https://kite.meddeb.me/phebs/browse/PHEBS-109/) renewed the 16
+default-on records for Atlas, callers, comparisons, impact, field references,
+Kafka and Buf WIRE. The package passed integration gates and upgrade,
+backup, restore and rollback from v0.3.29 on both backends. Source builds
+need a signed selection to enable these claims. External validation remains
+`NOT_ESTABLISHED`. See the [upgrade and expiry guidance](./guides/OPERATIONS.md#pack-release-status-expiry-suspension-and-rollback-t484)
+for the deadlines and release IDs.
 
-The 2026-12-12 faster-update direction is PHEBS-70 under PHEBS-64. Its
-implementation sequence starts with PHEBS-71's bounded ordinary catalog
-cleanup, followed by PHEBS-72's cross-commit partition reuse, with PHEBS-73
-supplying stage/readiness and actual-reuse attribution. Bounded integration
-tests compare delta and A→B→A behavior. Ben's absolute freshness budget is
-open.
+PHEBS-68 and PHEBS-74 closed the OIDC and configuration compatibility
+follow-ups. PHEBS-71–73 completed the faster-update work under PHEBS-64
+and PHEBS-70, covering bounded catalog cleanup, partition reuse and
+readiness reporting.
 
 PHEBS-72 re-stages authenticated neutral partition facts through the current
 evidence sink, skipping parser execution for unchanged complete inputs. Its
@@ -200,7 +216,7 @@ The working target is changed-partition parser work and bounded catalog
 progress. The absolute freshness budget remains undecided, and historical
 combined-scale results retain their measured claims.
 
-**Current scheduling snapshot (2026-10-18, T48.1a):** merged main through
+**Historical scheduling snapshot (2026-10-18, T48.1a).** merged main through
 [PR #128](https://github.com/bmeddeb/phebs/pull/128) contains the scheduled
 independent Mac implementation and presentation leaves. The
 [current inventory](./BACKLOG.md#t481a-current-inventory) supersedes the
@@ -6316,13 +6332,10 @@ each generator; production signing awaits the existing key.
 
 ## Single-node PostgreSQL before P6
 
-PHEBS-75–97 targets optional external PostgreSQL for one Phebs instance.
-SurrealDB remains the shipped default. The first checkpoint is a shared
-repository, queue and search integration test on persisted stores (PHEBS-82).
-Identity, publication, retention, migration and recovery follow that check.
-The [storage contract](../PLAN.md#phebs-75--single-node-postgresql-contract)
-keeps Git and Zoekt local. Database selection alone does not enable replicas.
-The future fleet decision below must revisit its store choice after this work.
+**Completed.** The [Kite milestone](https://kite.meddeb.me/phebs/projects/adb831fa-6f30-49c8-a0be-c068a2b69c6f/modules/bc38442d-381a-4e6e-9214-54a447e0c17a)
+closed with all 28 items done. The [storage contract](../PLAN.md#phebs-75--single-node-postgresql-contract)
+keeps Git mirrors and Zoekt indexes local. The release scope covers one
+Linux amd64 process and a dedicated PostgreSQL 18 database on the same host.
 
 **2026-12-18 qualification update.** The implementation has reached
 [operator qualification](BACKLOG.md#postgresql-before-fleet-deployment-phebs-7597).
@@ -6341,7 +6354,9 @@ completed the signed package checks and published
 Production support covers the [PHEBS-97 profile](../PLAN.md#phebs-97-single-node-readiness-decision)
 of one Linux amd64 Phebs process, a dedicated co-located PostgreSQL 18
 database and persistent local storage. SurrealDB remains the default.
-Remote database placement remains unqualified.
+[v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30) retained this
+scope and verified upgrades from v0.3.29. Remote database placement, other
+PostgreSQL majors and multiple writers remain outside the qualification.
 P6 remains unscheduled.
 
 ## On demand

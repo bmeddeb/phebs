@@ -4782,9 +4782,9 @@ paths change catalog generation authority and cannot share those baselines.
 Build signable binaries with `make release-binary` from a clean checkout or
 worktree; [Getting started](./GETTING_STARTED.md#build-and-run) explains the
 worktree-compatible build and exact VCS metadata checks. The existing signer
-continues to reject missing or dirty build identity. T47.5 production signing
-remains pending the existing Linux key; bounded tests use disposable integration
-keys only.
+continues to reject missing or dirty build identity. The v0.3.30 package
+binds all 16 signed records to its executable and 222 artifacts. Bounded
+integration tests use disposable keys.
 
 **Caller Map and Atlas acceptance (2026-10-17, Ben-directed):** bounded
 integration tests suffice for these products and their release bindings under
@@ -4831,14 +4831,18 @@ pack is not admitted, and no older record in the same directory replaces it.
 Withdrawal is not a server failure, so one suspended pack never refuses an
 otherwise healthy startup.
 
-**Upgrading from v0.3.29.** The signed records in that package expire at
-23:59:59 UTC on January 10, 12, 15 and 16, 2027. WIRE Buf and Protobuf
-Change Impact expire first. Upgrade before January 10 to a signed package
-whose release notes include the renewed validations. Check the new
-`INSTALL.md` for release IDs. Carry any intended revocations forward to the
-new IDs before startup. Verify the capabilities you rely on after restart.
-Rebuilding from source or copying new templates into an existing package
-does not renew a signed record.
+**Current package.** [v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30)
+renews all 16 records. Each expires on **March 20, 2027 at 23:59:59 UTC**
+unless withdrawn earlier. The signed package passed upgrade, backup,
+restore and rollback from v0.3.29 on SurrealDB 3.2.0 and PostgreSQL 18.
+
+**Upgrading from v0.3.29.** Its records still expire at 23:59:59 UTC on
+January 10, 12, 15 and 16, 2027. Upgrade before January 10 to retain WIRE
+Buf and Protobuf Change Impact. Before startup, use the table in the new
+`INSTALL.md` to add the replacement IDs for any intentional revocations
+to `release_selection.revoked`. Keep the old IDs for rollback. Check the
+expected capabilities after restart. Copying templates or rebuilding from
+source cannot renew a signed record.
 
 **Validation expiry is automatic suspension.** A release carries its own
 approval time and expiry triggers. A governing released record whose validation
@@ -6623,13 +6627,16 @@ succeeds (the first five remain available when compatibility is unavailable):
   input digests and the run provenance. It reads no store, repository,
   field-reference evidence or proof bundle, so any authenticated caller sees
   only what its own request supplied. It runs in the same single sandboxed Buf
-  child per request, with the same input limits and refusal statuses. Only the
-  provisional extraction switches admit it today; a released record cannot
-  admit it until T53.3 binds the claim. Known limit: Buf reports every
-  singular↔repeated change as breaking, including string and message changes
+  child per request, with the same input limits and refusal statuses. The
+  v0.3.30 package enables this check through its signed WIRE Buf record.
+  Buf reports every singular↔repeated change as breaking, including string and message changes
   that protobuf documents as wire-compatible.
 
-  **Five released claims with Atlas MCP (T49.4, current).** Use
+  **Historical selections.** The following records, binary bindings and dates
+  describe earlier releases. For v0.3.30 use the records in the package and
+  follow the [current expiry guidance](#pack-release-status-expiry-suspension-and-rollback-t484).
+
+  **Five released claims with Atlas MCP (T49.4).** This release used
   `spike/t494/release/{selection,artifacts}`. The selection holds Thrift
   contract 1.0.2, producer 1.0.5, consumer 1.0.4, Topics 1.0.3 and Buf
   WIRE 1.0.2, and admits only the binary built from `75803641`
@@ -11223,8 +11230,9 @@ selected; its changed shared-domain version forces ordinary re-extraction.
 Until that generation publishes, current evidence is unavailable. Former-set
 bundles fail current recipe admission while their immutable bytes and retention
 ownership remain intact. No automatic declaration/SCIP identity translation is
-performed. Stable generator registration supplies no operating, managed-runtime,
-scale or production-signature result; production signing remains pending.
+performed. Registration alone establishes no operating limits, managed-runtime
+support or scale result. The v0.3.30 package includes separate signed
+records for Apache Thrift and thriftrw field references.
 
 ### Comparison on small screens (T50.3c)
 

@@ -6,7 +6,17 @@ Install the required tools, build one local binary, and establish the first
 administrator. Configuration beyond the minimal checked-in example belongs in
 the [configuration guide](./CONFIGURATION.md).
 
+## Install the signed package
+
+For Linux amd64, follow the [v0.3.30 installation instructions](../../README.md#install-a-release-linux-amd64).
+The package includes the executable, helpers and all 16 signed evidence
+packs. Use SurrealDB 3.2.0 by default or follow the
+[PostgreSQL 18 setup guide](./OPERATIONS.md#single-node-postgresql-server).
+The PostgreSQL profile runs without a SurrealDB executable.
+
 ## Prerequisites
+
+The following quickstart builds from source with the default backend.
 
 phebs builds and runs on 64-bit platforms only: Linux amd64 and arm64, and
 macOS arm64 and amd64. 32-bit targets such as `linux/386` and `linux/arm` are
@@ -19,12 +29,12 @@ the host so it can be smoke-tested there.
 | Requirement                        | Why                                                                  | Install                                                                                |
 | ---------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `git`                              | clone/fetch mirrors, serve file content                              | usually present                                                                        |
-| `surreal` (stable SurrealDB 3.x)   | the state/queue database child                                       | `brew install surrealdb/tap/surreal` or `curl -sSf https://install.surrealdb.com | sh` |
+| `surreal` (stable SurrealDB 3.x)   | the state/queue database child                                       | `brew install surrealdb/tap/surreal` or `curl -sSf https://install.surrealdb.com \| sh` |
 | Go ≥ 1.26                          | build from source                                                    | go.dev/dl                                                                              |
 | Node ≥ 24                          | build the web UI                                                     | nodejs.org                                                                             |
 | `universal-ctags` *(optional)*     | symbol search (`sym:`) at index time                                 | `brew install universal-ctags`                                                         |
 | language SCIP indexer *(optional)* | precise definitions/references/hover; commit its `index.scip` output | [scip-code.org](https://scip-code.org/)                                                |
-| `bubblewrap` *(Linux, optional)*    | network/filesystem namespace for the experimental Buf compatibility child | distribution package `bubblewrap`; macOS uses built-in `sandbox-exec`                 |
+| `bubblewrap` *(Linux, optional)*    | network/filesystem namespace for the Buf compatibility child | distribution package `bubblewrap`; macOS uses built-in `sandbox-exec`                 |
 
 Release verification uses the exact tool versions recorded in
 `.go-version`, `.node-version`, `.golangci-lint-version`, and

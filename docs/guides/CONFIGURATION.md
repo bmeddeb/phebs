@@ -1086,9 +1086,9 @@ SurrealKV. Existing configurations retain that default. Install the pinned
 `surreal` executable on PATH. Explicit `storage.backend: surrealdb` accepts
 no PostgreSQL settings.
 
-For PostgreSQL 18, use one Linux amd64 Phebs process with a dedicated
-database on the same host. For production, check that the published
-package's release notes explicitly include PostgreSQL support.
+[v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30) supports
+PostgreSQL 18 for one Linux amd64 Phebs process with a dedicated database
+on the same host. Use separate migration and runtime roles.
 
 Use a persistent local directory. Git, indexes, manifests, workspaces and the
 installation marker still need local disk. Backend changes require a restart.
