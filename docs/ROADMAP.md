@@ -159,8 +159,9 @@ checks do not establish native geometry, pressure/restore execution or readiness
 
 ## Current product posture
 
-**Release posture (2026-12-12, main `95ac8928`):** the latest release is
-[`v0.3.28`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.28). Since
+**Release posture (2026-12-21, release `b46e90be`):** the latest release is
+[`v0.3.29`](https://github.com/bmeddeb/phebs/releases/tag/v0.3.29). It adds
+single-node PostgreSQL 18 support alongside the SurrealDB default. Since
 `v0.3.0` (T48.6, 2026-11-22) its Linux amd64 package turns all sixteen signed
 evidence packs on by default: protobuf and Thrift Contract Atlas, gRPC and
 Thrift Caller Map and caller comparison, protobuf change impact, gRPC and
@@ -6333,15 +6334,14 @@ show that even unchanged work is sensitive to round trips. Remote capacity,
 additional PostgreSQL majors and horizontal scaling remain outside this
 decision. Existing installations continue using SurrealDB 3.2.0.
 
-**2026-12-20 readiness decision.** [PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/)
-qualified optional PostgreSQL 18 for one Linux amd64 Phebs process, a
-dedicated co-located database and persistent local storage. SurrealDB
-remains the default. The [signed candidate](../PLAN.md#phebs-97-single-node-readiness-decision)
-is unpublished. Production support begins when a release including
-PHEBS-106 passes fresh qualification on both profiles and is published.
-[PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/)
-tracks that release. [PHEBS-106](https://kite.meddeb.me/phebs/browse/PHEBS-106/)
-reduced serial waits. Remote database placement remains unqualified.
+**2026-12-21 release.** [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/)
+completed the signed package checks and published
+[v0.3.29](https://github.com/bmeddeb/phebs/releases/tag/v0.3.29) with the
+[PHEBS-106](https://kite.meddeb.me/phebs/browse/PHEBS-106/) round-trip improvements.
+Production support covers the [PHEBS-97 profile](../PLAN.md#phebs-97-single-node-readiness-decision)
+of one Linux amd64 Phebs process, a dedicated co-located PostgreSQL 18
+database and persistent local storage. SurrealDB remains the default.
+Remote database placement remains unqualified.
 P6 remains unscheduled.
 
 ## On demand

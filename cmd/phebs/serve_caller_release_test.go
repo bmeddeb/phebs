@@ -29,7 +29,15 @@ func TestCallerMapReleaseArtifactsSignAndLoad(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"caller-map-card-1.4.0.md", "caller-map-manifest-1.4.0.json", "caller-map-validation-1.4.0.json"} {
+	rawTemplate, err := os.ReadFile("../../release/packs/templates/caller-map.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var template packrelease.PackRelease
+	if err := json.Unmarshal(rawTemplate, &template); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{template.Card.ArtifactID, template.Manifest.ArtifactID, template.Validation.ArtifactID} {
 		raw, err := os.ReadFile(filepath.Join("../../release/packs/artifacts", name))
 		if err != nil {
 			t.Fatal(err)
@@ -53,14 +61,6 @@ func TestCallerMapReleaseArtifactsSignAndLoad(t *testing.T) {
 	facts := releaseFacts{
 		executable: writeReleaseExecutable(t, tmp, "fixture-phebs", "integration-binary", 0o700),
 		goVersion:  "go1.26.5", sourceCommit: strings.Repeat("a", 40),
-	}
-	rawTemplate, err := os.ReadFile("../../release/packs/templates/caller-map.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var template packrelease.PackRelease
-	if err := json.Unmarshal(rawTemplate, &template); err != nil {
-		t.Fatal(err)
 	}
 	// Keep the fixture valid after the proposed production release expires.
 	// Actual expiry/withdrawal remains covered by the selection matrix.
@@ -94,7 +94,7 @@ func TestCallerMapReleaseArtifactsSignAndLoad(t *testing.T) {
 	}
 	// The startup census must detect artifact movement after signing, rather
 	// than accepting the record's own assertions about its referenced bytes.
-	if err := os.WriteFile(filepath.Join(artifacts, "caller-map-card-1.4.0.md"), []byte("changed claim"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(artifacts, template.Card.ArtifactID), []byte("changed claim"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := releasedExtractors(t.Context(), cfg); err == nil {

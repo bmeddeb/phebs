@@ -1,0 +1,150 @@
+{
+  "schema": "phebs-final-release-validation-v1",
+  "pack_id": "phebs.thrift.impact.operation",
+  "pack_claim_version": "1.6.0",
+  "ticket": "PHEBS-109",
+  "validated_on": "2026-12-21",
+  "expires_at": "2027-03-20T23:59:59Z",
+  "source_commit": "a23461ac55cddf5c936b3671d064d089220539f1",
+  "binary_digest": "sha256:47131bddeb50be251278383a4dea48f7ce5f533617b183808fb6186806cdc78e",
+  "binary_digest_scope": "go build -trimpath ./cmd/phebs on Linux amd64 with Go 1.26.5. The signed release separately binds its executable.",
+  "previous_release_id": "rel-phebs.thrift.impact.operation-1.6.6",
+  "qualification_artifact_id": "thrift-operation-impact-validation-1.6.0.json",
+  "historical_measurement_scope": "Prior measurements retain their original scope and binary. These bounded tests establish integration only.",
+  "scope": "Operation reports over the released Thrift caller evidence.",
+  "composed_claims": {
+    "phebs.thrift.caller.go": "thrift-caller-map-validation-1.6.0-r20261221.json"
+  },
+  "current_checks": [
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=5m",
+        "./internal/extract/extractors/thriftdecl",
+        "./internal/extract/extractors/thriftfield",
+        "./internal/thriftrwmodule"
+      ],
+      "tests_passed": 127,
+      "tests_skipped": 0,
+      "log_sha256": "7db105cbb4caf67f3f36b9c32b59ff84bea06bfbd58ce96445ba1c189bcb4436"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=5m",
+        "./internal/extract/extractors/gocaller",
+        "./internal/extract/extractors/grpcgo",
+        "./internal/extract/extractors/thriftgo",
+        "./internal/rpccallerposting",
+        "./internal/callerpublication"
+      ],
+      "tests_passed": 177,
+      "tests_skipped": 0,
+      "log_sha256": "e5b0ae251dd4e137aae3afc83bed69db3635bb603e1cac5a57f1d511b02e5c73"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=12m",
+        "-run",
+        "^Test(.*Kafka.*|.*Topic.*|.*Candidate.*|.*Imports.*|Pure.*|EvidencePartition.*|.*Thrift.*|.*[Ss][Cc][Ii][Pp].*|.*Proto.*|.*Caller.*|.*GRPC.*|ImplementationRevision.*)$",
+        "./internal/extract"
+      ],
+      "tests_passed": 121,
+      "tests_skipped": 0,
+      "log_sha256": "99724aeb9677ca7f65505473c093d69f19e08f0052ab8c6693075cb02050aa6f"
+    },
+    {
+      "directory": "ui",
+      "command": [
+        "./node_modules/.bin/vitest",
+        "run",
+        "src/pages/CallerComparisonPage.test.tsx",
+        "src/pages/CallerMapPage.test.tsx",
+        "src/pages/ContractAtlasPage.test.tsx",
+        "src/pages/ExactCallerCitation.test.tsx",
+        "src/pages/ImpactPage.test.tsx",
+        "src/pages/KafkaTopicsPage.test.tsx",
+        "src/pages/OperationImpactPage.test.tsx",
+        "--reporter=json",
+        "--outputFile=$out/pages.json"
+      ],
+      "tests_passed": 128,
+      "tests_skipped": 0,
+      "log_sha256": "7c63ff70e61c0875fd27f15efdb1101ed76f61e2db6cac8880394abfb7defd59"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=12m",
+        "-run",
+        "^Test(.*Kafka.*|.*Topic.*|.*Thrift.*|.*Catalog.*|.*Caller.*|.*Impact.*|.*Atlas.*|.*Field.*|.*Released.*|.*Release.*|.*Admission.*|.*Protobuf.*|.*Comparison.*|.*Extractor.*|.*Evidence.*|.*Compatibility.*)$",
+        "./cmd/phebs",
+        "./internal/api"
+      ],
+      "tests_passed": 902,
+      "tests_skipped": 1,
+      "log_sha256": "2934603afd036e827a307707a14a6f24fc8d45b57ec04e7df91ec2fce8491473",
+      "skipped": [
+        "TestReleasedClaimAloneInitializesTheChecker"
+      ]
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=180s",
+        "-run",
+        "^TestReleasedClaimAloneInitializesTheChecker$",
+        "./cmd/phebs"
+      ],
+      "tests_passed": 1,
+      "tests_skipped": 0,
+      "log_sha256": "d6664ce7d25797984602e00ee5f63b1fdcf62af6002faace874c8def023a8926"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=5m",
+        "./internal/mcp"
+      ],
+      "tests_passed": 109,
+      "tests_skipped": 0,
+      "log_sha256": "d8b3e08b8707fe8248873e758431f4e92391f5f0ac32a324fc0d6fdddbfa6526"
+    },
+    {
+      "command": [
+        "go",
+        "test",
+        "-json",
+        "-count=1",
+        "-timeout=3m",
+        "./internal/packrelease"
+      ],
+      "tests_passed": 106,
+      "tests_skipped": 0,
+      "log_sha256": "c260c4d53f91dac470889a765db3549845dc94e16c4e11f759ab1ec76aaeb08a"
+    }
+  ],
+  "review": {
+    "scope": "No claim, recipe, extractor, policy or approval change. Retain earlier withdrawal triggers.",
+    "cost": "Startup reads the expanded artifact directory once. No request, indexing or publication path changed."
+  }
+}

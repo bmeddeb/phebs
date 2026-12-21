@@ -1,0 +1,15 @@
+{
+  "schema": "phebs-final-qualified-pack-manifest-v1",
+  "pack_id": "phebs.thrift.field.apache",
+  "pack_claim_version": "1.0.0",
+  "distribution": "experimental-opt-in",
+  "owner": "Ben Meddeb",
+  "qualified_manifest_artifact_id": "qualified-apache-manifest-1.0.0.json",
+  "qualified_card_artifact_id": "qualified-apache-card-1.0.0.md",
+  "qualified_validation_artifact_id": "qualified-apache-validation-1.0.0.json",
+  "scope_change": "No technical claim or recipe expansion; final release bindings supplied only by the verified signed PackRelease.",
+  "source_commit": "a23461ac55cddf5c936b3671d064d089220539f1",
+  "expiry": "2027-03-20T23:59:59Z",
+  "validation_artifact_id": "apache-validation-1.0.0-r20261221.json",
+  "previous_manifest_artifact_id": "apache-manifest-1.0.0.json"
+}

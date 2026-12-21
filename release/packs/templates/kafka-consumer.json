@@ -1,15 +1,15 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.kafka.consumer-1.1.6",
-  "release_version": "1.1.6",
+  "release_id": "rel-phebs.kafka.consumer-1.1.8",
+  "release_version": "1.1.8",
   "pack_id": "phebs.kafka.consumer",
   "pack_claim_version": "1.1.0",
   "card": {
-    "artifact_id": "kafka-consumer-card-1.1.0.md",
+    "artifact_id": "kafka-consumer-card-1.1.0-r20261221.md",
     "digest": ""
   },
   "manifest": {
-    "artifact_id": "kafka-consumer-manifest-1.1.0.json",
+    "artifact_id": "kafka-consumer-manifest-1.1.0-r20261221.json",
     "digest": ""
   },
   "implementation": {
@@ -20,10 +20,10 @@
   },
   "referenced_artifacts_root_digest": "",
   "validation": {
-    "artifact_id": "kafka-consumer-validation-1.1.0.json",
+    "artifact_id": "kafka-consumer-validation-1.1.0-r20261221.json",
     "digest": "",
     "applies": true,
-    "expires_at": "2027-01-12T23:59:59Z",
+    "expires_at": "2027-03-20T23:59:59Z",
     "expiry_trigger": null
   },
   "derived_status": "released",

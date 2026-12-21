@@ -43,6 +43,7 @@ executed in production.
 | Surface | What it answers | Posture |
 |---|---|---|
 | Search and repositories | Find, browse, sync, and index source across GitHub, GitLab, Gitea, generic Git, and local repositories | Shipped |
+| Storage | Keep the default SurrealDB backend or use a dedicated PostgreSQL 18 database on the same host | [Shipped in v0.3.29](https://github.com/bmeddeb/phebs/releases/tag/v0.3.29) |
 | Code intelligence | SCIP definitions/references/hover plus Git blame, history, commits, and bounded diffs | Shipped |
 | Auth, API, and MCP | Browser sessions, revocable keys, optional OIDC, permissions, audit, OpenAPI, and stateless MCP | Shipped |
 | Contract Atlas | Browse protobuf/gRPC and Thrift services, operations, message shapes, and implementations | Signed evidence pack, on in the release package |
@@ -53,9 +54,9 @@ executed in production.
 Since [v0.3.0](https://github.com/bmeddeb/phebs/releases/tag/v0.3.0) the
 Linux amd64 release package carries sixteen signed evidence-pack records, and
 its runtime turns them on with no extra configuration. Each record binds the
-exact released executable, its validated claim version and an expiry (the
-current set expires between 2027-01-10 and 2027-01-16; renewal is a new
-signed release). `release_selection.package_default: off` keeps an install
+exact released executable, its validated claim version and an expiry. The records in
+v0.3.29 expire between January 10 and 16, 2027. Renewal requires a new
+signed package. `release_selection.package_default: off` keeps an install
 dark, and revoking one `release_id` withdraws one pack. A binary built from
 source has no signed records, so the evidence surfaces stay dark there.
 
@@ -101,9 +102,27 @@ archive with `sha256sum -c SHA256SUMS`, and follow `INSTALL.md` inside it for
 layout, prerequisites, release ids, upgrade and rollback. The packaged
 `runtime/phebs` admits the signed packs with no `release_selection` block.
 
+### Choose a storage backend
+
+**SurrealDB 3.2.0 is the default.** Leave `storage` out of the server
+configuration to keep using it.
+
+**PostgreSQL 18 is supported from [v0.3.29](https://github.com/bmeddeb/phebs/releases/tag/v0.3.29).**
+Run one Linux amd64 phebs process with a dedicated database on the same
+host and a persistent local data directory. This setup needs no SurrealDB
+executable. Remote databases and multiple writers are outside the supported
+configuration.
+
+- For a **new installation**, follow the [PostgreSQL setup guide](./docs/guides/OPERATIONS.md#single-node-postgresql-server)
+  to configure separate migration and runtime roles, set
+  `storage.backend: postgresql`, and run `migrate-postgres` before startup.
+- For an **existing SurrealDB installation**, back up first and follow the
+  [offline transfer procedure](./docs/guides/OPERATIONS.md#offline-transfer-from-surrealdb).
+  Changing the backend setting alone does not move your data.
+
 ## Five-minute local start from source
 
-Prerequisites: Git, Go 1.26+, Node 24+, and SurrealDB 3.0+. Exact tool versions
+This quickstart uses Git, Go 1.26+, Node 24+, and SurrealDB 3.2.0. Exact tool versions
 are pinned in the repository. A source build serves search, browsing, SCIP,
 history, auth, API, and MCP; the evidence packs stay dark without a signed
 release package.
@@ -162,9 +181,10 @@ not public-corpus accuracy evidence.
 ## Architecture
 
 phebs is one Go application with an embedded React UI. It serves zoekt
-in-process and supervises bounded local children for SurrealDB, index
-construction, and optional Buf compatibility. Redis and a hosted control plane
-are not required.
+in-process and supervises local helpers for index construction and optional
+Buf compatibility. It supervises SurrealDB when using the default backend.
+With PostgreSQL, you manage the database separately. Both backends keep
+repository files and search indexes on local storage.
 
 ![phebs architecture: clients, the single Go binary, supervised child processes, repositories, and derived indexes](./docs/phebs-architecture.svg)
 
@@ -209,7 +229,8 @@ and hidden repositories are not serialized into proof material.
 
 phebs is an independent Go application. Its technical foundation is Git for
 repository access, [zoekt](https://github.com/sourcegraph/zoekt) for search,
-[SurrealDB](https://surrealdb.com) for state and jobs, and
+[SurrealDB](https://surrealdb.com) or [PostgreSQL](https://www.postgresql.org/)
+for state and jobs, and
 [huma](https://github.com/danielgtaylor/huma) for the OpenAPI HTTP API.
 The embedded UI uses TypeScript, React, Vite,
 [Base Web](https://baseweb.design), and [CodeMirror](https://codemirror.net).

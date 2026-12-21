@@ -1,15 +1,15 @@
 {
   "release_schema_version": "1.0",
-  "release_id": "rel-phebs.protobuf.change-impact-1.0.23",
-  "release_version": "1.0.23",
+  "release_id": "rel-phebs.protobuf.change-impact-1.0.25",
+  "release_version": "1.0.25",
   "pack_id": "phebs.protobuf.change-impact",
   "pack_claim_version": "1.0.0",
   "card": {
-    "artifact_id": "change-impact-card-1.0.0.md",
+    "artifact_id": "change-impact-card-1.0.0-r20261221.md",
     "digest": ""
   },
   "manifest": {
-    "artifact_id": "change-impact-manifest-1.0.0.json",
+    "artifact_id": "change-impact-manifest-1.0.0-r20261221.json",
     "digest": ""
   },
   "implementation": {
@@ -20,10 +20,10 @@
   },
   "referenced_artifacts_root_digest": "",
   "validation": {
-    "artifact_id": "change-impact-validation-1.0.0.json",
+    "artifact_id": "change-impact-validation-1.0.0-r20261221.json",
     "digest": "",
     "applies": true,
-    "expires_at": "2027-01-10T23:59:59Z",
+    "expires_at": "2027-03-20T23:59:59Z",
     "expiry_trigger": null
   },
   "derived_status": "released",
