@@ -56,7 +56,10 @@ func (counter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 		}
 	}
 	ctx = context.WithValue(ctx, queryStart{}, time.Now())
-	return context.WithValue(ctx, returnsRows{}, strings.Contains(data.SQL, "RETURNING"))
+	// These Exec statements pass RETURNING rows between the two updates
+	// inside PostgreSQL. The outer UPDATE sends only its command tag.
+	returning := data.SQL != claimProgress && data.SQL != updateProgress && strings.Contains(data.SQL, "RETURNING")
+	return context.WithValue(ctx, returnsRows{}, returning)
 }
 func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
 	if started, ok := ctx.Value(queryStart{}).(time.Time); ok {

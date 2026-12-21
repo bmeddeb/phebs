@@ -66,6 +66,11 @@ const claimGeneration = `WITH candidate AS (
  WHERE c.id=x.id AND g.digest=$1 AND g.status='active' AND g.pending>0
  AND r.repository=g.repository AND r.running<g.tokens RETURNING ` + chunkFields
 
+const claimProgress = `WITH changed AS (UPDATE phebs.generation_schedule SET pending=pending-1,running=running+1,
+ last_claimed_at=statement_timestamp(),updated_at=statement_timestamp() WHERE digest=$1 AND repository=$2
+ RETURNING repository)
+ UPDATE phebs.generation_repo r SET running=r.running+1 FROM changed WHERE r.repository=changed.repository`
+
 func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.GenerationResourceClass, worker string) (*store.GenerationChunk, error) {
 	if !class.Valid() || worker == "" || len(worker) > store.MaxGenerationWorkerBytes || strings.TrimSpace(worker) != worker || !utf8.ValidString(worker) {
 		return nil, errGeneration
@@ -85,10 +90,7 @@ func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.Generation
 		if err != nil {
 			return err
 		}
-		return changeRunning(ctx, tx, `WITH changed AS (UPDATE phebs.generation_schedule SET pending=pending-1,running=running+1,
- last_claimed_at=statement_timestamp(),updated_at=statement_timestamp() WHERE digest=$1 AND repository=$2
- RETURNING repository)
- UPDATE phebs.generation_repo r SET running=r.running+1 FROM changed WHERE r.repository=changed.repository`, digest, chunk.Repository)
+		return changeRunning(ctx, tx, claimProgress, digest, chunk.Repository)
 	})
 	if err != nil {
 		return nil, err
