@@ -14,7 +14,8 @@ indexing, and search all checked with `verify.sh`. The 2026-12-10 follow-up
 changes (optional Secret, ClusterIP and secure cookies by default, the image
 named once in kustomize) and the 2026-12-12 move to v0.3.28, which drops the
 stale-runtime-file cleanup, were checked statically but have not been re-run
-on a cluster.
+on a cluster. The v0.3.30 example below uses the published package
+checksum. Its manifests were checked locally, without a cluster rollout.
 
 ## Layout
 
@@ -38,9 +39,9 @@ their SHA256 checksums, and needs no build context. Pass the release and its
 checksum; the build refuses to run without them.
 
 ```bash
-v=0.3.28
+v=0.3.30
 # The phebs-v$v-linux-amd64.tar.gz line of SHA256SUMS on the release page:
-sha=a9b42e9f07c825e1a005e8ca73d975cb40479d3f020f2a6fdf8cf2e403a6beb4
+sha=c120eb6fcf281b589bb02b35150270ab65e7abb5aa4f3ca3eaf7de43e347b355
 docker build --platform linux/amd64 \
   --build-arg PHEBS_VERSION=$v --build-arg PHEBS_SHA256=$sha \
   -t your-registry.example.com/phebs:$v .
@@ -118,7 +119,7 @@ kubectl -n phebs create secret generic phebs-git-auth \
 # EXPECT_VERSION/WAIT_REPO/Q). Everything past health needs ADMIN_PASSWORD
 # (and ADMIN_EMAIL unless it is admin@example.com).
 ./verify.sh
-EXPECT_VERSION=v0.3.28 WAIT_REPO=github.com/sourcegraph/zoekt Q='import' ./verify.sh
+EXPECT_VERSION=v0.3.30 WAIT_REPO=github.com/sourcegraph/zoekt Q='import' ./verify.sh
 
 # Backup (the database is the only state that cannot be rebuilt; images and
 # indexes can). -output names a new directory that must not exist yet. Copy it
@@ -143,9 +144,9 @@ The kit needs v0.3.28 or later. Older releases trusted the PID recorded in
 behind a stale file; the kit used to delete that file at startup and no longer
 does.
 
-1. Read the upgrade notes in the new release's `INSTALL.md`. Some releases
-   re-extract every repository on first start or change pack `release_id`s
-   you may have revoked.
+1. Read the upgrade notes in the new release's `INSTALL.md`. All 16 pack
+   release IDs changed in v0.3.30. Use the mapping to carry intentional
+   revocations forward before startup and keep the old IDs for rollback.
 2. Take a backup (see Day-2 operations).
 3. Build and push the new tag with its own `PHEBS_VERSION` and
    `PHEBS_SHA256`. Touch the SurrealDB build args only when the repository's
@@ -174,30 +175,27 @@ root-owned), so this init container copies the config to a private 0600 copy.
   probably not be enough: the RuntimeDefault seccomp profile and the dropped
   capabilities normally block the user namespaces it creates. The WARNING in
   the logs is expected; everything else works.
-- **Evidence packs**: shipped enabled with the official release by default
-  (signed records). Verification rounds expire over time — after
-  expiry the affected capability goes dark until a newer release re-signs.
-  See INSTALL.md in the release package for the dates and for how to disable
-  them (`release_selection.package_default: off`, or per-pack revoke).
+- The [v0.3.30 package](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30)
+  enables all 16 signed packs by default. Their validations expire at
+  23:59:59 UTC on March 20, 2027. See the [upgrade and expiry guide](../docs/guides/OPERATIONS.md#pack-release-status-expiry-suspension-and-rollback-t484)
+  for earlier releases, withdrawal and revocation.
 - **Resources**: the shipped limits are 2 CPU / 4Gi as a starting point. Idle
   usage is far below that; indexing large repositories saturates the limits,
   and insufficient memory fails the index job — size accordingly.
 
 ## Single-node PostgreSQL
 
-Use one Linux amd64 Phebs process with a dedicated PostgreSQL 18 database
-on the same host and persistent local storage. For production, choose a
-published package whose release notes explicitly include PostgreSQL
-support. Follow the [server guide](../docs/guides/OPERATIONS.md#single-node-postgresql-server)
-for placement and upgrade requirements.
+PostgreSQL 18 support began in v0.3.29. Use the
+[verified v0.3.30 Linux amd64 package](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30)
+with one Phebs process, a dedicated database on the same host and
+persistent local storage. Follow the [server guide](../docs/guides/OPERATIONS.md#single-node-postgresql-server)
+for placement and upgrades.
 
-Use the [PostgreSQL overlay](postgresql/kustomization.yaml) only for a new
-single-node installation. The base kit stays on SurrealDB. The v0.3.28
-image predates this backend. Use a verified PostgreSQL-capable Linux amd64
-package and a local registry image built from that package. The separate
-[Dockerfile](postgresql/Dockerfile) expects only the unpacked release as
-its context. Preserve the package modes and ensure UID 10001 can read it.
-It contains Git and omits the SurrealDB executable.
+The base kit uses SurrealDB. Use the [PostgreSQL overlay](postgresql/kustomization.yaml)
+only for a new single-node installation. Build a local registry image with
+the [PostgreSQL Dockerfile](postgresql/Dockerfile) and the unpacked release
+as its context. Preserve the package modes and ensure UID 10001 can read
+it. The image includes Git and omits the SurrealDB executable.
 
 1. Follow the [database setup and upgrade guide](../docs/guides/OPERATIONS.md#provision-a-dedicated-postgresql-database).
    Set the TLS hostname of the co-located database and the repository in [phebs.yaml](postgresql/phebs.yaml).

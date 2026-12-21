@@ -1,5 +1,10 @@
 # phebs · active backlog
 
+**December 21, 2026.** The [PostgreSQL milestone](#postgresql-before-fleet-deployment-phebs-7597)
+is complete. See the [current roadmap](./ROADMAP.md#release-and-next-work)
+for the contributor sequence and the next pack renewal. Older dated entries
+record the original acceptance criteria and outcomes.
+
 T31.1 bounded pipeline diagnostics and Epic 32's complete microservice v2
 contract/validation gate are retained in the completed backlog. T32.5 recorded
 a conditional implementation GO on 2026-08-04 without authorizing runtime
@@ -20967,13 +20972,16 @@ automatic v2 and v3 cleanup across multiple syncs, measure unchanged
 and single-service writes and bound each cleanup turn with the
 [service fixtures](../PLAN.md#phebs-90-service-catalogs-and-activation).
 
-**PHEBS-91–97 · Single-node qualification (2026-12-18).** Later server
-work supersedes the early bootstrap restriction on YAML selection. Leave
-SurrealDB as the default. The earlier single-node candidate qualified.
-Production support requires a published release including PHEBS-106
-with fresh qualification on both profiles. Track release work in
-[PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/) and candidate evidence in
-[PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
+**PHEBS-91–97 · Single-node qualification complete.** The
+[PHEBS-97 candidate](https://kite.meddeb.me/phebs/browse/PHEBS-97/)
+preceded the PHEBS-106 round-trip improvements.
+[PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/) qualified the
+merged build on both backends and shipped PostgreSQL 18 support in
+[v0.3.29](https://github.com/bmeddeb/phebs/releases/tag/v0.3.29).
+[PHEBS-109](https://kite.meddeb.me/phebs/browse/PHEBS-109/) shipped the 16
+renewed packs in [v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30).
+The next renewal, [PHEBS-110](https://kite.meddeb.me/phebs/browse/PHEBS-110/),
+is release maintenance and is due March 12, 2027.
 
 | Acceptance area | Reproduction and evidence |
 | --- | --- |
@@ -20993,14 +21001,14 @@ real-store suite, `ci-static`, `ci-go`, `ci-race`, documentation and glossary
 results. Hold promotion for outstanding verification, unresolved correctness
 or recovery issues, or changes to the tested integration head.
 
-**2026-12-20 · PHEBS-97 complete.** The [single-node decision](../PLAN.md#phebs-97-single-node-readiness-decision)
+**2026-12-20 · PHEBS-97 candidate evidence.** The [single-node decision](../PLAN.md#phebs-97-single-node-readiness-decision)
 covers the Linux amd64 candidate from `678063dc`. Both built-in trust
 checks and both upgrade and recovery paths passed. All five gates ran on
 that revision, including 99 PostgreSQL integration tests in ten packages.
 [PHEBS-107](https://kite.meddeb.me/phebs/browse/PHEBS-107/) covers
 publication retries over HTTP and MCP on both stores. See
 [PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/) for the package
-identity and results. Publication is a separate release step.
+identity and results. PHEBS-108 completed the subsequent release step.
 
 ### T48.1a current inventory
 

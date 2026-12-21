@@ -9,6 +9,7 @@ when two pages appear to overlap.
 | Goal | Read |
 |---|---|
 | Understand the product | [Project README](../README.md), then [VISION.md](./VISION.md) |
+| Upgrade to [v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30) | [Package installation](../README.md#install-a-release-linux-amd64) and [signed pack renewal](./guides/OPERATIONS.md#pack-release-status-expiry-suspension-and-rollback-t484) |
 | Install, configure, or operate phebs | [MANUAL.md](./MANUAL.md), then its task guide |
 | Plan or implement a change | [ROADMAP.md](./ROADMAP.md), then [BACKLOG.md](./BACKLOG.md) and [PLAN.md](../PLAN.md) |
 | Evaluate a pilot | [PITCH.md](./PITCH.md), then [PILOT_CHARTER.md](./PILOT_CHARTER.md) |

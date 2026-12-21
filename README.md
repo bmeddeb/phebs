@@ -51,14 +51,15 @@ executed in production.
 | Contract impact | Inspect operation consumers, protobuf/Thrift field references, compatibility previews, proof bundles, and coverage | Signed evidence pack, on in the release package |
 | Kafka topics | Find literal and same-module-constant producers and consumers with a first-class unresolved-site census | Signed evidence pack, on in the release package |
 
-Since [v0.3.0](https://github.com/bmeddeb/phebs/releases/tag/v0.3.0) the
-Linux amd64 release package carries sixteen signed evidence-pack records, and
-its runtime turns them on with no extra configuration. Each record binds the
-exact released executable, its validated claim version and an expiry. The records in
-v0.3.29 expire between January 10 and 16, 2027. Renewal requires a new
-signed package. `release_selection.package_default: off` keeps an install
-dark, and revoking one `release_id` withdraws one pack. A binary built from
-source has no signed records, so the evidence surfaces stay dark there.
+The [v0.3.30 Linux amd64 package](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30)
+renews all 16 signed evidence packs. They run by default and expire on
+**March 20, 2027 at 23:59:59 UTC**. If you run v0.3.29, [upgrade before
+January 10](./docs/guides/OPERATIONS.md#pack-release-status-expiry-suspension-and-rollback-t484)
+to keep WIRE Buf and Protobuf Change Impact available.
+
+Each record binds a claim to the released executable. Use
+`release_selection.package_default: off` to disable the package defaults
+or revoke individual release IDs. Source builds contain no signed records.
 
 The packs understand committed protobuf/gRPC and Thrift IDL, IDL embedded in
 generated Go (protoc-gen-go, thriftrw), generated gRPC, Apache Thrift and
@@ -96,11 +97,13 @@ live answers use the current versioned certificate shape.
 
 ## Install a release (Linux amd64)
 
-Download `phebs-vX.Y.Z-linux-amd64.tar.gz` and `SHA256SUMS` from the
-[latest release](https://github.com/bmeddeb/phebs/releases/latest), check the
-archive with `sha256sum -c SHA256SUMS`, and follow `INSTALL.md` inside it for
-layout, prerequisites, release ids, upgrade and rollback. The packaged
-`runtime/phebs` admits the signed packs with no `release_selection` block.
+Download [`phebs-v0.3.30-linux-amd64.tar.gz`](https://github.com/bmeddeb/phebs/releases/download/v0.3.30/phebs-v0.3.30-linux-amd64.tar.gz)
+and [`SHA256SUMS`](https://github.com/bmeddeb/phebs/releases/download/v0.3.30/SHA256SUMS)
+into the same directory. Run `sha256sum -c SHA256SUMS`, then extract the
+archive into a new directory. Keep `runtime/` and `packs/` together. Follow
+`INSTALL.md` for prerequisites, the release ID mapping, upgrade and rollback.
+See [GitHub Releases](https://github.com/bmeddeb/phebs/releases/latest) for
+the latest package.
 
 ### Choose a storage backend
 
