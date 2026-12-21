@@ -43,6 +43,10 @@ def measure(checkpoint):
             phase = item["phase"] + ("/publication" if group == "publications" else "")
             for field in ["attempts", "owner_pings", "periodic_pings", "returned_rows"]:
                 put(phase, field, "count", item[field])
+            # Earlier PHEBS-96 logs predate the transaction counters.
+            if checkpoint["backend"] == "postgresql" and "begins" in item:
+                for field in ["begins", "commits", "rollbacks"]:
+                    put(phase, field, "count", item[field])
             for field in ["ns", "client_ns", "ping_ns"]:
                 put(phase, field.removesuffix("_ns") if field != "ns" else "wall", "ms", item[field] / 1e6)
 

@@ -69,6 +69,9 @@ func requestDB(t *testing.T, backend, dir, database string) requestBackend {
 		Host: os.Getenv("PHEBS_TEST_SOCKET"), Database: database, Port: uint16(port), MaxConns: 4,
 	}}
 	requireACL(t, postgres.Migrate(ctx, cfg))
+	if os.Getenv("PHEBS_MEASURE_PATHS") == "1" {
+		postgres.IntegrationTransport(t, cfg)
+	}
 	db, err := postgres.Open(ctx, cfg, dir)
 	requireACL(t, err)
 	return db
@@ -208,30 +211,31 @@ func (c permissionClient) tool(t *testing.T, name string, args map[string]any, a
 	return raw
 }
 
+func checkPermissionSearch(t *testing.T, repo, marker string, raw []byte) {
+	t.Helper()
+	var got search.Result
+	requireACL(t, json.Unmarshal(raw, &got))
+	n := 0
+	if repo != "" {
+		n = 1
+	}
+	if len(got.Files) != n || got.Stats.MatchCount != n || got.Stats.FileCount != n {
+		t.Fatalf("search %s: files=%d stats=%+v", repo, len(got.Files), got.Stats)
+	}
+	if n == 1 {
+		f := got.Files[0]
+		if f.Repo != repo || f.Path != "shared.txt" || len(f.Chunks) != 1 || strings.TrimSpace(f.Chunks[0].Content) != "SharedNeedle "+marker {
+			t.Fatalf("unexpected search result: %+v", f)
+		}
+	}
+}
+
 func (c permissionClient) search(t *testing.T, repo, marker string) {
 	t.Helper()
-	check := func(raw []byte) {
-		t.Helper()
-		var got search.Result
-		requireACL(t, json.Unmarshal(raw, &got))
-		n := 0
-		if repo != "" {
-			n = 1
-		}
-		if len(got.Files) != n || got.Stats.MatchCount != n || got.Stats.FileCount != n {
-			t.Fatalf("search %s: files=%d stats=%+v", repo, len(got.Files), got.Stats)
-		}
-		if n == 1 {
-			f := got.Files[0]
-			if f.Repo != repo || f.Path != "shared.txt" || len(f.Chunks) != 1 || strings.TrimSpace(f.Chunks[0].Content) != "SharedNeedle "+marker {
-				t.Fatalf("unexpected search result: %+v", f)
-			}
-		}
-	}
 	for _, client := range []*http.Client{c.browser, c.key} {
-		check(assertStatus(t, client, "GET", c.base+"/api/search?q=SharedNeedle", "", nil, http.StatusOK, ""))
+		checkPermissionSearch(t, repo, marker, assertStatus(t, client, "GET", c.base+"/api/search?q=SharedNeedle", "", nil, http.StatusOK, ""))
 	}
-	check(c.tool(t, "search_code", map[string]any{"query": "SharedNeedle"}, true))
+	checkPermissionSearch(t, repo, marker, c.tool(t, "search_code", map[string]any{"query": "SharedNeedle"}, true))
 }
 
 func (c permissionClient) navigate(t *testing.T, repo, marker string, allowed bool) {
@@ -344,6 +348,11 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 					http.Header{"Content-Type": {"application/json"}}, http.StatusOK, "csrf_token")
 				for _, client := range []*http.Client{alice.browser, alice.key, browser} {
 					assertStatus(t, client, "GET", server.URL+"/api/repos", "", nil, http.StatusOK, "example.com/alpha")
+				}
+				if os.Getenv("PHEBS_MEASURE_PATHS") == "1" {
+					measureAuthenticatedSearch(t, alice, 15)
+					measureGenerationRetry(t, pg)
+					return
 				}
 				if os.Getenv("PHEBS_MEASURE_OWNER") == "1" {
 					measureOwnerWork(t, pg, alice, browser)

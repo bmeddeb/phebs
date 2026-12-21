@@ -4,19 +4,39 @@ package postgres
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"testing"
 	"time"
 
+	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/jackc/pgx/v5"
 )
 
 type counter struct{}
 
 var queries, pings, idlePings, rows atomic.Uint64
+var begins, commits, rollbacks atomic.Uint64
+
+// IntegrationTransactions reports completed transaction control commands.
+// They are included in IntegrationChecks, not additional query attempts.
+func IntegrationTransactions() (uint64, uint64, uint64) {
+	return begins.Load(), commits.Load(), rollbacks.Load()
+}
+
+type commandOnlyKey struct{}
+
+// Exec consumes only a command tag, even if a CTE uses RETURNING internally.
+func commandOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, commandOnlyKey{}, true)
+}
 
 type returnsRows struct{}
 type queryStart struct{}
+type observeBegin struct{}
 
 var queryTime, pingTime atomic.Int64
 
@@ -43,7 +63,8 @@ func (counter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 		}
 	}
 	ctx = context.WithValue(ctx, queryStart{}, time.Now())
-	return context.WithValue(ctx, returnsRows{}, strings.Contains(data.SQL, "RETURNING"))
+	returning := ctx.Value(commandOnlyKey{}) != true && strings.Contains(data.SQL, "RETURNING")
+	return context.WithValue(ctx, returnsRows{}, returning)
 }
 func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
 	if started, ok := ctx.Value(queryStart{}).(time.Time); ok {
@@ -51,6 +72,17 @@ func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQue
 	}
 	if probe, ok := ctx.Value(observeAtomLock{}).(*atomLockProbe); ok && !probe.start.IsZero() && probe.insertElapsed == 0 {
 		probe.insertElapsed = time.Since(probe.start)
+	}
+	switch data.CommandTag.String() {
+	case "BEGIN":
+		begins.Add(1)
+		if started, ok := ctx.Value(observeBegin{}).(chan struct{}); ok {
+			close(started)
+		}
+	case "COMMIT":
+		commits.Add(1)
+	case "ROLLBACK":
+		rollbacks.Add(1)
 	}
 	if data.CommandTag.Select() || ctx.Value(returnsRows{}) == true {
 		rows.Add(uint64(data.CommandTag.RowsAffected()))
@@ -85,3 +117,29 @@ func (s *Store) IntegrationRoundTrip(ctx context.Context) error {
 
 // IntegrationConnections excludes the dedicated ownership session.
 func (s *Store) IntegrationConnections() int32 { return s.pool.Stat().TotalConns() }
+
+// IntegrationTransport selects the measured runtime connection.
+// Migration always uses the private socket. Only the runtime goes through
+// the local TLS relay. Never copy the test password into output.
+func IntegrationTransport(t *testing.T, cfg config.Storage) {
+	t.Helper()
+	value := os.Getenv("PHEBS_RTT_PORT")
+	if value == "" {
+		return
+	}
+	port, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Postgres
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(p.Host, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	p.RootCA = read("ca.crt")
+	p.Password = strings.TrimSpace(string(read("password")))
+	p.Host, p.Port = "localhost", uint16(port)
+}

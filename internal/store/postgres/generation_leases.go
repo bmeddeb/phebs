@@ -66,6 +66,11 @@ const claimGeneration = `WITH candidate AS (
  WHERE c.id=x.id AND g.digest=$1 AND g.status='active' AND g.pending>0
  AND r.repository=g.repository AND r.running<g.tokens RETURNING ` + chunkFields
 
+const claimProgress = `WITH changed AS (UPDATE phebs.generation_schedule SET pending=pending-1,running=running+1,
+ last_claimed_at=statement_timestamp(),updated_at=statement_timestamp() WHERE digest=$1 AND repository=$2
+ RETURNING repository)
+ UPDATE phebs.generation_repo r SET running=r.running+1 FROM changed WHERE r.repository=changed.repository`
+
 func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.GenerationResourceClass, worker string) (*store.GenerationChunk, error) {
 	if !class.Valid() || worker == "" || len(worker) > store.MaxGenerationWorkerBytes || strings.TrimSpace(worker) != worker || !utf8.ValidString(worker) {
 		return nil, errGeneration
@@ -85,8 +90,7 @@ func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.Generation
 		if err != nil {
 			return err
 		}
-		return changeRunning(ctx, tx, `UPDATE phebs.generation_schedule SET pending=pending-1,running=running+1,
- last_claimed_at=statement_timestamp(),updated_at=statement_timestamp() WHERE digest=$1`, chunk.Repository, 1, digest)
+		return changeRunning(ctx, tx, claimProgress, digest, chunk.Repository)
 	})
 	if err != nil {
 		return nil, err
@@ -94,12 +98,11 @@ func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.Generation
 	return chunk, nil
 }
 
-func changeRunning(ctx context.Context, tx pgx.Tx, statement, repo string, delta int, args ...any) error {
-	tag, err := tx.Exec(ctx, statement, args...)
-	if err != nil || tag.RowsAffected() != 1 {
-		return failure(ctx, errGeneration)
-	}
-	tag, err = tx.Exec(ctx, "UPDATE phebs.generation_repo SET running=running+$2 WHERE repository=$1", repo, delta)
+// The repository is already locked. Each statement updates one schedule
+// by primary key, then uses its RETURNING row to update the matching token
+// counter. A missing row on either side must roll back the whole transition.
+func changeRunning(ctx context.Context, tx pgx.Tx, statement string, args ...any) error {
+	tag, err := tx.Exec(commandOnly(ctx), statement, args...)
 	if err != nil || tag.RowsAffected() != 1 {
 		return failure(ctx, errGeneration)
 	}
@@ -169,10 +172,12 @@ const lockedChunk = `SELECT ` + chunkFields + `,g.is_current,g.max_attempts,c.re
  FROM phebs.generation_chunk c JOIN phebs.generation_schedule g ON g.digest=c.digest
  WHERE c.id=$1 AND g.repository=$2 FOR UPDATE OF g,c`
 
-const updateProgress = `UPDATE phebs.generation_schedule SET running=running-1,pending=pending+$2,
+const updateProgress = `WITH changed AS (UPDATE phebs.generation_schedule SET running=running-1,pending=pending+$2,
  materialized=materialized+$3,succeeded=succeeded+$4,failed=failed+$5,updated_at=statement_timestamp(),
  status=CASE WHEN is_current AND next_offset=total_items AND pending=0 AND running=1
- AND succeeded+failed+$4+$5=total_chunks THEN 'settled' ELSE status END WHERE digest=$1`
+ AND succeeded+failed+$4+$5=total_chunks THEN 'settled' ELSE status END WHERE digest=$1 AND repository=$6
+ RETURNING repository)
+ UPDATE phebs.generation_repo r SET running=r.running-1 FROM changed WHERE r.repository=changed.repository`
 
 // All token changes lock the repository first. The stored chunk supplies
 // successor fields and attempt limits. Stale cancellation and exhaustion are
@@ -280,7 +285,7 @@ func (s *Store) settle(ctx context.Context, claim store.GenerationChunk, t trans
 		if err != nil || tag.RowsAffected() != 1 {
 			return failure(ctx, errGeneration)
 		}
-		err = changeRunning(ctx, tx, updateProgress, c.Repository, -1, c.ScheduleDigest, pending, added, done, failed)
+		err = changeRunning(ctx, tx, updateProgress, c.ScheduleDigest, pending, added, done, failed, c.Repository)
 		if err == nil && serial && failed != 0 {
 			// No later offset can run after a failed prefix. Keep the failed
 			// schedule addressable for replay and repair, out of both queues.

@@ -240,14 +240,34 @@ func (o *ownership) monitor(ping func(context.Context) error) {
 func (s *Store) Done() <-chan struct{} { return s.owner.ctx.Done() }
 
 func (s *Store) Ready(ctx context.Context) error {
+	ack, err := s.startOwnerCheck(ctx)
+	if err != nil {
+		return err
+	}
+	return s.awaitOwnerCheck(ctx, ack)
+}
+
+// Only independent pool work may overlap the dedicated session ping.
+// The owner closes ack on success even if the caller has already left.
+func (s *Store) startOwnerCheck(ctx context.Context) (<-chan struct{}, error) {
+	if s.owner.ctx.Err() != nil {
+		return nil, ErrOwnerLost
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ack := make(chan struct{})
 	select {
 	case <-s.Done():
-		return ErrOwnerLost
+		return nil, ErrOwnerLost
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	case s.owner.checks <- ack:
+		return ack, nil
 	}
+}
+
+func (s *Store) awaitOwnerCheck(ctx context.Context, ack <-chan struct{}) error {
 	select {
 	case <-s.Done():
 		return ErrOwnerLost
@@ -268,13 +288,19 @@ func (s *Store) Ready(ctx context.Context) error {
 func (s *Store) write(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
 	work, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	if err := s.Ready(work); err != nil {
+	ack, err := s.startOwnerCheck(work)
+	if err != nil {
 		return err
 	}
 	stop := context.AfterFunc(s.owner.ctx, cancel)
 	defer stop()
 	var callbackErr error
-	err := pgx.BeginFunc(work, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(work, s.pool, func(tx pgx.Tx) error {
+		// BEGIN grants no authority. Wait before taking the epoch lock,
+		// and still require a new ping after the callback succeeds.
+		if err := s.awaitOwnerCheck(work, ack); err != nil {
+			return err
+		}
 		var current bool
 		if err := tx.QueryRow(work, `SELECT identity::text=$1 AND epoch=$2
      FROM phebs.installation WHERE singleton FOR SHARE`, s.owner.id, s.owner.epoch).Scan(&current); err != nil {

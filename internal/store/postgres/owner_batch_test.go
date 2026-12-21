@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Block the owner connection itself so the boundary between waiting
@@ -83,4 +85,62 @@ func TestPostgresOwnerBatch(t *testing.T) {
 			}
 		}
 	})
+}
+
+type probeEpoch struct {
+	scanned bool
+	current bool
+}
+
+func (e *probeEpoch) QueryRow(context.Context, string, ...any) pgx.Row { return e }
+
+func (e *probeEpoch) Scan(dest ...any) error {
+	*dest[0].(*bool) = e.current
+	e.scanned = true
+	return nil
+}
+
+func TestPostgresOwnerProbeOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"current", nil}, {"lost", ErrOwnerLost}, {"canceled", context.Canceled}, {"replaced", ErrOwnerLost},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				owner, lose := context.WithCancel(t.Context())
+				defer lose()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				db := &Store{owner: &ownership{ctx: owner, cancel: lose, checks: make(chan chan struct{})}}
+				row := &probeEpoch{current: tc.name != "replaced"}
+				result := make(chan error, 1)
+				go func() { result <- db.probeOwnership(ctx, row) }()
+				ack := <-db.owner.checks
+				synctest.Wait()
+				if !row.scanned {
+					t.Fatal("epoch query waited for the owner ping")
+				}
+				if row.current && len(result) != 0 {
+					t.Fatal("admitted without a successful ping")
+				}
+				switch tc.name {
+				case "lost":
+					lose()
+				case "canceled":
+					cancel()
+				case "replaced":
+					if owner.Err() == nil {
+						t.Fatal("stale epoch left the owner live")
+					}
+				default:
+					close(ack)
+				}
+				if err := <-result; !errors.Is(err, tc.want) {
+					t.Fatalf("probe returned %v, want %v", err, tc.want)
+				}
+			})
+		})
+	}
 }

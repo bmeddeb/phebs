@@ -25,6 +25,7 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 	const samples = 15
 	user, err := db.GetUserByEmail(ctx, "alice@example.com")
 	requireACL(t, err)
+	measureAuthenticatedSearch(t, alice, samples)
 	for _, width := range []int{1, 8} {
 		measure := func(name string, run func(int) error) {
 			t.Helper()
@@ -172,5 +173,85 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 				return db.SetJobStatus(ctx, *job, store.StatusDone, "")
 			})
 		}
+	}
+}
+
+// Run one request at a time. A fresh cookie, named key or MCP session
+// setup would obscure steady-state search, so reuse the logged-in clients.
+// Check the visible match after timing each response, including warm-up.
+func measureAuthenticatedSearch(t *testing.T, alice permissionClient, samples int) {
+	t.Helper()
+	httpSearch := func(client *http.Client) func() []byte {
+		return func() []byte {
+			return assertStatus(t, client, http.MethodGet, alice.base+"/api/search?q=SharedNeedle", "", nil, http.StatusOK, "")
+		}
+	}
+	args := map[string]any{"query": "SharedNeedle"}
+	for _, tc := range []struct {
+		name string
+		run  func() []byte
+	}{
+		{"http-cookie", httpSearch(alice.browser)},
+		{"http-key", httpSearch(alice.key)},
+		{"mcp-key", func() []byte { return alice.tool(t, "search_code", args, true) }},
+	} {
+		for i := 0; i <= samples; i++ {
+			var raw []byte
+			measurePath(t, "search", tc.name, i, func() { raw = tc.run() })
+			checkPermissionSearch(t, "example.com/alpha", "alphaOnly", raw)
+		}
+	}
+}
+
+func measurePath(t *testing.T, kind, transport string, sample int, run func()) {
+	t.Helper()
+	q, p, idle := postgres.IntegrationChecks()
+	b, c, r := postgres.IntegrationTransactions()
+	start := time.Now()
+	run()
+	elapsed := time.Since(start)
+	queries, pings, ticks := postgres.IntegrationChecks()
+	begins, commits, rollbacks := postgres.IntegrationTransactions()
+	if sample > 0 {
+		t.Logf("%s_sample transport=%s sample=%d wall_ns=%d sql=%d owner=%d idle=%d begin=%d commit=%d rollback=%d",
+			kind, transport, sample, elapsed.Nanoseconds(), queries-q, pings-p, ticks-idle, begins-b, commits-c, rollbacks-r)
+	}
+}
+
+func measureGenerationRetry(t *testing.T, db *postgres.Store) {
+	t.Helper()
+	ctx := t.Context()
+	spec := store.GenerationScheduleSpec{Repository: "example.com/alpha", Stage: "test",
+		ResourceClass: store.GenerationResourceCPU, TotalItems: 1, ChunkItems: 1, MaxAttempts: 2, RepositoryTokens: 1}
+	for i := 0; i <= 5; i++ {
+		spec.Generation = fmt.Sprintf("sha256:%064x", i+1)
+		g, err := db.EnqueueGenerationSchedule(ctx, spec)
+		requireACL(t, err)
+		_, err = db.ExpandNextGenerationSchedule(ctx, spec.ResourceClass)
+		requireACL(t, err)
+		claim := func() *store.GenerationChunk {
+			t.Helper()
+			chunk, err := db.ClaimGenerationChunk(ctx, spec.ResourceClass, "worker")
+			requireACL(t, err)
+			if chunk == nil || chunk.ScheduleDigest != g.Digest {
+				t.Fatal("missing fixture chunk")
+			}
+			return chunk
+		}
+
+		first := claim()
+		var retry *store.GenerationChunk
+		measurePath(t, "retry", "generation", i, func() {
+			retry, err = db.RetryGenerationChunk(ctx, *first, "transient", time.Now())
+		})
+		requireACL(t, err)
+		if retry == nil || retry.Attempt != 1 || retry.Offset != first.Offset {
+			t.Fatal("wrong retry")
+		}
+		next := claim()
+		if next.ID != retry.ID {
+			t.Fatal("wrong retry claimed")
+		}
+		requireACL(t, db.CompleteGenerationChunk(ctx, *next))
 	}
 }

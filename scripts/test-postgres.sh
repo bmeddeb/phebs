@@ -21,16 +21,18 @@ done
 postgres --version
 [[ $(postgres --version) == *" 18."* ]] || { echo "PostgreSQL 18 required" >&2; exit 1; }
 unset PGSERVICE PGSERVICEFILE PGOPTIONS PGHOSTADDR PGDATABASE PGUSER PGPASSWORD PGSSLMODE
-unset PHEBS_CHECKPOINT_FIRST PHEBS_RTT_PORT PHEBS_MEASURE_OWNER
+unset PHEBS_CHECKPOINT_FIRST PHEBS_RTT_PORT PHEBS_MEASURE_OWNER PHEBS_MEASURE_PATHS
 measure_cost=false
 parent=/tmp
 if [[ $# == 2 && $1 == --measure-cost && $2 == owner ]]; then
   export PHEBS_MEASURE_OWNER=1
+elif [[ $# == 2 && $1 == --measure-paths && $2 =~ ^(socket|tls-0|tls-5|tls-20)$ ]]; then
+  export PHEBS_MEASURE_PATHS=1
 elif ! $smoke && (( $# )); then
   if [[ $# == 2 && $1 == --measure-cost && $2 =~ ^(postgresql|surrealkv|tls-0|tls-5|tls-20)$ ]]; then
     measure_cost=true
   elif [[ $# != 2 || $1 != --measure-checkpoint || ! $2 =~ ^(postgresql|surrealkv)$ ]]; then
-    echo "usage: $0 [--smoke-bundle DIR | --smoke-package DIR | --measure-checkpoint postgresql|surrealkv | --measure-cost owner|postgresql|surrealkv|tls-0|tls-5|tls-20]" >&2
+    echo "usage: $0 [--smoke-bundle DIR | --smoke-package DIR | --measure-checkpoint postgresql|surrealkv | --measure-paths socket|tls-0|tls-5|tls-20 | --measure-cost owner|postgresql|surrealkv|tls-0|tls-5|tls-20]" >&2
     exit 2
   fi
   # Keep both data directories on the same volume. pg_ctl passes the
@@ -71,7 +73,9 @@ local all phebs_migrator,phebs_runtime peer map=fixture
 local all all peer
 hostssl phebs_boot phebs_runtime 127.0.0.1/32 scram-sha-256
 HBA
-if $measure_cost && [[ $2 == tls-* ]]; then
+if [[ -n ${PHEBS_MEASURE_PATHS:-} && $2 == tls-* ]]; then
+  echo 'hostssl phebs_visibility phebs_runtime 127.0.0.1/32 scram-sha-256' >> "$root/db/pg_hba.conf"
+elif $measure_cost && [[ $2 == tls-* ]]; then
   echo 'hostssl phebs_checkpoint phebs_runtime 127.0.0.1/32 scram-sha-256' >> "$root/db/pg_hba.conf"
 fi
 printf 'fixture %s phebs_runtime\nfixture %s phebs_migrator\n' "$(id -un)" "$(id -un)" > "$root/db/pg_ident.conf"
@@ -113,7 +117,7 @@ databases=(
 )
 if $smoke; then
   databases=(phebs_smoke)
-elif [[ -n ${PHEBS_MEASURE_OWNER:-} ]]; then
+elif [[ -n ${PHEBS_MEASURE_OWNER:-} || -n ${PHEBS_MEASURE_PATHS:-} ]]; then
   databases=(phebs_visibility)
 elif [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
   databases=(phebs_checkpoint)
@@ -140,17 +144,22 @@ if $smoke; then
   echo "PostgreSQL smoke passed with one persisted repository and Git-only PATH"
   exit 0
 fi
-if [[ -n ${PHEBS_MEASURE_OWNER:-} ]]; then
+if [[ -n ${PHEBS_MEASURE_OWNER:-} || -n ${PHEBS_MEASURE_PATHS:-} ]]; then
+  export PHEBS_FOCUSED_INDEX="$PWD/bin/phebs-focused-index"
+  test -x "$PHEBS_FOCUSED_INDEX" || { echo 'run make bin/phebs-focused-index first' >&2; exit 1; }
   export PHEBS_ZOEKT_GIT_INDEX="$PWD/bin/zoekt-git-index"
   test -x "$PHEBS_ZOEKT_GIT_INDEX" || { echo 'run make bin/zoekt-git-index first' >&2; exit 1; }
-  go test -p 1 -tags postgresintegration -count=1 -timeout=3m -v \
-    -run '^TestPostgresPermissionVisibility$/^postgresql$' ./cmd/phebs
+  if [[ -n ${PHEBS_MEASURE_PATHS:-} ]]; then
+    go test -c -tags postgresintegration -o "$root/paths.test" ./cmd/phebs
+    (cd cmd/phebs && python3 ../../scripts/measure-postgres.py "$root/paths.test" "$2")
+  else
+    go test -p 1 -tags postgresintegration -count=1 -timeout=3m -v \
+      -run '^TestPostgresPermissionVisibility$/^postgresql$' ./cmd/phebs
+  fi
   if grep -Fiq 'integration-password' "$root/server.log"; then exit 1; fi
   exit 0
 fi
 if [[ -n ${PHEBS_CHECKPOINT_FIRST:-} ]]; then
-  export PHEBS_FOCUSED_INDEX="$PWD/bin/phebs-focused-index"
-  test -x "$PHEBS_FOCUSED_INDEX" || { echo 'run make bin/phebs-focused-index first' >&2; exit 1; }
   export PHEBS_ZOEKT_GIT_INDEX="$PWD/bin/zoekt-git-index"
   test -x "$PHEBS_ZOEKT_GIT_INDEX" || { echo 'run make bin/zoekt-git-index first' >&2; exit 1; }
   if $measure_cost; then

@@ -104,6 +104,10 @@ async def run(binary, name, backend):
 
 
 async def main():
+    paths = os.getenv("PHEBS_MEASURE_PATHS") == "1"
+    if paths and rtt is None:
+        await run(sys.argv[1], "TestPostgresPermissionVisibility", "postgresql")
+        return
     if rtt is None:
         order = ["surrealkv", "postgresql"]
         if os.environ["PHEBS_CHECKPOINT_FIRST"] == "postgresql":
@@ -114,7 +118,8 @@ async def main():
     else:
         async with await asyncio.start_server(relay, "127.0.0.1", 0) as listener:
             os.environ["PHEBS_RTT_PORT"] = str(listener.sockets[0].getsockname()[1])
-            await run(sys.argv[1], "TestPostgresSearchCheckpoint", "postgresql")
+            test = "TestPostgresPermissionVisibility" if paths else "TestPostgresSearchCheckpoint"
+            await run(sys.argv[1], test, "postgresql")
 
 
 if __name__ == "__main__":

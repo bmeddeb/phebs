@@ -83,7 +83,7 @@ func TestPostgresSearchCheckpoint(t *testing.T) {
 				if err := postgres.Migrate(ctx, cfg); err != nil {
 					t.Fatal(err)
 				}
-				checkpointTransport(t, cfg)
+				postgres.IntegrationTransport(t, cfg)
 				calls = postgres.IntegrationQueries
 				open = func() (store.Store, error) { return postgres.Open(ctx, cfg, dir) }
 				// No local database binary in the PostgreSQL test's search path.

@@ -6,16 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/analysisunit"
-	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/search"
 	"github.com/bmeddeb/phebs/internal/store"
 	"github.com/bmeddeb/phebs/internal/store/postgres"
@@ -25,6 +21,9 @@ import (
 // Only the opt-in serial checkpoint collects timings. Query attempts are
 // measured at the SDK or pgx boundary. They are not equivalent statements.
 type checkpointSample struct {
+	Begins     uint64 `json:"begins"`
+	Commits    uint64 `json:"commits"`
+	Rollbacks  uint64 `json:"rollbacks"`
 	ClientNS   int64  `json:"client_ns"`
 	PingNS     int64  `json:"ping_ns"`
 	Rows       uint64 `json:"returned_rows"`
@@ -66,6 +65,7 @@ func (m *checkpointMeter) begin(phase string) {
 	m.sample.ClientNS, m.sample.PingNS, m.sample.Rows = m.counters()
 	if m.Backend == "postgresql" {
 		_, _, m.sample.Periodic = postgres.IntegrationChecks()
+		m.sample.Begins, m.sample.Commits, m.sample.Rollbacks = postgres.IntegrationTransactions()
 	}
 	m.start = time.Now()
 }
@@ -85,6 +85,10 @@ func (m *checkpointMeter) end() {
 	if m.Backend == "postgresql" {
 		_, _, ticks := postgres.IntegrationChecks()
 		m.sample.Periodic = ticks - m.sample.Periodic
+		b, c, r := postgres.IntegrationTransactions()
+		m.sample.Begins = b - m.sample.Begins
+		m.sample.Commits = c - m.sample.Commits
+		m.sample.Rollbacks = r - m.sample.Rollbacks
 	}
 	m.Samples = append(m.Samples, m.sample)
 }
@@ -217,29 +221,4 @@ func (m *checkpointMeter) publisher(st store.Store, label string) store.Store {
 		}{p, l}
 	}
 	return p
-}
-
-// Migration always uses the private socket. Only the runtime goes through
-// the local TLS relay. Never copy the test password into output.
-func checkpointTransport(t *testing.T, cfg config.Storage) {
-	t.Helper()
-	value := os.Getenv("PHEBS_RTT_PORT")
-	if value == "" {
-		return
-	}
-	port, err := strconv.ParseUint(value, 10, 16)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := cfg.Postgres
-	read := func(name string) []byte {
-		b, err := os.ReadFile(filepath.Join(p.Host, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	p.RootCA = read("ca.crt")
-	p.Password = strings.TrimSpace(string(read("password")))
-	p.Host, p.Port = "localhost", uint16(port)
 }

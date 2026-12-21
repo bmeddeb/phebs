@@ -23654,3 +23654,128 @@ failed retries followed by success.
   storage profiles. [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/)
   tracks retiring the label and startup warning in the release revision
   and verifying the exact package before publication.
+
+### PHEBS-106 serial PostgreSQL calls
+
+- **2026-12-20 — Start with the qualified single-node implementation.**
+  Keep the [PHEBS-96 placement comparison](#phebs-96-postgresql-operating-cost-comparison)
+  for direct search. Measure authenticated search separately with
+  `make bin/zoekt-git-index bin/phebs-focused-index` and
+  `bash scripts/test-postgres.sh --measure-cost owner`. The permission
+  fixture uses the private socket and needs both helpers for the
+  publication checks. The checkpoint needs only the whole-repository
+  helper.
+- Reuse the logged-in HTTP session, named key and connected MCP client.
+  Warm each path once, then record 15 serial requests per path and verify
+  the permitted match after each timed call. Elapsed time includes client
+  response handling. The process-wide integration counters distinguish
+  pgx attempts, on-demand owner checks and periodic probes. Completed
+  BEGIN, COMMIT and ROLLBACK commands are a subset of the SQL attempts.
+  Count them separately for checkpoint phases too. Publication is nested
+  in the index handler. These observations cannot establish wire round
+  trips or remote support on their own. Keep the single-node decision
+  and the authorization, ownership, lease and publication checks intact.
+- **Initial measurements on Dave, Linux amd64, PostgreSQL 18.7.** At
+  `678063dc`, paired PHEBS-96 runs gave median warm direct search of
+  0.344 ms on the socket and 0.820, 39.73 and 121.80 ms over verified
+  loopback TLS with nominal 0, 5 and 20 ms added delay. Median SELECT 1
+  took 0.024, 0.216, 10.20 and 29.75 ms respectively. Use the observed
+  latency to interpret these runs. The 20 ms setting gave 2.44 s from
+  unchanged sync through verification, versus 22.87 ms on the socket.
+  Each profile includes 100 warm searches and two unchanged syncs.
+- With the opt-in counters on the same base, all 15 socket measurements
+  per authenticated path had the same counts. Cookie HTTP took ten SQL
+  attempts including one BEGIN and COMMIT pair, plus eight owner checks.
+  API-key HTTP and MCP each took six SQL attempts and six owner checks
+  with no transaction commands. In a separate zero-delay TLS checkpoint
+  the sync phase of an unchanged job used 21 SQL attempts including four
+  BEGIN and COMMIT pairs. Reaping and reclaiming took three pairs.
+  Publication of B took one pair. Stale completion rolled back once.
+  Keep timings descriptive and preserve the real-store assertions.
+- **2026-12-21 — Overlap independent work on separate connections.**
+  Submit a fresh PHEBS-98 owner check before probing the pool epoch or
+  opening a write transaction. Admission needs both results. A failed
+  owner check cancels pending pool work. A caller timeout leaves the
+  shared check available to other callers. Wait for success before the
+  shared epoch lock or callback, retain that lock through commit and
+  require a fresh ping after the writes. Keep every post-read check on
+  credentials, grants and repository lists. Never reuse a result across
+  the read it must protect.
+- Claim and settlement now update the schedule and repository token
+  counter in one statement. The second update depends on the schedule's
+  returned repository. Either missing row aborts the transition. Keep
+  the repository lock, fresh candidate recheck, lease proof, retry
+  insertion and publication fences in their original order. The
+  integration test budgets six SQL attempts for claim and seven for
+  release, with two demand pings each. Losing the owner after BEGIN
+  cannot admit a write callback.
+- Run the PHEBS-96 checkpoint in both orders as above. For the separate
+  permission fixture, run `bash scripts/test-postgres.sh --measure-paths MODE`
+  with `socket`, `tls-0`, `tls-5`, `tls-20`, then reverse that order.
+  Use fresh clusters, both index helpers and no concurrent gates. Only
+  runtime traffic uses the verified TLS relay. The four-connection pool
+  serves serial requests. After one warm-up, each pass records 15
+  searches per client and five retries on separate one-chunk schedules.
+  Check the successor's identity and complete its lease outside the timer.
+  For demand pings subtract `periodic_pings` from the checkpoint's
+  `owner_pings`. The new path logs already separate `owner` and `idle`.
+  SQL attempts include transaction commands. Overlapping durations
+  cannot be summed to predict wall time.
+- **Paired measurements on Dave, PostgreSQL 18.7, Linux amd64.**
+  Compare `17d224d7` with `38a46938` using the same three fixture
+  revisions. Values below are median milliseconds before → after.
+  Counts show SQL attempts / demand pings / BEGIN / COMMIT / ROLLBACK
+  per operation. Only retry changed those counts, from nine to eight
+  SQL attempts. Each n is per profile per revision.
+
+  | Operation | n | Counts | Socket | TLS +0 ms | TLS +5 ms | TLS +20 ms |
+  | --- | ---: | --- | ---: | ---: | ---: | ---: |
+  | SELECT 1 | 18 | 1/0/0/0/0 | 0.026 → 0.048 | 0.179 → 0.157 | 10.16 → 10.00 | 29.80 → 29.92 |
+  | Direct warm search | 100 | 2/2/0/0/0 | 0.339 → 0.350 | 0.764 → 0.816 | 39.84 → 40.30 | 122.49 → 122.75 |
+  | HTTP cookie | 30 | 10/8/1/1/0 | 1.151 → 1.009 | 3.903 → 3.760 | 177.54 → 155.32 | 542.69 → 487.27 |
+  | HTTP key | 30 | 6/6/0/0/0 | 0.823 → 0.766 | 2.712 → 2.507 | 117.14 → 111.71 | 358.07 → 328.07 |
+  | MCP key | 30 | 6/6/0/0/0 | 1.161 → 1.131 | 2.995 → 2.815 | 122.04 → 110.76 | 360.00 → 329.69 |
+  | Unchanged sync phase | 2 | 21/9/4/4/0 | 14.43 → 14.73 | 19.85 → 18.97 | 397.72 → 354.50 | 1155.05 → 1037.36 |
+  | Unchanged through verification | 2 | aggregate | 21.45 → 21.84 | 33.00 → 36.33 | 858.80 → 764.04 | 2567.10 → 2267.40 |
+  | Reap and reclaim | 2 | 16/7/3/3/0 | 2.406 → 2.227 | 6.388 → 6.148 | 256.42 → 224.68 | 783.81 → 727.12 |
+  | Generation retry | 10 | 9→8/2/1/1/0 | 0.737 → 0.742 | 2.594 → 2.176 | 108.09 → 88.57 | 332.72 → 277.18 |
+  | Publish B | 2 | 10/2/1/1/0 | 1.533 → 1.335 | 3.950 → 3.751 | 104.98 → 88.58 | 347.30 → 310.79 |
+  | Reject stale completion | 2 | 4/1/1/0/1 | 0.391 → 0.277 | 1.526 → 0.981 | 48.33 → 36.45 | 142.43 → 121.53 |
+
+- Direct search bypasses request admission. Local results are mixed,
+  and two observations per checkpoint phase establish no latency bound.
+  Even after overlap the delayed cookie path took 487 ms and unchanged
+  sync through verification took 2.27 s. Keep the co-located single-node
+  recommendation. Independent hosts, variable latency and network
+  failures still need end-to-end qualification.
+
+#### Remaining serial calls
+
+- **2026-12-21 — Session refresh.** Phebs sets a 30-minute idle
+  timeout. On a loaded session, scs v2.9.0 marks the session modified
+  and saves it as the response is written. Even an unchanged cookie
+  search pays for BEGIN, the epoch read, the session upsert, COMMIT
+  and two owner pings. That accounts for the count difference from
+  the warm named-key path. At +20 ms the median gap was 159.20 ms.
+  The two paths also authenticate differently, so the gap is not an
+  isolated measurement of the write. A less frequent renewal could
+  avoid that transaction on some requests, but skipping a save can
+  expire an active session early. Preserve sliding and absolute expiry,
+  immediate changes, logout and revocation across restarts before
+  adopting any renewal threshold.
+- **Post-read owner checks.** Named-key HTTP and MCP each used six
+  demand pings including admission and search. Owner loss is permanent,
+  so one fresh ping after a group of reads could cover the group if
+  no result is used or exposed first. Today's handlers already use
+  the session to choose a user, or validate the key and potentially
+  touch its last-use time before loading the user. Legacy keys can
+  return a principal without that user read. User flags affect access
+  before grant and repository reads. Keep the separate checks. A future
+  combined key and user lookup could return both under one post-read
+  check if it preserves fallback, disabled-user and revocation behavior
+  and defers every side effect until validation.
+- **Writes and publication.** Keep each fresh lease recheck after
+  acquiring the relevant lock, and keep the final owner ping after
+  writes. Neither an earlier snapshot nor the admission ping can
+  establish those facts. Count only the command tag from generation
+  counter updates, regardless of the spelling of their internal CTEs.
