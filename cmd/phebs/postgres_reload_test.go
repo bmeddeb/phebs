@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -69,27 +70,6 @@ func checkReloadBackup(t *testing.T, backend string) {
 		}
 		t.Fatalf("expected backup identity mismatch, got %v", err)
 	}
-	reload := func(raw []byte, want string) {
-		t.Helper()
-		requireACL(t, os.WriteFile(srv.configPath+".new", raw, 0600))
-		requireACL(t, os.Rename(srv.configPath+".new", srv.configPath))
-		prior, err := os.Stat(srv.logPath)
-		requireACL(t, err)
-		requireACL(t, srv.cmd.Process.Signal(syscall.SIGHUP))
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
-			log, err := os.ReadFile(srv.logPath)
-			requireACL(t, err)
-			got := string(log[prior.Size():])
-			if strings.Contains(got, want) && strings.HasSuffix(got, "\n") {
-				return
-			}
-			if strings.HasSuffix(got, "\n") && (strings.Contains(got, "config reload rejected:") || strings.Contains(got, "config reload accepted gen=")) {
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		t.Fatalf("expected %q after SIGHUP", want)
-	}
 
 	cfg.Connections = []config.Connection{{Name: "extra", Type: "git", URL: permissionOrigin(t, "ReloadMarker")}}
 	cfg.Revisions = config.RevisionAllowlist{"git.example.com/team/api": {"release-1": "refs/heads/release/1"}}
@@ -97,7 +77,7 @@ func checkReloadBackup(t *testing.T, backend string) {
 	requireACL(t, err)
 	requireACL(t, save(original))
 	refuse(candidate)
-	reload(candidate, "connections: added extra")
+	srv.reloadConfig(t, candidate, "connections: added extra")
 	if !strings.Contains(srv.logs(), "revisions: added git.example.com/team/api") {
 		t.Fatal("missing revision change")
 	}
@@ -113,7 +93,7 @@ func checkReloadBackup(t *testing.T, backend string) {
 	}
 	rejected, err := yaml.Marshal(cfg)
 	requireACL(t, err)
-	reload(rejected, "config reload rejected: restart-bound sections changed: "+section)
+	srv.reloadConfig(t, rejected, "config reload rejected: restart-bound sections changed: "+section)
 	refuse(rejected)
 	requireACL(t, save(candidate))
 	if pg {
@@ -271,4 +251,63 @@ type losingReloadOwner struct {
 func (s *losingReloadOwner) UpdateServerConfigDigest(ctx context.Context, digest string) error {
 	s.before()
 	return s.Store.UpdateServerConfigDigest(ctx, digest)
+}
+
+func (srv *profileServer) reloadConfig(t *testing.T, raw []byte, want string) {
+	t.Helper()
+	requireACL(t, os.WriteFile(srv.configPath+".new", raw, 0600))
+	requireACL(t, os.Rename(srv.configPath+".new", srv.configPath))
+	prior, err := os.Stat(srv.logPath)
+	requireACL(t, err)
+	requireACL(t, srv.cmd.Process.Signal(syscall.SIGHUP))
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+		log, err := os.ReadFile(srv.logPath)
+		requireACL(t, err)
+		got := string(log[prior.Size():])
+		if strings.Contains(got, want) && strings.HasSuffix(got, "\n") {
+			return
+		}
+		if strings.HasSuffix(got, "\n") && (strings.Contains(got, "config reload rejected:") || strings.Contains(got, "config reload accepted gen=")) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("expected %q after SIGHUP", want)
+}
+
+// A server with no startup watch must discover a newly watched local checkout
+// through its running workers. Keep periodic resync off throughout the test.
+func TestPostgresReloadFirstWatch(t *testing.T) {
+	for _, backend := range []string{"postgresql", "surrealdb"} {
+		t.Run(backend, func(t *testing.T) {
+			origin := permissionOrigin(t, "FirstWatchMarker")
+			secure := false
+			cfg := config.Config{
+				Auth: config.Auth{CookieSecure: &secure, BootstrapUser: config.BootstrapUser{Email: profileEmail, Password: "integration-password", DisplayName: "Operator"}},
+				Sync: config.Sync{PollInterval: "250ms", ResyncInterval: "0"},
+			}
+			cfg.Server.DataDir = t.TempDir()
+			if backend == "postgresql" {
+				cfg.Storage = reloadPostgresStorage(t, "phebs_first_watch")
+			}
+			srv := startProfile(t, cfg)
+			_, client, _ := loginWithKey(t, srv.base, profileEmail)
+			original, err := os.ReadFile(srv.configPath)
+			requireACL(t, err)
+			requireACL(t, yaml.Unmarshal(original, &cfg))
+			cfg.Connections = []config.Connection{{Name: "checkout", Type: "git", URL: origin, Watch: true}}
+			raw, err := yaml.Marshal(cfg)
+			requireACL(t, err)
+			srv.reloadConfig(t, raw, "connections: added checkout")
+			srv.wait(t, client, "/api/search?q=SharedNeedle", "FirstWatchMarker")
+			// The initial sync could have come from reload alone. Advance
+			// HEAD without another signal to require a real watcher tick.
+			dir := strings.TrimPrefix(origin, "file://")
+			requireACL(t, os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("SharedNeedle WatchedAdvance\n"), 0600))
+			cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-am", "advance")
+			requireACL(t, cmd.Run())
+			srv.wait(t, client, "/api/search?q=SharedNeedle", "WatchedAdvance")
+			srv.stop(t, false)
+		})
+	}
 }

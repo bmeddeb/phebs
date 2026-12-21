@@ -18,16 +18,31 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
-// reloadStore records digest publications; embedding a nil serveStore makes
+// reloadStore records digest publications and sync submissions; embedding a nil serveStore makes
 // any other store call fail the test.
 type reloadStore struct {
 	serveStore
 	mu      sync.Mutex
 	digests []string
+	syncs   []string
+	submit  func(context.Context, string) error
 	err     error
 }
 
 func (*reloadStore) Probe(context.Context) error { return nil }
+
+func (s *reloadStore) EnqueuePending(ctx context.Context, kind store.JobKind, target string, force bool) (*store.Job, error) {
+	if kind != store.JobSync || force {
+		panic("expected ordinary connection sync")
+	}
+	s.mu.Lock()
+	s.syncs = append(s.syncs, target)
+	s.mu.Unlock()
+	if s.submit != nil {
+		return nil, s.submit(ctx, target)
+	}
+	return &store.Job{Kind: kind, Target: target}, nil
+}
 
 func (s *reloadStore) UpdateLocalConfigDigest(configSHA256 string) error {
 	s.mu.Lock()

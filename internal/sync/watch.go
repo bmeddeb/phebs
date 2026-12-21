@@ -25,11 +25,8 @@ import (
 
 type Watcher struct {
 	Store store.Store
-	// Source is read once per tick: the watched connections and the revision
-	// allowlist come from the current configuration generation, so a reload
-	// that changes revisions is honored by the next tick. Whether a watcher
-	// loop exists at all is still decided at startup (dynamic watcher
-	// lifecycle is a later phase).
+	// Source supplies the watched connections and revision allowlist for
+	// each tick. Publication wakes the loop even without a running ticker.
 	Source   config.Source
 	Interval time.Duration // default 3s
 	Owners   *dispatchadmission.Owners
@@ -62,30 +59,73 @@ func Watched(cfg *config.Config) []config.Connection {
 // the rest. Debounce is inherent: at most one in-flight sync per connection,
 // and the next tick re-checks after it lands.
 func (w *Watcher) Run(ctx context.Context) {
-	if w.Interval == 0 {
-		w.Interval = 3 * time.Second
+	interval := w.Interval
+	if interval == 0 {
+		interval = 3 * time.Second
 	}
-	last := map[string]string{}
-	ticker := time.NewTicker(w.Interval)
-	defer ticker.Stop()
+
+	// Keep one loop per server. With no watches it holds neither a timer
+	// nor a snapshot reader. Re-read the latest generation after a wake
+	// so publications during a poll cannot be missed.
+	var ticker *time.Ticker
+	var ticks <-chan time.Time
+	var changed <-chan struct{}
+	var last map[watchKey]string
+	refresh := func() {
+		snap, release := w.Source.Acquire()
+		defer release()
+		changed = snap.Superseded()
+		watched := Watched(snap.Config)
+		last = retainBaselines(last, watched)
+		switch {
+		case len(watched) == 0 && ticker != nil:
+			ticker.Stop()
+			ticker, ticks = nil, nil
+		case len(watched) > 0 && ticker == nil:
+			ticker = time.NewTicker(interval)
+			ticks = ticker.C
+		}
+	}
+	refresh()
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-changed:
+			refresh()
+		case <-ticks:
+			turn, err := w.Owners.Enter(ctx)
+			if err != nil {
+				return
+			}
+			w.tick(ctx, turn, last)
 		}
-		turn, err := w.Owners.Enter(ctx)
-		if err != nil {
-			return
-		}
-		w.tick(ctx, turn, last)
 	}
+}
+
+// A different checkout can have the same name and HEAD as the old one.
+type watchKey struct{ name, url string }
+
+func retainBaselines(last map[watchKey]string, watched []config.Connection) map[watchKey]string {
+	next := make(map[watchKey]string, len(watched))
+	for _, c := range watched {
+		key := watchKey{c.Name, c.URL}
+		if fingerprint, ok := last[key]; ok {
+			next[key] = fingerprint
+		}
+	}
+	return next
 }
 
 // tick polls every watched connection of the current configuration
 // generation. The owner turn and the snapshot reader are released by
 // deferred calls, so an early return can leak neither.
-func (w *Watcher) tick(ctx context.Context, turn dispatchadmission.OwnerTurn, last map[string]string) {
+func (w *Watcher) tick(ctx context.Context, turn dispatchadmission.OwnerTurn, last map[watchKey]string) {
 	defer turn.End()
 	snap, release := w.Source.Acquire()
 	defer release()
@@ -102,9 +142,10 @@ func (w *Watcher) tick(ctx context.Context, turn dispatchadmission.OwnerTurn, la
 		if err != nil {
 			continue // repo busy or gone; next tick retries
 		}
-		prev, seen := last[conn.Name]
+		key := watchKey{conn.Name, conn.URL}
+		prev, seen := last[key]
 		if !seen && w.mirrorMatches(ctx, source, fingerprint, revisions) {
-			last[conn.Name] = fingerprint
+			last[key] = fingerprint
 			continue
 		}
 		if !seen || prev != fingerprint {
@@ -115,7 +156,7 @@ func (w *Watcher) tick(ctx context.Context, turn dispatchadmission.OwnerTurn, la
 				log.Printf("watch: %s indexed revision moved, sync requested", conn.Name)
 			}
 		}
-		last[conn.Name] = fingerprint
+		last[key] = fingerprint
 	}
 }
 

@@ -15,7 +15,13 @@ import (
 type Snapshot struct {
 	Config     *Config
 	Generation uint64
+	superseded chan struct{}
 }
+
+// Superseded closes when a newer snapshot is published. An idle consumer
+// can retain just the channel and release its reader before waiting. Reader
+// releases and rejected reloads do not signal a configuration change.
+func (s *Snapshot) Superseded() <-chan struct{} { return s.superseded }
 
 // Source hands one operation the current configuration snapshot and tracks
 // the caller as an active reader of its generation until release returns.
@@ -40,7 +46,7 @@ type Snapshots struct {
 // NewSnapshots publishes cfg as generation 1.
 func NewSnapshots(cfg *Config) *Snapshots {
 	return &Snapshots{
-		current: &Snapshot{Config: cfg, Generation: 1},
+		current: &Snapshot{Config: cfg, Generation: 1, superseded: make(chan struct{})},
 		readers: make(map[uint64]int),
 		changed: make(chan struct{}),
 	}
@@ -137,8 +143,10 @@ func (r *Reload) PublishPrepared(cfg *Config, prepare func() error) (*Snapshot, 
 		}
 	}
 	s.mu.Lock()
-	next := &Snapshot{Config: cfg, Generation: s.current.Generation + 1}
+	previous := s.current
+	next := &Snapshot{Config: cfg, Generation: previous.Generation + 1, superseded: make(chan struct{})}
 	s.current = next
+	close(previous.superseded)
 	s.notifyLocked()
 	s.mu.Unlock()
 	r.published = next

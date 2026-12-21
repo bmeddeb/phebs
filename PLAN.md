@@ -23851,3 +23851,39 @@ failed retries followed by success.
   the digest update blocks publication. After owner loss, restart with
   the last accepted file. Test real SIGHUP, stale and rejected files and
   successful backups against both PostgreSQL and supervised SurrealDB.
+
+### PHEBS-112 Dynamic connection discovery and local watchers
+
+- **2026-12-21 — First and last watch.** For file-backed servers start
+  one watcher loop, even with no initial watch. Park without a ticker
+  or snapshot reader until a successful publication. Close one channel
+  per superseded generation so unrelated reader releases and rejected
+  configurations do not wake the loop. Read the latest generation after
+  each notification. A change during a poll cannot be lost.
+- Preserve the polling cadence for active watches and retain a baseline
+  only for a matching connection name and local URL. Compare a newly
+  watched checkout with its mirror on the first poll, including when
+  the name previously identified a different checkout. Keep the existing
+  owner turn around Git and queue work. Revision-only scheduling remains
+  separate under [#220](https://github.com/bmeddeb/phebs/issues/220).
+- **2026-12-21 — Connection discovery.** After publication and the
+  bounded reader drain, submit one ordinary sync per added or modified
+  connection before ending the reload. Include credential and filter
+  changes. Leave Git and host requests to workers. Order-only edits
+  affect claimant priority without re-listing unchanged connections.
+  The backup lock is already free. A drain timeout still schedules work.
+- Use the existing atomic pending slot for each connection name. A
+  running job keeps its snapshot and can have one pending successor
+  that reads the latest settings. No new table or job type. Keep failed
+  and untried names in memory under the reload transition. Spend three
+  seconds per submission pass, rotate failures to the back, and retry
+  after five seconds or on the next accepted edit. Drop removed names.
+  Startup covers all configured connections. Log counts separately
+  from reload acceptance. Connection retirement remains in PR 6.
+- Signed pushes retain per-repository routing. Membership webhooks and
+  periodic resync read the current remote set. On both storage profiles,
+  test loopback Gitea discovery and Git transport across token rotation,
+  a targeted push, replacement by GitLab and a subsequent membership
+  event. Hold a real sync and index across two URL changes and verify
+  a single successor, a refused stale clone and the latest claim.
+  Independently advance a watched checkout without a second reload.
