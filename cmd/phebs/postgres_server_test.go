@@ -167,6 +167,15 @@ func startProfile(t *testing.T, cfg config.Config) *profileServer {
 		}
 	})
 	srv.wait(t, http.DefaultClient, "/readyz", "")
+	if cfg.Storage.Postgres != nil {
+		// Read the entire startup log. The diagnostic tail may have
+		// dropped the storage selection message by the time we are ready.
+		startup, err := os.ReadFile(srv.logPath)
+		requireACL(t, err)
+		if bytes.Contains(startup, []byte("experimental PostgreSQL storage")) {
+			t.Fatal("PostgreSQL startup still emits the experimental storage warning")
+		}
+	}
 	return srv
 }
 

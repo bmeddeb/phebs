@@ -10,13 +10,15 @@
 # auth.oidc.client_secret, webhook.secret, connections[].token,
 # connections[].app.private_key, and connections[].http_auth username/password.
 
-# Experimental PostgreSQL 18. Omit storage to keep supervised SurrealDB.
-# Use a dedicated database and a fresh data directory. See guides/OPERATIONS.md.
+# Optional PostgreSQL 18. Omit storage to keep supervised SurrealDB.
+# One Linux amd64 Phebs process, a dedicated database on the same host
+# and a fresh persistent local directory. See guides/OPERATIONS.md.
+# For production, verify PostgreSQL support in the published release notes.
 # With a private Unix socket directory as host, omit both TLS settings below.
 # storage:
 #   backend: postgresql
 #   postgresql:
-#     host: db.example.invalid
+#     host: localhost  # The certificate must cover this hostname.
 #     port: 5432
 #     database: phebs
 #     max_conns: 8

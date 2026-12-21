@@ -1,4 +1,4 @@
-// Package postgres implements the experimental PostgreSQL store bootstrap.
+// Package postgres implements the single-node PostgreSQL store bootstrap.
 package postgres
 
 import (

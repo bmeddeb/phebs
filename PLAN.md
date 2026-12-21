@@ -23779,3 +23779,22 @@ failed retries followed by success.
   writes. Neither an earlier snapshot nor the admission ping can
   establish those facts. Count only the command tag from generation
   counter updates, regardless of the spelling of their internal CTEs.
+
+### PHEBS-108 PostgreSQL release qualification
+
+- **2026-12-21 — Prepare the release from the PHEBS-106 merge.**
+  [295c1d63](https://github.com/bmeddeb/phebs/commit/295c1d63403d28a8d248e69f0283910f5239b540)
+  includes the ownership and generation changes. Remove the PostgreSQL
+  startup warning and update the operator guides on the release branch.
+  Keep SurrealDB 3.2.0 as the default. Limit the PostgreSQL profile to
+  one Linux amd64 Phebs process, a dedicated co-located PostgreSQL 18
+  database and persistent local storage. Exact store accounting, remote
+  placement and multiple writers remain outside the release scope.
+- Production support starts with a published package whose release notes
+  include this profile. The previous candidate covers a different binary.
+  Run all gates on the exact release revision, bind fresh signed pack
+  records to the rebuilt executable, verify expiry and built-in trust,
+  and rehearse both profiles through authenticated upgrade, indexing,
+  search, pinned reads, paired backup, restore and rollback. Record
+  the revision, digests and results on
+  [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/).

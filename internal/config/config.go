@@ -650,7 +650,7 @@ func parse(data []byte, expandSecrets, literal bool) (*Config, error) {
 			return nil, errors.New("storage requires an explicit backend")
 		}
 		if literal && cfg.Storage.Backend == "postgresql" {
-			return nil, errors.New("literal launch does not support experimental postgresql")
+			return nil, errors.New("literal launch does not support postgresql")
 		}
 		if err := cfg.Storage.validateServer(); err != nil {
 			return nil, err

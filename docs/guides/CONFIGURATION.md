@@ -1086,15 +1086,14 @@ SurrealKV. Existing configurations retain that default. Install the pinned
 `surreal` executable on PATH. Explicit `storage.backend: surrealdb` accepts
 no PostgreSQL settings.
 
-The unpublished single-node PostgreSQL 18 candidate passed qualification.
-PostgreSQL remains experimental and unsupported for production until a
-release including PHEBS-106 passes fresh qualification and is published.
+For PostgreSQL 18, use one Linux amd64 Phebs process with a dedicated
+database on the same host. For production, check that the published
+package's release notes explicitly include PostgreSQL support.
 
-Run one Phebs process per dedicated co-located database
-and persistent local directory. Git, indexes, manifests, workspaces and the
+Use a persistent local directory. Git, indexes, manifests, workspaces and the
 installation marker still need local disk. Backend changes require a restart.
 Changing this field on an existing installation cannot transfer its data.
-Use the [offline procedure](OPERATIONS.md#experimental-postgresql-server)
+Use the [offline procedure](OPERATIONS.md#single-node-postgresql-server)
 for installation, backup, recovery and migration.
 
 For a private socket with peer authentication, map the operating-system
@@ -1117,8 +1116,8 @@ Use a single hostname matching the certificate, a trusted absolute PEM
 an environment variable. Supply only the credential for the current role.
 Keep the mode 0600 config, trust root and environment outside Git. A DSN
 or inline password is invalid. Set `max_conns` to 1–64. Reserve one
-additional owner connection and another for a live backup. Prefer local
-placement and check [measured costs](../../PLAN.md#phebs-96-postgresql-operating-cost-comparison)
+additional owner connection and another for a live backup. Use loopback
+TLS on the same host and check [measured costs](../../PLAN.md#phebs-96-postgresql-operating-cost-comparison)
 before using TCP. Exact accounting is unavailable with PostgreSQL.
 
 ## Connecting repositories

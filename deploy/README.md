@@ -183,12 +183,13 @@ root-owned), so this init container copies the config to a private 0600 copy.
   usage is far below that; indexing large repositories saturates the limits,
   and insufficient memory fails the index job — size accordingly.
 
-## Experimental PostgreSQL
+## Single-node PostgreSQL
 
-The unpublished candidate passed qualification for one Linux amd64 Phebs
-process with co-located PostgreSQL 18 and persistent local storage.
-Use this overlay for testing only. Production support awaits a published
-release that includes PHEBS-106 and passes [fresh qualification](../docs/guides/OPERATIONS.md#experimental-postgresql-server).
+Use one Linux amd64 Phebs process with a dedicated PostgreSQL 18 database
+on the same host and persistent local storage. For production, choose a
+published package whose release notes explicitly include PostgreSQL
+support. Follow the [server guide](../docs/guides/OPERATIONS.md#single-node-postgresql-server)
+for placement and upgrade requirements.
 
 Use the [PostgreSQL overlay](postgresql/kustomization.yaml) only for a new
 single-node installation. The base kit stays on SurrealDB. The v0.3.28
@@ -199,7 +200,7 @@ its context. Preserve the package modes and ensure UID 10001 can read it.
 It contains Git and omits the SurrealDB executable.
 
 1. Follow the [database setup and upgrade guide](../docs/guides/OPERATIONS.md#provision-a-dedicated-postgresql-database).
-   Set the host and repository in [phebs.yaml](postgresql/phebs.yaml).
+   Set the TLS hostname of the co-located database and the repository in [phebs.yaml](postgresql/phebs.yaml).
    Use the same database, a trusted local CA path and a separate mode 0600
    migration config on the administration host. Run the matching
    `runtime/phebs migrate-postgres -config migrate.yaml` there before
@@ -248,6 +249,6 @@ after updating config or credentials. For upgrades scale to zero and wait
 for pod termination before offline migration. Back up with the Phebs CLI
 against the live server and its mounted directory. A database dump or
 volume snapshot alone cannot restore the installation. Follow the
-[paired recovery instructions](../docs/guides/OPERATIONS.md#experimental-postgresql-recovery).
+[paired recovery instructions](../docs/guides/OPERATIONS.md#postgresql-recovery).
 The overlay does not provide failover, multi-writer support or a remote
 latency guarantee.

@@ -38,7 +38,7 @@ func TestStorageSelection(t *testing.T) {
 		}
 	}
 	if _, err := ParseLiteral([]byte("storage:\n  backend: postgresql\n")); err == nil {
-		t.Fatal("server accepted experimental settings")
+		t.Fatal("literal launch accepted PostgreSQL storage")
 	}
 }
 
