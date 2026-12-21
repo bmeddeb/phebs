@@ -56,7 +56,8 @@ type serveDeps struct {
 	// acquire one generation per operation. cfg stays the startup generation
 	// for restart-bound reads, which the PR 1 config diff rejects under a
 	// reload.
-	snapshots *config.Snapshots
+	snapshots      *config.Snapshots
+	connectionSync connectionSyncQueue
 
 	exs                []extract.Extractor
 	resolverRegistry   *resolvermaterialize.Registry

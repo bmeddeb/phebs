@@ -42,6 +42,7 @@ type reloadResult struct {
 	Wait       time.Duration
 	// DigestErr reports a durability warning after a successful rename.
 	DigestErr error
+	syncs     syncSchedule
 }
 
 // startServeReload handles SIGHUP once every consumer is wired. The loop
@@ -58,10 +59,23 @@ func startServeReload(d *serveDeps) {
 // a reload is running leaves one pending attempt in the channel, so the final
 // file state is always applied.
 func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, reload func(context.Context, *serveDeps) (reloadResult, error)) {
+	var retry <-chan time.Time
+	report := func(syncs syncSchedule) {
+		retry = nil
+		if syncs.remaining > 0 && ctx.Err() == nil {
+			retry = time.After(syncRetryInterval)
+		}
+		if syncs.submitted+syncs.remaining > 0 {
+			diagnostics.Logf("config connection sync submitted=%d pending_retry=%d", syncs.submitted, syncs.remaining)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-retry:
+			report(retryConnectionSync(ctx, d))
+			continue
 		case <-signals:
 			if ctx.Err() != nil {
 				return
@@ -75,6 +89,7 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 			diagnostics.Logf("config reload rejected: %v", err)
 		default:
 			diagnostics.Logf("config reload accepted gen=%d %s drain=%s wait=%s", result.Generation, result.Changes, result.Drain, result.Wait.Round(time.Millisecond))
+			report(result.syncs)
 			if result.DigestErr != nil {
 				log.Printf("WARNING: config reload gen=%d is live but backup descriptor durability is uncertain", result.Generation)
 			}
@@ -168,6 +183,11 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	default:
 		return result, fmt.Errorf("wait: %w", err)
 	}
+	// Keep the transition until the queue handoff completes, even if
+	// older readers outlasted the advisory drain. Backup exclusion is
+	// already released and no network discovery runs on the signal loop.
+	d.connectionSync.merge(changes.Connections)
+	result.syncs = d.connectionSync.submit(ctx, d.st)
 	result.Generation = published.Generation
 	result.Changes = changes
 	return result, nil

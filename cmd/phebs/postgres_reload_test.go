@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -277,9 +278,9 @@ func (srv *profileServer) reloadConfig(t *testing.T, raw []byte, want string) {
 // A server with no startup watch must discover a newly watched local checkout
 // through its running workers. Keep periodic resync off throughout the test.
 func TestPostgresReloadFirstWatch(t *testing.T) {
-	origin := permissionOrigin(t, "FirstWatchMarker")
 	for _, backend := range []string{"postgresql", "surrealdb"} {
 		t.Run(backend, func(t *testing.T) {
+			origin := permissionOrigin(t, "FirstWatchMarker")
 			secure := false
 			cfg := config.Config{
 				Auth: config.Auth{CookieSecure: &secure, BootstrapUser: config.BootstrapUser{Email: profileEmail, Password: "integration-password", DisplayName: "Operator"}},
@@ -299,6 +300,13 @@ func TestPostgresReloadFirstWatch(t *testing.T) {
 			requireACL(t, err)
 			srv.reloadConfig(t, raw, "connections: added checkout")
 			srv.wait(t, client, "/api/search?q=SharedNeedle", "FirstWatchMarker")
+			// The initial sync could have come from reload alone. Advance
+			// HEAD without another signal to require a real watcher tick.
+			dir := strings.TrimPrefix(origin, "file://")
+			requireACL(t, os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("SharedNeedle WatchedAdvance\n"), 0600))
+			cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-am", "advance")
+			requireACL(t, cmd.Run())
+			srv.wait(t, client, "/api/search?q=SharedNeedle", "WatchedAdvance")
 			srv.stop(t, false)
 		})
 	}

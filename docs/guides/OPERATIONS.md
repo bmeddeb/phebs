@@ -1814,6 +1814,20 @@ leaving a bare `connections:` key or appending another YAML document
 rejects the edit. Rejection leaves the running snapshot and backup
 digest unchanged. The log omits loader details that may contain secrets.
 
+After a successful reload, Phebs requests a sync for each added or
+modified Git, GitHub, GitLab or Gitea connection. This includes changes
+to discovery filters and credentials. It uses the running process
+environment when expanding secrets. Restart to supply a new environment
+variable. Reordering connections changes which claimant a fetch uses.
+Reordering alone, comments and revision-only edits do not request
+connection discovery.
+
+A pending sync covers repeated requests for the same name. If a sync
+is already running, one pending successor can pick up the latest
+configuration. An accepted reload means the configuration is active.
+Check repository status for discovery or indexing failures before
+assuming the new content is searchable.
+
 Set `watch: true` on a local Git connection and reload to start polling,
 even if the server started with no watched checkouts. The first poll
 compares the checkout with its mirror and requests sync if the mirror
@@ -1843,6 +1857,18 @@ attempt. Look for these outcomes in the log.
 within 30 seconds. A timeout leaves the new generation active and logs
 `incomplete`. To roll back, restore the previous file and signal again.
 
+When sync work is submitted or waiting for retry, look for
+`config connection sync submitted=N pending_retry=M`. Submissions include
+requests coalesced into an existing pending job. Phebs spends up to three
+seconds per batch, then retries outstanding names after five seconds or
+on the next accepted reload. Removing a connection drops its outstanding
+submission. A restart syncs all configured connections.
+
+Signed push webhooks still request a fetch for one known repository.
+Membership events and periodic resync use the current remote connections.
+A fetch uses the first configured claimant and checks the stored clone
+target before applying its credentials.
+
 The online backup digest covers the exact file bytes, including comments.
 A running backup delays activation. A waiting backup rechecks the
 server identity and digest after acquiring its lock. If the server
@@ -1859,10 +1885,11 @@ live and the renamed descriptor may be lost on a crash. Check storage
 health and retry the reload after resolving the sync failure.
 
 When a Git connection name is reused with a different URL, a fetch
-against an old stored target is refused. Sync that connection to refresh
-its repository claims. An index build whose selectors changed during
-the build is deferred for retry. Reload alone does not schedule a full
-reconciliation of existing indexes.
+against an old stored target is refused. Check that discovery succeeds
+before relying on the new claims. Removing a connection does not by
+itself cancel durable jobs or retire its repositories. An index build
+whose selectors changed during the build is deferred for retry. Reload
+alone does not schedule a full reconciliation of existing indexes.
 
 ### Backup & restore
 
