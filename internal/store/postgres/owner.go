@@ -27,6 +27,7 @@ type ownership struct {
 	release func()
 	stopped chan struct{}
 	checks  chan chan struct{}
+	updates chan ownerUpdate
 	id      string
 	epoch   int64
 }
@@ -55,11 +56,7 @@ func openWithIdentity(ctx context.Context, s config.Storage, dir, application st
 	if err != nil {
 		return nil, err
 	}
-	ownerConfig := db.pool.Config().ConnConfig
-	if application != "" {
-		ownerConfig.RuntimeParams["application_name"] = application
-	}
-	owner, err := claim(ctx, ownerConfig, dir)
+	owner, err := claim(ctx, db.pool.Config().ConnConfig, dir, application)
 	if err != nil {
 		_ = db.Close(context.Background())
 		return nil, err
@@ -72,7 +69,10 @@ func openWithIdentity(ctx context.Context, s config.Storage, dir, application st
 	return db, nil
 }
 
-func claim(ctx context.Context, c *pgx.ConnConfig, dir string) (_ *ownership, err error) {
+func claim(ctx context.Context, c *pgx.ConnConfig, dir, application string) (_ *ownership, err error) {
+	if application != "" {
+		c.RuntimeParams["application_name"] = application
+	}
 	conn, err := pgx.ConnectConfig(ctx, c)
 	if err != nil {
 		return nil, failure(ctx, errConnection)
@@ -129,6 +129,9 @@ func claim(ctx context.Context, c *pgx.ConnConfig, dir string) (_ *ownership, er
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, failure(ctx, errConnection)
+	}
+	if application != "" {
+		o.updates = make(chan ownerUpdate)
 	}
 	o.ctx, o.cancel = context.WithCancel(context.Background())
 	go o.watch(conn)
@@ -192,14 +195,47 @@ func closeSession(conn *pgx.Conn) {
 func (o *ownership) watch(conn *pgx.Conn) {
 	defer close(o.stopped)
 	defer closeSession(conn)
-	o.monitor(conn.Ping)
+	o.monitor(conn.Ping, func(ctx context.Context, application string) error {
+		var installed string
+		if err := conn.QueryRow(ctx, "SELECT set_config('application_name', $1, false)", application).Scan(&installed); err != nil || installed != application {
+			return ErrOwnerLost
+		}
+		return nil
+	})
+}
+
+type ownerUpdate struct {
+	application string
+	result      chan error
+}
+
+// UpdateServerConfigDigest changes the identity checked by online backup.
+// The caller must hold backup exclusion through snapshot publication. Once
+// the owner accepts the request, wait for its bounded result even on caller
+// cancellation: abandoning an applied change would split the two identities.
+func (s *Store) UpdateServerConfigDigest(ctx context.Context, digest string) error {
+	if s.owner == nil || s.owner.updates == nil {
+		return ErrIdentity
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	update := ownerUpdate{application: backupApplication(digest), result: make(chan error, 1)}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.Done():
+		return ErrOwnerLost
+	case s.owner.updates <- update:
+		return <-update.result
+	}
 }
 
 // Only callers already waiting before the ping starts may share its result.
 // Bound the drain so a continuous queue cannot postpone the ping.
 const ownerBatchLimit = 64
 
-func (o *ownership) monitor(ping func(context.Context) error) {
+func (o *ownership) monitor(ping func(context.Context) error, setApplication func(context.Context, string) error) {
 	defer o.cancel()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -209,6 +245,18 @@ func (o *ownership) monitor(ping func(context.Context) error) {
 		select {
 		case <-o.ctx.Done():
 			return
+		case update := <-o.updates:
+			ctx, cancel := context.WithTimeout(o.ctx, 2*time.Second)
+			err := setApplication(ctx, update.application)
+			cancel()
+			if err != nil {
+				// An ambiguous result cannot safely leave this session live.
+				o.cancel()
+				update.result <- ErrOwnerLost
+				return
+			}
+			update.result <- nil
+			continue
 		case batch[0] = <-o.checks:
 			n = 1
 		drain:

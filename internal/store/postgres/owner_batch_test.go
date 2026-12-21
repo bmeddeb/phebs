@@ -31,7 +31,7 @@ func TestPostgresOwnerBatch(t *testing.T) {
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-		})
+		}, nil)
 		check := func(c context.Context) <-chan error {
 			done := make(chan error, 1)
 			go func() { done <- db.Ready(c) }()
@@ -139,6 +139,102 @@ func TestPostgresOwnerProbeOverlap(t *testing.T) {
 				}
 				if err := <-result; !errors.Is(err, tc.want) {
 					t.Fatalf("probe returned %v, want %v", err, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestPostgresOwnerDigestUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		o := &ownership{ctx: ctx, cancel: stop, checks: make(chan chan struct{}), updates: make(chan ownerUpdate)}
+		db := &Store{owner: o}
+		started := make(chan string)
+		reply := make(chan error)
+		go o.monitor(func(context.Context) error { return nil }, func(ctx context.Context, app string) error {
+			started <- app
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case err := <-reply:
+				return err
+			}
+		})
+		call, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() { result <- db.UpdateServerConfigDigest(call, "first") }()
+		if <-started != backupApplication("first") {
+			t.Fatal("unexpected session identity")
+		}
+		cancel()
+		synctest.Wait()
+		select {
+		case <-result:
+			t.Fatal("abandoned an accepted session update")
+		default:
+		}
+		if err := db.UpdateServerConfigDigest(call, "canceled"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled request: %v", err)
+		}
+		reply <- nil
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Ready(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		go func() { result <- db.UpdateServerConfigDigest(t.Context(), "second") }()
+		<-started
+		pending := make(chan error, 1)
+		go func() { pending <- db.Ready(t.Context()) }()
+		synctest.Wait()
+		reply <- errors.New("unknown session state")
+		if !errors.Is(<-result, ErrOwnerLost) || !errors.Is(<-pending, ErrOwnerLost) || !errors.Is(db.Ready(t.Context()), ErrOwnerLost) {
+			t.Fatal("failed identity update left the owner available")
+		}
+	})
+}
+
+// Cancellation before delivery must withdraw a queued update. Once the owner
+// takes it, only shutdown or its own deadline can interrupt the database call.
+func TestPostgresOwnerDigestShutdown(t *testing.T) {
+	for _, mode := range []string{"shutdown", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				o := &ownership{ctx: ctx, cancel: stop, updates: make(chan ownerUpdate), checks: make(chan chan struct{})}
+				db := &Store{owner: o}
+				started := make(chan struct{})
+				go o.monitor(func(context.Context) error { return nil }, func(work context.Context, _ string) error {
+					close(started)
+					<-work.Done()
+					return work.Err()
+				})
+				result := make(chan error, 1)
+				go func() { result <- db.UpdateServerConfigDigest(t.Context(), "accepted") }()
+				<-started
+				pending, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				queued := make(chan error, 1)
+				go func() { queued <- db.UpdateServerConfigDigest(pending, "waiting") }()
+				synctest.Wait()
+				cancel()
+				if !errors.Is(<-queued, context.Canceled) {
+					t.Fatal("queued change survived caller cancellation")
+				}
+				if mode == "shutdown" {
+					stop()
+				}
+				if !errors.Is(<-result, ErrOwnerLost) {
+					t.Fatal("interrupted update succeeded")
+				}
+				if !errors.Is(db.UpdateServerConfigDigest(t.Context(), "later"), ErrOwnerLost) {
+					t.Fatal("stopped owner accepted another update")
 				}
 			})
 		})

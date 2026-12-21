@@ -353,14 +353,20 @@ func disconnectProfileOwner(t *testing.T, s *profileServer, storage config.Stora
 	requireACL(t, err)
 	defer func() { _ = conn.Close(context.Background()) }()
 	start := time.Now()
-	var stopped bool
-	requireACL(t, conn.QueryRow(ctx, `SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype='advisory' AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=0 AND objid=72844077 AND objsubid=1`).Scan(&stopped))
-	if !stopped {
-		t.Fatal("owner disconnect failed")
-	}
+	terminateProfileOwner(t, conn)
 	s.stop(t, true)
 	t.Logf("owner disconnect to exit %s", time.Since(start))
 	checkReleasedSessions(t, conn)
+}
+
+func terminateProfileOwner(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
+	ctx := t.Context()
+	var stopped bool
+	requireACL(t, conn.QueryRow(ctx, `SELECT pg_terminate_backend(pid, 5000) FROM pg_locks WHERE locktype='advisory' AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND classid=0 AND objid=72844077 AND objsubid=1`).Scan(&stopped))
+	if !stopped {
+		t.Fatal("owner disconnect failed")
+	}
 }
 
 func checkReleasedSessions(t *testing.T, conn *pgx.Conn) {

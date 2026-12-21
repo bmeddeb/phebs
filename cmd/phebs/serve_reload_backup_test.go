@@ -147,7 +147,9 @@ func TestReloadAndWaitingBackup(t *testing.T) {
 }
 
 // Run just the producer, with no worker and no network discovery.
-func waitForActivatedSync(t *testing.T, ctx context.Context, d *serveDeps, st *store.Surreal, target string) {
+func waitForActivatedSync(t *testing.T, ctx context.Context, d *serveDeps, st interface {
+	ListJobs(context.Context, store.JobKind, store.JobStatus) ([]store.Job, error)
+}, target string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	done := make(chan struct{})
