@@ -84,8 +84,12 @@ func TestReloadConnectionRetryTimer(t *testing.T) {
 		defer cancel()
 		st := &reloadStore{}
 		d := &serveDeps{st: st, snapshots: config.NewSnapshots(&config.Config{})}
+		// The loop owns the queue. Record attempts on that goroutine and
+		// inspect them only after it exits, including with a virtual clock.
+		var attempts []time.Time
 		st.submit = func(ctx context.Context, name string) error {
-			if name == "first" && len(st.syncs) == 1 {
+			attempts = append(attempts, time.Now())
+			if name == "first" && len(attempts) == 1 {
 				<-ctx.Done()
 				return ctx.Err()
 			}
@@ -101,15 +105,13 @@ func TestReloadConnectionRetryTimer(t *testing.T) {
 				return reloadResult{Generation: 2, Drain: "complete", syncs: d.connectionSync.submit(ctx, st)}, nil
 			})
 		}()
-		time.Sleep(syncSubmitTimeout + time.Millisecond)
-		synctest.Wait()
-		if !slices.Equal(d.connectionSync, connectionSyncQueue{"second", "first"}) {
-			t.Fatalf("unfair deadline: %v", d.connectionSync)
-		}
-		time.Sleep(2 * syncRetryInterval)
+		time.Sleep(syncSubmitTimeout + 2*syncRetryInterval)
 		synctest.Wait()
 		cancel()
 		<-done
+		if len(attempts) != 3 || attempts[1].Sub(attempts[0]) != syncSubmitTimeout+syncRetryInterval {
+			t.Fatalf("unexpected submission times: %v", attempts)
+		}
 		if len(d.connectionSync) != 0 || !slices.Equal(st.syncs, []string{"first", "second", "first"}) {
 			t.Fatalf("retry order: %v", st.syncs)
 		}
