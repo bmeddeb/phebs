@@ -1,4 +1,5 @@
-# Edit host and connection before deployment. Copy to a mode 0600 file.
+# Replace the placeholder with the co-located PostgreSQL 18 server's TLS name.
+# Edit the repository connection and copy to a mode 0600 file.
 server:
   addr: "0.0.0.0:3070"
   data_dir: /data

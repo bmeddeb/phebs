@@ -1856,7 +1856,7 @@ reconciliation of existing indexes.
 
 ### Backup & restore
 
-For PostgreSQL, follow [the experimental recovery procedure](#experimental-postgresql-recovery).
+For PostgreSQL, follow [the paired recovery procedure](#postgresql-recovery).
 The v8 and v9 procedures below apply to supervised SurrealDB.
 
 Manifest v9 omits managed typed-index requests, attempts, plan bindings, current
@@ -5106,24 +5106,26 @@ emitted citations rather than corpus completeness. The walkthrough adds no
 evidence pack, relationship/runtime-use claim, extraction accuracy, supported
 scale, migration/decommission conclusion, or release authority.
 
-### Experimental PostgreSQL server
+### Single-node PostgreSQL server
 
-**PostgreSQL 18 remains experimental and unsupported for production.**
-The [unpublished candidate](../../PLAN.md#phebs-97-single-node-readiness-decision)
-passed qualification for one Linux amd64 Phebs process with a dedicated
-co-located database and persistent local storage. The startup warning
-still applies. The public v0.3.28 package predates this backend.
+For production, use a published package whose release notes explicitly
+include PostgreSQL support. The scope is one Linux amd64 Phebs process,
+one dedicated PostgreSQL 18 database on the same host and persistent
+local storage. Remote databases and multiple writers are outside this
+scope. The public v0.3.28 package predates this backend.
 
-Production support begins when a release includes the PHEBS-106 changes,
-passes [fresh qualification on both profiles](#check-a-local-build-on-both-backends)
-and is published with that configuration listed in its release notes.
-Track the release checks in [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/).
+The [earlier candidate](../../PLAN.md#phebs-97-single-node-readiness-decision)
+was never published. A local build without a startup warning does not
+establish production support. [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/)
+tracks [qualification of the distribution package](#check-a-local-build-on-both-backends)
+on both profiles before publication.
 
 Omitting `storage` keeps supervised SurrealDB. An explicit
-`storage.backend: surrealdb` also selects it. Use a dedicated PostgreSQL 18
-database for testing. There is one writer process. The
-database and local data directory form a pair. Keep the directory for
-indexes, manifests, workspaces and the installation marker across restarts.
+`storage.backend: surrealdb` also selects it.
+
+The PostgreSQL database and local data directory form a pair. Keep the
+directory for indexes, manifests, workspaces and the installation marker
+across restarts.
 Start with an empty directory. Changing the backend is a restart operation
 and does not convert data. Do not remove a marker to bypass a mismatch.
 
@@ -5198,7 +5200,7 @@ with SCRAM password encryption and restrict `hostssl` entries to the
 database, roles and client addresses. For peer authentication constrain
 each mapping to the intended local account. Use the [storage examples](CONFIGURATION.md#select-the-storage-backend).
 On a host, set a loopback listen address and a writable persistent data
-directory. The [container example](../../deploy/README.md#experimental-postgresql)
+directory. The [container example](../../deploy/README.md#single-node-postgresql)
 uses a private config copy and a separate database secret.
 
 #### Upgrade one installation
@@ -5257,10 +5259,10 @@ to stay off and cannot qualify a signed package.
 
 #### PostgreSQL placement and clocks
 
-Keep SurrealDB as the default. For an experimental single-node deployment,
-prefer a private PostgreSQL socket or verify the entire workload on a
-nearby server with certificate verification. Budget the pool plus the
-dedicated owner session. Owner checks and sequential statements add
+Keep SurrealDB as the default. For PostgreSQL, prefer a private Unix
+socket or use loopback TLS with certificate verification on the same
+host. Budget the pool plus the dedicated owner session.
+Owner checks and sequential statements add
 round trips even for an idle claim or an unchanged sync. A larger pool
 cannot shorten that serial path. Admission can check the pool epoch while
 the dedicated session answers its ping. A write can open its transaction
@@ -5286,16 +5288,15 @@ To compare placements on a disposable Linux host, follow the
 [PHEBS-96 fixture instructions](../../PLAN.md#phebs-96-postgresql-operating-cost-comparison).
 Use the [PHEBS-106 measurements](../../PLAN.md#phebs-106-serial-postgresql-calls)
 to compare authenticated HTTP and MCP searches and generation retries.
-The TLS delay profiles run entirely on loopback. Before accepting a remote
-deployment, repeat the checks on the intended network, including stalls,
-connection loss and restart. Check authenticated search and indexing
-under representative load. The fixture alone establishes no remote
-latency target or production capacity.
+The TLS delay profiles run entirely on loopback. Remote placement remains
+unqualified. Evaluating it requires independent hosts, variable latency,
+stalls, connection loss and restart during authenticated search and
+indexing under representative load.
 
-#### Experimental PostgreSQL recovery
+#### PostgreSQL recovery
 
-The [server qualification limits](#experimental-postgresql-server) also
-apply to backup and restore. Production support awaits a qualified release.
+The [server qualification limits](#single-node-postgresql-server) also
+apply to backup and restore.
 
 Keep the source running for backup. Use its exact startup configuration,
 runtime role and Phebs binary. Allow one extra database connection. Choose
@@ -5369,7 +5370,7 @@ Candidate, resolver and caller pointers and schedules rebuild.
 Old leases are invalid. Revalidate typed profiles before requesting
 generated navigation. Check authenticated search and navigation over
 HTTP and MCP after indexing completes. Run `make ci-postgres` for the
-disposable integration tests. Exact accounting remains unsupported for this experimental profile.
+disposable integration tests. Exact accounting remains unavailable with PostgreSQL.
 
 #### Offline transfer from SurrealDB
 
@@ -5640,7 +5641,7 @@ database transactions, workspace custody, startup checks and settlement.
 Keep the workspace with its database. A held growth reservation survives
 cancellation and requires verified cleanup before release.
 
-The experimental server uses the same typed workspace retention policy.
+PostgreSQL uses the same typed workspace retention policy.
 
 ### PostgreSQL proof bundles
 

@@ -20969,9 +20969,9 @@ and single-service writes and bound each cleanup turn with the
 
 **PHEBS-91–97 · Single-node qualification (2026-12-18).** Later server
 work supersedes the early bootstrap restriction on YAML selection. Leave
-SurrealDB as the default. The single-node candidate qualified, but
-PostgreSQL remains experimental until a release including PHEBS-106
-passes fresh qualification and is published. Track release work in
+SurrealDB as the default. The earlier single-node candidate qualified.
+Production support requires a published release including PHEBS-106
+with fresh qualification on both profiles. Track release work in
 [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/) and candidate evidence in
 [PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
 
@@ -20986,7 +20986,7 @@ passes fresh qualification and is published. Track release work in
 | Quarantine and resumed restore | [PHEBS-94](../PLAN.md#phebs-94-postgresql-backup-and-restore) and `TestPostgresRecoveryRoundTrip` |
 | Offline conversion, rollback and first new commit | [PHEBS-95](../PLAN.md#phebs-95-offline-surrealdb-to-postgresql-transfer) and `TestPostgresTransferCutover` |
 | Local cost, RTT, contention and clocks | [PHEBS-96](../PLAN.md#phebs-96-postgresql-operating-cost-comparison) and `TestPostgresClockSkew` |
-| Signed packages, installation and upgrade | [Release checks](guides/OPERATIONS.md#check-a-local-build-on-both-backends), [deployment](../deploy/README.md#experimental-postgresql) and [upgrade](guides/OPERATIONS.md#upgrade-one-installation) |
+| Signed packages, installation and upgrade | [Release checks](guides/OPERATIONS.md#check-a-local-build-on-both-backends), [deployment](../deploy/README.md#single-node-postgresql) and [upgrade](guides/OPERATIONS.md#upgrade-one-installation) |
 
 Record the exact Linux amd64 integration revision with the package receipts,
 real-store suite, `ci-static`, `ci-go`, `ci-race`, documentation and glossary
