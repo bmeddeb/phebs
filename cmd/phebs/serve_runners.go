@@ -422,8 +422,11 @@ func startServeSyncRunners(d *serveDeps) error {
 	d.exact.attempts.bindJobs(runner, fetchRunner)
 	runStoreRunner(ctx, d.runBackground, runner)
 	runStoreRunner(ctx, d.runBackground, fetchRunner)
-	if watched := phebssync.Watched(cfg); len(watched) > 0 {
+	watched := phebssync.Watched(cfg)
+	if len(watched) > 0 {
 		log.Printf("watch mode: polling %d local repo(s)", len(watched))
+	}
+	if len(watched) > 0 || (d.semanticLaunch == nil && d.flags.configPath != "") {
 		d.runBackground(func() {
 			(&phebssync.Watcher{Store: st, Source: d.snapshots, Owners: owners, DataDir: cfg.Server.DataDir}).Run(ctx)
 		})

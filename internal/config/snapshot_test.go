@@ -543,3 +543,33 @@ func TestIndexPublicationOrdersReload(t *testing.T) {
 		t.Fatal("old binding admitted")
 	}
 }
+
+func TestSnapshotSupersededOnlyOnPublication(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	snap, release := s.Acquire()
+	changed := snap.Superseded()
+	release()
+	r := s.BeginReload()
+	refused := errors.New("not prepared")
+	_, err := r.PublishPrepared(mustEmptyConfig(t), func() error { return refused })
+	r.End()
+	if !errors.Is(err, refused) {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+		t.Fatal("a release or rejection signalled a new configuration")
+	default:
+	}
+	next := publishSnapshot(t, s)
+	select {
+	case <-changed:
+	default:
+		t.Fatal("old snapshot failed to signal publication")
+	}
+	select {
+	case <-next.Superseded():
+		t.Fatal("new snapshot already superseded")
+	default:
+	}
+}

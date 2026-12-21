@@ -1814,10 +1814,14 @@ leaving a bare `connections:` key or appending another YAML document
 rejects the edit. Rejection leaves the running snapshot and backup
 digest unchanged. The log omits loader details that may contain secrets.
 
-Restart if the server started without a watched local repository and
-you add the first one. An existing watcher reads the new configuration
-on its next tick. In the community Kubernetes kit, the `copy-config`
-init container copies the ConfigMap into a private file at pod startup.
+Set `watch: true` on a local Git connection and reload to start polling,
+even if the server started with no watched checkouts. The first poll
+compares the checkout with its mirror and requests sync if the mirror
+is missing or behind. Disabling the last watch stops polling. Work
+already in progress can finish.
+
+In the community Kubernetes kit, the `copy-config` init container
+copies the ConfigMap into a private file at pod startup.
 After changing that ConfigMap, run
 `kubectl -n phebs rollout restart deploy/phebs`. Signalling the old pod
 would reread its startup copy.

@@ -87,7 +87,7 @@ CREATE ROLE phebs_runtime LOGIN PASSWORD '$(cat "$root/password")';
 SQL
 databases=(
   phebs_readback phebs_transfer_cancel phebs_midtransfer phebs_cutover phebs_rollback phebs_partial phebs_transfer
-  phebs_skew phebs_backup phebs_export phebs_restore phebs_interrupted phebs_server_fault phebs_reload phebs_reload_overlap phebs_profiles phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
+  phebs_skew phebs_backup phebs_export phebs_restore phebs_interrupted phebs_server_fault phebs_reload phebs_reload_overlap phebs_first_watch phebs_profiles phebs_boot phebs_contract phebs_owner phebs_other phebs_repos phebs_queue phebs_plan
   phebs_recovery phebs_jobs phebs_history phebs_retry phebs_stale phebs_wake
   phebs_users phebs_local phebs_first phebs_oidc phebs_keys phebs_browser phebs_bearer phebs_credentials phebs_auth_upgrade
   phebs_acl phebs_owner_reads phebs_visibility phebs_typed phebs_typed_nav phebs_typed_exec phebs_typed_interrupted

@@ -23851,3 +23851,18 @@ failed retries followed by success.
   the digest update blocks publication. After owner loss, restart with
   the last accepted file. Test real SIGHUP, stale and rejected files and
   successful backups against both PostgreSQL and supervised SurrealDB.
+
+### PHEBS-112 Dynamic connection discovery and local watchers
+
+- **2026-12-21 — First and last watch.** For file-backed servers start
+  one watcher loop, even with no initial watch. Park without a ticker
+  or snapshot reader until a successful publication. Close one channel
+  per superseded generation so unrelated reader releases and rejected
+  configurations do not wake the loop. Read the latest generation after
+  each notification. A change during a poll cannot be lost.
+- Preserve the polling cadence for active watches and retain a baseline
+  only for a matching connection name and local URL. Compare a newly
+  watched checkout with its mirror on the first poll, including when
+  the name previously identified a different checkout. Keep the existing
+  owner turn around Git and queue work. Revision-only scheduling remains
+  separate under [#220](https://github.com/bmeddeb/phebs/issues/220).
