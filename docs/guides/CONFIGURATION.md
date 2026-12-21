@@ -1086,7 +1086,11 @@ SurrealKV. Existing configurations retain that default. Install the pinned
 `surreal` executable on PATH. Explicit `storage.backend: surrealdb` accepts
 no PostgreSQL settings.
 
-PostgreSQL 18 is experimental. Run one Phebs process per dedicated database
+The unpublished single-node PostgreSQL 18 candidate passed qualification.
+PostgreSQL remains experimental and unsupported for production until a
+release including PHEBS-106 passes fresh qualification and is published.
+
+Run one Phebs process per dedicated co-located database
 and persistent local directory. Git, indexes, manifests, workspaces and the
 installation marker still need local disk. Backend changes require a restart.
 Changing this field on an existing installation cannot transfer its data.

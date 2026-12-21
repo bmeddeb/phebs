@@ -23622,7 +23622,7 @@ failed retries followed by success.
 
 ### PHEBS-97 single-node readiness decision
 
-- **2026-12-20 — Ready for optional single-node PostgreSQL 18.**
+- **2026-12-20 — Single-node PostgreSQL 18 candidate qualified.**
   Qualify one Linux amd64 Phebs process with one dedicated, co-located
   database and persistent local Git mirrors, indexes and artifacts.
   Prefer a private Unix socket. Verified loopback TLS also passed.
@@ -23646,3 +23646,11 @@ failed retries followed by success.
   executable needs newly bound pack records. Check validation expiry
   before distribution. The earliest candidate validation expires
   2027-01-10 UTC.
+- **2026-12-21 — Release scope.** PostgreSQL remains experimental and
+  unsupported for production until the first qualified release is published.
+  Include PHEBS-106 in that release. Its ownership and write changes
+  require fresh integration gates, a rebuilt candidate, new signed pack
+  records bound to that executable and repeat qualification on both
+  storage profiles. [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/)
+  tracks retiring the label and startup warning in the release revision
+  and verifying the exact package before publication.

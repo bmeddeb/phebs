@@ -6326,8 +6326,8 @@ The future fleet decision below must revisit its store choice after this work.
 **2026-12-18 qualification update.** The implementation has reached
 [operator qualification](BACKLOG.md#postgresql-before-fleet-deployment-phebs-7597).
 The integration target is one Linux amd64 Phebs process, PostgreSQL 18
-and persistent local storage. Keep PostgreSQL opt-in and experimental
-pending [the readiness decision](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
+and persistent local storage. At this stage PostgreSQL was opt-in and experimental
+pending the [candidate decision](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
 Prefer a private socket. [Latency measurements](../PLAN.md#phebs-96-postgresql-operating-cost-comparison)
 show that even unchanged work is sensitive to round trips. Remote capacity,
 additional PostgreSQL majors and horizontal scaling remain outside this
@@ -6337,8 +6337,10 @@ decision. Existing installations continue using SurrealDB 3.2.0.
 qualified optional PostgreSQL 18 for one Linux amd64 Phebs process, a
 dedicated co-located database and persistent local storage. SurrealDB
 remains the default. The [signed candidate](../PLAN.md#phebs-97-single-node-readiness-decision)
-is unpublished. Verify the distribution package on both profiles before
-shipping. Remote database placement remains a separate
+is unpublished. PostgreSQL remains experimental until the first release
+including PHEBS-106 passes fresh qualification on both profiles and is
+published. [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/)
+tracks that release. Remote database placement remains a separate
 [PHEBS-106](https://kite.meddeb.me/phebs/browse/PHEBS-106/) investigation.
 P6 remains unscheduled.
 

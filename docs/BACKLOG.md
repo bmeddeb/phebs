@@ -20969,8 +20969,10 @@ and single-service writes and bound each cleanup turn with the
 
 **PHEBS-91–97 · Single-node qualification (2026-12-18).** Later server
 work supersedes the early bootstrap restriction on YAML selection. Leave
-SurrealDB as the default. Keep PostgreSQL experimental during integration.
-Track the evidence and final decision on
+SurrealDB as the default. The single-node candidate qualified, but
+PostgreSQL remains experimental until a release including PHEBS-106
+passes fresh qualification and is published. Track release work in
+[PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/) and candidate evidence in
 [PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
 
 | Acceptance area | Reproduction and evidence |
