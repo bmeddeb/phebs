@@ -23619,3 +23619,38 @@ failed retries followed by success.
   publication and check an unaffected reader during it. Separately pause
   a focused search and stream during execution, then change scope or
   create the marker before allowing results through.
+
+### PHEBS-97 single-node readiness decision
+
+- **2026-12-20 — Single-node PostgreSQL 18 candidate qualified.**
+  Qualify one Linux amd64 Phebs process with one dedicated, co-located
+  database and persistent local Git mirrors, indexes and artifacts.
+  Prefer a private Unix socket. Verified loopback TLS also passed.
+  Keep SurrealDB 3.2.0 as the default. The
+  [cost comparison](#phebs-96-postgresql-operating-cost-comparison)
+  leaves remote placement with
+  [PHEBS-106](https://kite.meddeb.me/phebs/browse/PHEBS-106/).
+  Additional PostgreSQL majors, multiple writers, horizontal scaling and
+  exact PostgreSQL store accounting remain outside this decision.
+- Dave tested merge [678063dc](https://github.com/bmeddeb/phebs/commit/678063dcfd897ffaa455f8da2ac46e007b0b997b)
+  with PostgreSQL 18.7. Both profiles admitted the signed packs in local
+  candidate `v0.3.29-phebs97.1` using built-in trust. Authenticated
+  upgrade, indexing, pinned source, backup, restore and rollback passed.
+  The PostgreSQL runtime ran with only Git on PATH. See the
+  [acceptance matrix](docs/BACKLOG.md#postgresql-before-fleet-deployment-phebs-7597)
+  and [signed package and gate results](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
+- The candidate remains unpublished and still emits the experimental
+  startup warning. The decision covers the tested revision and package.
+  Verify the exact distribution artifact on both profiles before shipping.
+  A changed revision requires fresh integration checks and a rebuilt
+  executable needs newly bound pack records. Check validation expiry
+  before distribution. The earliest candidate validation expires
+  2027-01-10 UTC.
+- **2026-12-21 — Release scope.** PostgreSQL remains experimental and
+  unsupported for production until the first qualified release is published.
+  Include PHEBS-106 in that release. Its ownership and write changes
+  require fresh integration gates, a rebuilt candidate, new signed pack
+  records bound to that executable and repeat qualification on both
+  storage profiles. [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/)
+  tracks retiring the label and startup warning in the release revision
+  and verifying the exact package before publication.

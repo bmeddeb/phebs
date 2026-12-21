@@ -5108,9 +5108,20 @@ scale, migration/decommission conclusion, or release authority.
 
 ### Experimental PostgreSQL server
 
+**PostgreSQL 18 remains experimental and unsupported for production.**
+The [unpublished candidate](../../PLAN.md#phebs-97-single-node-readiness-decision)
+passed qualification for one Linux amd64 Phebs process with a dedicated
+co-located database and persistent local storage. The startup warning
+still applies. The public v0.3.28 package predates this backend.
+
+Production support begins when a release includes the PHEBS-106 changes,
+passes [fresh qualification on both profiles](#check-a-local-build-on-both-backends)
+and is published with that configuration listed in its release notes.
+Track the release checks in [PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/).
+
 Omitting `storage` keeps supervised SurrealDB. An explicit
-`storage.backend: surrealdb` also selects it. Use PostgreSQL 18 only on a
-dedicated experimental installation. There is one writer process. The
+`storage.backend: surrealdb` also selects it. Use a dedicated PostgreSQL 18
+database for testing. There is one writer process. The
 database and local data directory form a pair. Keep the directory for
 indexes, manifests, workspaces and the installation marker across restarts.
 Start with an empty directory. Changing the backend is a restart operation
@@ -5277,6 +5288,9 @@ under representative load. The fixture alone establishes no remote
 latency target or production capacity.
 
 #### Experimental PostgreSQL recovery
+
+The [server qualification limits](#experimental-postgresql-server) also
+apply to backup and restore. Production support awaits a qualified release.
 
 Keep the source running for backup. Use its exact startup configuration,
 runtime role and Phebs binary. Allow one extra database connection. Choose

@@ -20969,8 +20969,10 @@ and single-service writes and bound each cleanup turn with the
 
 **PHEBS-91–97 · Single-node qualification (2026-12-18).** Later server
 work supersedes the early bootstrap restriction on YAML selection. Leave
-SurrealDB as the default. Keep PostgreSQL experimental during integration.
-Track the evidence and final decision on
+SurrealDB as the default. The single-node candidate qualified, but
+PostgreSQL remains experimental until a release including PHEBS-106
+passes fresh qualification and is published. Track release work in
+[PHEBS-108](https://kite.meddeb.me/phebs/browse/PHEBS-108/) and candidate evidence in
 [PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/).
 
 | Acceptance area | Reproduction and evidence |
@@ -20990,6 +20992,15 @@ Record the exact Linux amd64 integration revision with the package receipts,
 real-store suite, `ci-static`, `ci-go`, `ci-race`, documentation and glossary
 results. Hold promotion for outstanding verification, unresolved correctness
 or recovery issues, or changes to the tested integration head.
+
+**2026-12-20 · PHEBS-97 complete.** The [single-node decision](../PLAN.md#phebs-97-single-node-readiness-decision)
+covers the Linux amd64 candidate from `678063dc`. Both built-in trust
+checks and both upgrade and recovery paths passed. All five gates ran on
+that revision, including 99 PostgreSQL integration tests in ten packages.
+[PHEBS-107](https://kite.meddeb.me/phebs/browse/PHEBS-107/) covers
+publication retries over HTTP and MCP on both stores. See
+[PHEBS-97](https://kite.meddeb.me/phebs/browse/PHEBS-97/) for the package
+identity and results. Publication is a separate release step.
 
 ### T48.1a current inventory
 

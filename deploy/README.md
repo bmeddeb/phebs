@@ -185,6 +185,11 @@ root-owned), so this init container copies the config to a private 0600 copy.
 
 ## Experimental PostgreSQL
 
+The unpublished candidate passed qualification for one Linux amd64 Phebs
+process with co-located PostgreSQL 18 and persistent local storage.
+Use this overlay for testing only. Production support awaits a published
+release that includes PHEBS-106 and passes [fresh qualification](../docs/guides/OPERATIONS.md#experimental-postgresql-server).
+
 Use the [PostgreSQL overlay](postgresql/kustomization.yaml) only for a new
 single-node installation. The base kit stays on SurrealDB. The v0.3.28
 image predates this backend. Use a verified PostgreSQL-capable Linux amd64
