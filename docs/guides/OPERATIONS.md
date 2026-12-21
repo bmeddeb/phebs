@@ -5262,7 +5262,10 @@ prefer a private PostgreSQL socket or verify the entire workload on a
 nearby server with certificate verification. Budget the pool plus the
 dedicated owner session. Owner checks and sequential statements add
 round trips even for an idle claim or an unchanged sync. A larger pool
-cannot shorten that serial path. Up to 64 callers already waiting for
+cannot shorten that serial path. Admission can check the pool epoch while
+the dedicated session answers its ping. A write can open its transaction
+during the initial ping. It waits for success before locking the epoch
+and checks ownership again before commit. Up to 64 callers already waiting for
 an ownership check can share a fresh ping. A caller arriving during a
 ping waits for a later one. The server checks ownership at admission and
 again after reading sessions, users, API keys, grants or repository lists.
@@ -5281,6 +5284,8 @@ on a single machine can still change wait times and token expiry.
 
 To compare placements on a disposable Linux host, follow the
 [PHEBS-96 fixture instructions](../../PLAN.md#phebs-96-postgresql-operating-cost-comparison).
+Use the [PHEBS-106 measurements](../../PLAN.md#phebs-106-serial-postgresql-calls)
+to compare authenticated HTTP and MCP searches and generation retries.
 The TLS delay profiles run entirely on loopback. Before accepting a remote
 deployment, repeat the checks on the intended network, including stalls,
 connection loss and restart. Check authenticated search and indexing

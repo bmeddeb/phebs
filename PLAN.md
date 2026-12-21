@@ -23692,3 +23692,59 @@ failed retries followed by success.
   BEGIN and COMMIT pairs. Reaping and reclaiming took three pairs.
   Publication of B took one pair. Stale completion rolled back once.
   Keep timings descriptive and preserve the real-store assertions.
+- **2026-12-21 — Overlap independent work on separate connections.**
+  Submit a fresh PHEBS-98 owner check before probing the pool epoch or
+  opening a write transaction. Admission needs both results. A failed
+  owner check cancels pending pool work. A caller timeout leaves the
+  shared check available to other callers. Wait for success before the
+  shared epoch lock or callback, retain that lock through commit and
+  require a fresh ping after the writes. Keep every post-read check on
+  credentials, grants and repository lists. Never reuse a result across
+  the read it must protect.
+- Claim and settlement now update the schedule and repository token
+  counter in one statement. The second update depends on the schedule's
+  returned repository. Either missing row aborts the transition. Keep
+  the repository lock, fresh candidate recheck, lease proof, retry
+  insertion and publication fences in their original order. The
+  integration test budgets six SQL attempts for claim and seven for
+  release, with two demand pings each. Losing the owner after BEGIN
+  cannot admit a write callback.
+- Run the PHEBS-96 checkpoint in both orders as above. For the separate
+  permission fixture, run `bash scripts/test-postgres.sh --measure-paths MODE`
+  with `socket`, `tls-0`, `tls-5`, `tls-20`, then reverse that order.
+  Use fresh clusters, both index helpers and no concurrent gates. Only
+  runtime traffic uses the verified TLS relay. The four-connection pool
+  serves serial requests. After one warm-up, each pass records 15
+  searches per client and five retries on separate one-chunk schedules.
+  Check the successor's identity and complete its lease outside the timer.
+  For demand pings subtract `periodic_pings` from the checkpoint's
+  `owner_pings`. The new path logs already separate `owner` and `idle`.
+  SQL attempts include transaction commands. Overlapping durations
+  cannot be summed to predict wall time.
+- **Paired measurements on Dave, PostgreSQL 18.7, Linux amd64.**
+  Compare `17d224d7` with `38a46938` using the same three fixture
+  revisions. Values below are median milliseconds before → after.
+  Counts show SQL attempts / demand pings / BEGIN / COMMIT / ROLLBACK
+  per operation. Only retry changed those counts, from nine to eight
+  SQL attempts. Each n is per profile per revision.
+
+  | Operation | n | Counts | Socket | TLS +0 ms | TLS +5 ms | TLS +20 ms |
+  | --- | ---: | --- | ---: | ---: | ---: | ---: |
+  | SELECT 1 | 18 | 1/0/0/0/0 | 0.026 → 0.048 | 0.179 → 0.157 | 10.16 → 10.00 | 29.80 → 29.92 |
+  | Direct warm search | 100 | 2/2/0/0/0 | 0.339 → 0.350 | 0.764 → 0.816 | 39.84 → 40.30 | 122.49 → 122.75 |
+  | HTTP cookie | 30 | 10/8/1/1/0 | 1.151 → 1.009 | 3.903 → 3.760 | 177.54 → 155.32 | 542.69 → 487.27 |
+  | HTTP key | 30 | 6/6/0/0/0 | 0.823 → 0.766 | 2.712 → 2.507 | 117.14 → 111.71 | 358.07 → 328.07 |
+  | MCP key | 30 | 6/6/0/0/0 | 1.161 → 1.131 | 2.995 → 2.815 | 122.04 → 110.76 | 360.00 → 329.69 |
+  | Unchanged sync phase | 2 | 21/9/4/4/0 | 14.43 → 14.73 | 19.85 → 18.97 | 397.72 → 354.50 | 1155.05 → 1037.36 |
+  | Unchanged through verification | 2 | aggregate | 21.45 → 21.84 | 33.00 → 36.33 | 858.80 → 764.04 | 2567.10 → 2267.40 |
+  | Reap and reclaim | 2 | 16/7/3/3/0 | 2.406 → 2.227 | 6.388 → 6.148 | 256.42 → 224.68 | 783.81 → 727.12 |
+  | Generation retry | 10 | 9→8/2/1/1/0 | 0.737 → 0.742 | 2.594 → 2.176 | 108.09 → 88.57 | 332.72 → 277.18 |
+  | Publish B | 2 | 10/2/1/1/0 | 1.533 → 1.335 | 3.950 → 3.751 | 104.98 → 88.58 | 347.30 → 310.79 |
+  | Reject stale completion | 2 | 4/1/1/0/1 | 0.391 → 0.277 | 1.526 → 0.981 | 48.33 → 36.45 | 142.43 → 121.53 |
+
+- Direct search bypasses request admission. Local results are mixed,
+  and two observations per checkpoint phase establish no latency bound.
+  Even after overlap the delayed cookie path took 487 ms and unchanged
+  sync through verification took 2.27 s. Keep the co-located single-node
+  recommendation. Independent hosts, variable latency and network
+  failures still need end-to-end qualification.
