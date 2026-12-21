@@ -23887,3 +23887,17 @@ failed retries followed by success.
   event. Hold a real sync and index across two URL changes and verify
   a single successor, a refused stale clone and the latest claim.
   Independently advance a watched checkout without a second reload.
+
+### PHEBS-113 Connection retirement and orphan handling
+
+- **2026-12-21 — Pending syncs.** Under [#220](https://github.com/bmeddeb/phebs/issues/220),
+  keep changed names through the bounded queue handoff, including removals.
+  Use the latest accepted snapshot on every retry under the reload lock.
+  Cancel only pending connection syncs for absent names. A re-added name
+  gets ordinary coalesced work. Leave worker leases alone. A worker that
+  finds the name absent at snapshot acquisition refuses the job terminally.
+- Exercise cancellation behind an active job, history, claim settlement
+  and re-addition on PostgreSQL and SurrealDB. A sync that already holds
+  the old snapshot may still publish. Reconcile persisted claims and
+  orphaned repositories separately after old readers drain and replacement
+  discovery succeeds. This queue step leaves repository data intact.

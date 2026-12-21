@@ -43,6 +43,9 @@ func TestReloadConnectionSelection(t *testing.T) {
 	reordered[1], reordered[2] = reordered[2], reordered[1]
 	apply(strings.Join(reordered, "\n"))
 	apply("connections: []\n")
+	if !slices.Equal(st.removals, []string{"gh", "git", "gl", "gt"}) {
+		t.Fatalf("cancellation targets: %v", st.removals)
+	}
 	rewriteReloadConfig(t, path, start+"server: {addr: 'localhost:8084'}\n")
 	if _, err := reloadServeConfig(t.Context(), d); err == nil || len(st.syncs) != 0 {
 		t.Fatal("rejected config submitted work")
@@ -65,7 +68,7 @@ func TestReloadConnectionRetryOnlyUnsubmitted(t *testing.T) {
 	}
 	rewriteReloadConfig(t, path, initial)
 	result, err := reloadServeConfig(t.Context(), d)
-	if err != nil || result.syncs != (syncSchedule{1, 2}) || d.snapshots.Current().Generation != 2 {
+	if err != nil || result.syncs != (syncSchedule{submitted: 1, remaining: 2}) || d.snapshots.Current().Generation != 2 {
 		t.Fatalf("partial handoff rolled back the reload: %+v %v", result, err)
 	}
 	st.submit = nil
@@ -73,8 +76,35 @@ func TestReloadConnectionRetryOnlyUnsubmitted(t *testing.T) {
 	updated := strings.Replace(strings.Split(initial, "  - {name: c")[0], "users: [team]", "users: [other]", 1)
 	rewriteReloadConfig(t, path, updated)
 	result, err = reloadServeConfig(t.Context(), d)
-	if err != nil || result.syncs != (syncSchedule{1, 0}) || !slices.Equal(st.syncs, []string{"a", "b", "c", "a"}) {
+	if err != nil || result.syncs != (syncSchedule{submitted: 1}) || !slices.Equal(st.syncs, []string{"a", "b", "c", "a"}) {
 		t.Fatalf("retry targets %v: %+v %v", st.syncs, result, err)
+	}
+}
+
+func TestReloadConnectionRemovalRetry(t *testing.T) {
+	d, path := newReloadDeps(t, reloadOrgConnection)
+	st := reloadStoreOf(d)
+	ctx := t.Context()
+	rewriteReloadConfig(t, path, "connections: []\nserver: {addr: 'localhost:8084'}\n")
+	if _, err := reloadServeConfig(ctx, d); err == nil || len(st.removals) != 0 {
+		t.Fatal("rejected removal canceled pending work")
+	}
+
+	st.removeErr = errors.New("private queue detail")
+	rewriteReloadConfig(t, path, "connections: []\n")
+	result, err := reloadServeConfig(ctx, d)
+	if err != nil || result.syncs != (syncSchedule{remaining: 1}) {
+		t.Fatalf("removal retry: %+v %v", result, err)
+	}
+	if got := retryConnectionSync(ctx, d); got != (syncSchedule{remaining: 1}) || !slices.Equal(st.removals, []string{"org", "org"}) {
+		t.Fatalf("missed retry: %+v %v", got, st.removals)
+	}
+
+	// The old cancellation must turn into a submission before the next retry.
+	rewriteReloadConfig(t, path, reloadOrgConnection)
+	result, err = reloadServeConfig(ctx, d)
+	if err != nil || result.syncs != (syncSchedule{submitted: 1}) || !slices.Equal(st.syncs, []string{"org"}) || len(st.removals) != 2 {
+		t.Fatalf("name reuse: %+v %v", result, err)
 	}
 }
 
@@ -83,7 +113,7 @@ func TestReloadConnectionRetryTimer(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		st := &reloadStore{}
-		d := &serveDeps{st: st, snapshots: config.NewSnapshots(&config.Config{})}
+		d := &serveDeps{st: st, snapshots: config.NewSnapshots(&config.Config{Connections: []config.Connection{{Name: "first"}, {Name: "second"}}})}
 		// The loop owns the queue. Record attempts on that goroutine and
 		// inspect them only after it exits, including with a virtual clock.
 		var attempts []time.Time
@@ -102,7 +132,7 @@ func TestReloadConnectionRetryTimer(t *testing.T) {
 			defer close(done)
 			reloadLoop(ctx, d, signals, func(ctx context.Context, d *serveDeps) (reloadResult, error) {
 				d.connectionSync = connectionSyncQueue{"first", "second"}
-				return reloadResult{Generation: 2, Drain: "complete", syncs: d.connectionSync.submit(ctx, st)}, nil
+				return reloadResult{Generation: 2, Drain: "complete", syncs: d.connectionSync.submit(ctx, st, d.snapshots.Current().Config)}, nil
 			})
 		}()
 		time.Sleep(syncSubmitTimeout + 2*syncRetryInterval)
@@ -127,7 +157,7 @@ func TestReloadConnectionAfterIncompleteDrain(t *testing.T) {
 	defer release()
 	rewriteReloadConfig(t, path, reloadOrgConnection)
 	result, err := reloadServeConfig(t.Context(), d)
-	if err != nil || result.Drain != "incomplete" || result.syncs != (syncSchedule{1, 0}) {
+	if err != nil || result.Drain != "incomplete" || result.syncs != (syncSchedule{submitted: 1}) {
 		t.Fatalf("lost sync after timeout: %+v %v", result, err)
 	}
 	release()

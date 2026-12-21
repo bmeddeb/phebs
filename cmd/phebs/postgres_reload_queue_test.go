@@ -122,7 +122,7 @@ func checkReloadQueue(t *testing.T, backend string) {
 	serveReloadDrainTimeout = 25 * time.Millisecond
 	defer func() { serveReloadDrainTimeout = prior }()
 	for _, url := range []string{intermediate, final} {
-		if r := reload(url); r.Drain != "incomplete" || r.syncs != (syncSchedule{1, 0}) {
+		if r := reload(url); r.Drain != "incomplete" || r.syncs != (syncSchedule{submitted: 1}) {
 			t.Fatalf("lost successor during active work: %+v", r)
 		}
 	}
@@ -161,4 +161,37 @@ func checkReloadQueue(t *testing.T, backend string) {
 	if _, err := d.st.GetRepo(ctx, skipped); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("intermediate checkout persisted: %v", err)
 	}
+
+	// Retiring the final connection must cancel its pending successor only.
+	requireACL(t, store.EnqueuePending(ctx, d.st, store.JobSync, "source", false))
+	claimed := claim(store.JobSync)
+	requireACL(t, store.EnqueuePending(ctx, d.st, store.JobSync, "source", false))
+	cfg.Connections = []config.Connection{}
+	raw, err := yaml.Marshal(cfg)
+	requireACL(t, err)
+	rewriteReloadConfig(t, path, string(raw))
+	removed, err := reloadServeConfig(ctx, d)
+	requireACL(t, err)
+	if removed.syncs != (syncSchedule{canceled: 1}) {
+		t.Fatalf("retirement: %+v", removed.syncs)
+	}
+	page, err := d.st.ListJobsPage(ctx, store.JobPageQuery{Kind: store.JobSync, Status: store.StatusCanceled, Limit: 16})
+	requireACL(t, err)
+	if len(page.Jobs) != 1 || page.Jobs[0].Target != "source" || page.Jobs[0].Error != "connection removed" {
+		t.Fatalf("cancellation history: %+v", page)
+	}
+	if _, err := d.st.ClaimJob(ctx, store.JobSync, "unexpected"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("obsolete successor: %v", err)
+	}
+	err = syncJob(ctx, claimed)
+	if !store.IsTerminal(err) {
+		t.Fatalf("retired sync would retry: %v", err)
+	}
+	requireACL(t, d.st.SetJobStatus(ctx, claimed, store.StatusFailed, err.Error()))
+	if r := reload(final); r.syncs != (syncSchedule{submitted: 1}) {
+		t.Fatalf("name reuse: %+v", r.syncs)
+	}
+	readded := claim(store.JobSync)
+	requireACL(t, syncJob(ctx, readded))
+	finish(readded)
 }

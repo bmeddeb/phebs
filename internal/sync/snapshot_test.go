@@ -82,7 +82,7 @@ func TestSyncHandlerKeepsOneSnapshotAcrossPublish(t *testing.T) {
 func TestSyncHandlerAcquiresExactlyOnceForAnUnknownTarget(t *testing.T) {
 	source := &countingSource{holder: config.NewSnapshots(&config.Config{})}
 	err := Handler(source, nil)(context.Background(), store.Job{Target: "ghost"})
-	if err == nil || !strings.Contains(err.Error(), "no longer in config") {
+	if !store.IsTerminal(err) || !strings.Contains(err.Error(), "no longer in config") {
 		t.Fatalf("Handler() = %v, want the unknown-connection refusal", err)
 	}
 	if got := source.acquired.Load(); got != 1 {

@@ -133,8 +133,8 @@ func (s *Store) CancelPendingJobs(ctx context.Context, kind store.JobKind, targe
 	n := 0
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		now := queueNow(ctx)
-		tag, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled',error='repository deleting',
-   finished_at=$3,not_before=NULL WHERE kind=$1 AND target=$2 AND status='pending'`, kind, target, instant(&now))
+		tag, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled',error=$4,
+   finished_at=$3,not_before=NULL WHERE kind=$1 AND target=$2 AND status='pending'`, kind, target, instant(&now), store.PendingCancellationReason(kind))
 		if err != nil {
 			return failure(ctx, errJob)
 		}

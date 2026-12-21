@@ -1857,12 +1857,13 @@ attempt. Look for these outcomes in the log.
 within 30 seconds. A timeout leaves the new generation active and logs
 `incomplete`. To roll back, restore the previous file and signal again.
 
-When sync work is submitted or waiting for retry, look for
-`config connection sync submitted=N pending_retry=M`. Submissions include
-requests coalesced into an existing pending job. Phebs spends up to three
-seconds per batch, then retries outstanding names after five seconds or
-on the next accepted reload. Removing a connection drops its outstanding
-submission. A restart syncs all configured connections.
+Look for `config connection sync submitted=N pending_retry=M canceled=C`.
+Submissions include requests coalesced into an existing pending job.
+The canceled count covers pending sync jobs for removed connections.
+Phebs spends up to three seconds per batch, then retries outstanding
+names after five seconds or on the next accepted reload. If you re-add a
+name before a retry, Phebs requests a sync using its current configuration.
+A restart syncs all configured connections.
 
 Signed push webhooks still request a fetch for one known repository.
 Membership events and periodic resync use the current remote connections.
@@ -1886,10 +1887,15 @@ health and retry the reload after resolving the sync failure.
 
 When a Git connection name is reused with a different URL, a fetch
 against an old stored target is refused. Check that discovery succeeds
-before relying on the new claims. Removing a connection does not by
-itself cancel durable jobs or retire its repositories. An index build
-whose selectors changed during the build is deferred for retry. Reload
-alone does not schedule a full reconciliation of existing indexes.
+before relying on the new claims. Removing a connection cancels pending
+syncs for that name with the reason `connection removed`. A worker that
+already acquired the old configuration can finish. A claimed sync that
+finds the name absent fails without retrying. Removal alone leaves stored
+repository claims, checkouts and indexes in place.
+
+An index build whose selectors changed during the build is deferred for
+retry. Reload alone does not schedule a full reconciliation of existing
+indexes.
 
 ### Backup & restore
 

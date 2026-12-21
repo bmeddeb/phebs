@@ -57,6 +57,15 @@ const (
 	JobCallerLeaf JobKind = "caller_leaf_job"
 )
 
+// PendingCancellationReason distinguishes a retired connection from a
+// repository deletion in durable job history on both backends.
+func PendingCancellationReason(kind JobKind) string {
+	if kind == JobSync {
+		return "connection removed"
+	}
+	return "repository deleting"
+}
+
 type JobStatus string
 
 const (

@@ -22,11 +22,13 @@ import (
 // any other store call fail the test.
 type reloadStore struct {
 	serveStore
-	mu      sync.Mutex
-	digests []string
-	syncs   []string
-	submit  func(context.Context, string) error
-	err     error
+	mu        sync.Mutex
+	digests   []string
+	syncs     []string
+	removals  []string
+	removeErr error
+	submit    func(context.Context, string) error
+	err       error
 }
 
 func (*reloadStore) Probe(context.Context) error { return nil }
@@ -42,6 +44,16 @@ func (s *reloadStore) EnqueuePending(ctx context.Context, kind store.JobKind, ta
 		return nil, s.submit(ctx, target)
 	}
 	return &store.Job{Kind: kind, Target: target}, nil
+}
+
+func (s *reloadStore) CancelPendingJobs(_ context.Context, kind store.JobKind, target string) (int, error) {
+	if kind != store.JobSync {
+		panic("expected connection sync cancellation")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removals = append(s.removals, target)
+	return 0, s.removeErr
 }
 
 func (s *reloadStore) UpdateLocalConfigDigest(configSHA256 string) error {

@@ -4449,7 +4449,7 @@ func btoi(value bool) int {
 }
 
 func (s *Surreal) CancelPendingJobs(ctx context.Context, kind JobKind, target string) (int, error) {
-	vars := map[string]any{"table": string(kind), "target": target, "limit": restoreClearRows + 1}
+	vars := map[string]any{"table": string(kind), "target": target, "limit": restoreClearRows + 1, "reason": PendingCancellationReason(kind)}
 	selected, err := storeQuery[[]models.RecordID](ctx, s.accounting, s.db, cancelPendingJobSelection, vars, storeRead())
 	if err != nil {
 		return 0, err
@@ -4475,7 +4475,7 @@ func (s *Surreal) CancelPendingJobs(ctx context.Context, kind JobKind, target st
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	statement := `UPDATE type::table($table) SET status = 'canceled', error = 'repository deleting',
+	statement := `UPDATE type::table($table) SET status = 'canceled', error = $reason,
 		 finished_at = time::now(), not_before = NONE, pending_key = NONE
 		 WHERE target = $target AND status = 'pending' RETURN AFTER`
 	recipe := storeUnsupported()
@@ -4503,7 +4503,7 @@ LET $actual = ` + cancelPendingJobSelection + `;
 IF $actual != $ids OR array::len(array::distinct($ids)) != array::len($ids) {
     THROW 'phebs-conflict: pending cancellation census changed';
 };
-UPDATE $ids SET status = 'canceled', error = 'repository deleting',
+UPDATE $ids SET status = 'canceled', error = $reason,
     finished_at = time::now(), not_before = NONE, pending_key = NONE
     WHERE target = $target AND status = 'pending' RETURN AFTER;
 COMMIT;`

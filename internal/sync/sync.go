@@ -484,7 +484,8 @@ func HandlerWithLifecycles(
 			}
 		}
 		if conn == nil {
-			return fmt.Errorf("connection %q no longer in config", job.Target)
+			// Removal can race with a claim. A later addition submits fresh work.
+			return store.WithTerminal(fmt.Errorf("connection %q no longer in config", job.Target))
 		}
 		names, syncErr := SyncConnection(ctx, st, cfg.Server.DataDir, *conn, ACLStore(cfg, st))
 		// Preserve partial progress: one persistently broken repository must
