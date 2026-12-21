@@ -82,8 +82,12 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 	}
 }
 
-// Local SurrealDB publishes a descriptor. PostgreSQL binds its backup
-// identity to the running owner session and still requires a restart.
+// Local SurrealDB publishes a descriptor. PostgreSQL updates the session
+// holding the installation lock instead.
+type serverDigestPublisher interface {
+	UpdateServerConfigDigest(context.Context, string) error
+}
+
 type localDigestPublisher interface {
 	UpdateLocalConfigDigest(string) error
 }
@@ -98,8 +102,9 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	if d.semanticLaunch != nil || d.flags.configPath == "" {
 		return result, errServeConfigNotFileBacked
 	}
-	publisher, ok := d.st.(localDigestPublisher)
-	if !ok {
+	local, hasLocal := d.st.(localDigestPublisher)
+	server, hasServer := d.st.(serverDigestPublisher)
+	if !hasLocal && !hasServer {
 		return result, errors.New("configuration changes on this backend require a restart")
 	}
 	reload := d.snapshots.BeginReload()
@@ -118,7 +123,7 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 		return result, fmt.Errorf("restart-bound sections changed: %s", strings.Join(changes.Restart, ", "))
 	}
 	// Share the mutation side with index work. An exclusive backup either
-	// finishes first or revalidates the new descriptor. Release before drain.
+	// finishes first or revalidates the new identity. Release before drain.
 	release, err := focusedindex.AcquireMutationLock(ctx, filepath.Join(active.Server.DataDir, "index"))
 	if err != nil {
 		return result, errors.New("cannot acquire backup exclusion")
@@ -127,7 +132,14 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := publisher.UpdateLocalConfigDigest(recovery.ConfigDigest(raw))
+		digest := recovery.ConfigDigest(raw)
+		if hasServer {
+			if err := server.UpdateServerConfigDigest(ctx, digest); err != nil {
+				return errors.New("cannot publish backup identity")
+			}
+			return nil
+		}
+		err := local.UpdateLocalConfigDigest(digest)
 		if errors.Is(err, store.ErrRuntimeDurability) {
 			result.DigestErr = err
 			return nil

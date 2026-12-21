@@ -1801,9 +1801,9 @@ The source-definition guard is not a database-row or memory limit.
 
 ### Reloading configuration
 
-With supervised SurrealDB, a `serve` process started with `-config` can
-reload `connections` and `revisions` on `SIGHUP`. Other sections and
-PostgreSQL require a restart. Instances started from defaults and
+With PostgreSQL or supervised SurrealDB, a `serve` process started with
+`-config` can reload `connections` and `revisions` on `SIGHUP`. Changes to
+any other section require a restart. Instances started from defaults and
 exact-mode semantic launches ignore reloads. The `backup` and `restore`
 commands do not handle reloads.
 
@@ -1842,8 +1842,14 @@ within 30 seconds. A timeout leaves the new generation active and logs
 The online backup digest covers the exact file bytes, including comments.
 A running backup delays activation. A waiting backup rechecks the
 server identity and digest after acquiring its lock. If the server
-or file changed, retry with the active configuration. A descriptor
-write failure before rename leaves the previous configuration active.
+or file changed, retry with the active configuration.
+
+PostgreSQL records the digest on the session holding the installation
+lock. If the server cannot confirm the update, it stops serving. Check
+database connectivity and restart with a known good configuration.
+
+With supervised SurrealDB, a descriptor write failure before rename
+leaves the previous configuration active.
 A directory sync warning after rename means the new configuration is
 live and the renamed descriptor may be lost on a crash. Check storage
 health and retry the reload after resolving the sync failure.
@@ -5307,8 +5313,9 @@ indexing under representative load.
 The [server qualification limits](#single-node-postgresql-server) also
 apply to backup and restore.
 
-Keep the source running for backup. Use its exact startup configuration,
-runtime role and Phebs binary. Allow one extra database connection. Choose
+Keep the source running for backup. Use its runtime role, Phebs binary
+and exact active configuration file, including comments. After a reload,
+use the last accepted file. Allow one extra database connection. Choose
 a new directory outside the installation on a private filesystem.
 
 ```sh

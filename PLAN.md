@@ -23826,3 +23826,19 @@ failed retries followed by success.
   under the existing 1,024-file and 64 MiB limits. The same single pass
   also runs on restart. No additional request, sync, retry, publication
   or steady-state work, locks, caches or helper processes.
+
+### PHEBS-111 PostgreSQL configuration reload
+
+- **2026-12-21 — Live backup identity.** Extend the PHEBS-103 reload
+  path to file-backed PostgreSQL servers under [#220](https://github.com/bmeddeb/phebs/issues/220).
+  Only `connections` and `revisions` can change. Scheduling reconciliation
+  of existing indexes remains separate. Keep the same strict validation,
+  backup exclusion, snapshot publication and bounded reader drain.
+- The dedicated owner serializes one parameterized `set_config` call
+  with its pings per accepted reload. It checks the returned application
+  name against the value derived from the exact file bytes. The caller
+  can cancel while waiting to hand off the update. Once accepted, wait
+  for the owner's two-second operation to finish before releasing backup
+  exclusion. Publish the prepared snapshot on success. On an uncertain
+  result, retire the owner session and stop serving. No new pool session,
+  durable marker, schema change or extra query on ordinary requests.
