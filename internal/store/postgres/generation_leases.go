@@ -102,7 +102,7 @@ func (s *Store) ClaimGenerationChunk(ctx context.Context, class store.Generation
 // by primary key, then uses its RETURNING row to update the matching token
 // counter. A missing row on either side must roll back the whole transition.
 func changeRunning(ctx context.Context, tx pgx.Tx, statement string, args ...any) error {
-	tag, err := tx.Exec(ctx, statement, args...)
+	tag, err := tx.Exec(commandOnly(ctx), statement, args...)
 	if err != nil || tag.RowsAffected() != 1 {
 		return failure(ctx, errGeneration)
 	}

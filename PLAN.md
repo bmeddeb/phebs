@@ -23748,3 +23748,34 @@ failed retries followed by success.
   sync through verification took 2.27 s. Keep the co-located single-node
   recommendation. Independent hosts, variable latency and network
   failures still need end-to-end qualification.
+
+#### Remaining serial calls
+
+- **2026-12-21 — Session refresh.** Phebs sets a 30-minute idle
+  timeout. On a loaded session, scs v2.9.0 marks the session modified
+  and saves it as the response is written. Even an unchanged cookie
+  search pays for BEGIN, the epoch read, the session upsert, COMMIT
+  and two owner pings. That accounts for the count difference from
+  the warm named-key path. At +20 ms the median gap was 159.20 ms.
+  The two paths also authenticate differently, so the gap is not an
+  isolated measurement of the write. A less frequent renewal could
+  avoid that transaction on some requests, but skipping a save can
+  expire an active session early. Preserve sliding and absolute expiry,
+  immediate changes, logout and revocation across restarts before
+  adopting any renewal threshold.
+- **Post-read owner checks.** Named-key HTTP and MCP each used six
+  demand pings including admission and search. Owner loss is permanent,
+  so one fresh ping after a group of reads could cover the group if
+  no result is used or exposed first. Today's handlers already use
+  the session to choose a user, or validate the key and potentially
+  touch its last-use time before loading the user. Legacy keys can
+  return a principal without that user read. User flags affect access
+  before grant and repository reads. Keep the separate checks. A future
+  combined key and user lookup could return both under one post-read
+  check if it preserves fallback, disabled-user and revocation behavior
+  and defers every side effect until validation.
+- **Writes and publication.** Keep each fresh lease recheck after
+  acquiring the relevant lock, and keep the final owner ping after
+  writes. Neither an earlier snapshot nor the admission ping can
+  establish those facts. Count only the command tag from generation
+  counter updates, regardless of the spelling of their internal CTEs.

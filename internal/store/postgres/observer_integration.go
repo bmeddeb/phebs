@@ -27,6 +27,13 @@ func IntegrationTransactions() (uint64, uint64, uint64) {
 	return begins.Load(), commits.Load(), rollbacks.Load()
 }
 
+type commandOnlyKey struct{}
+
+// Exec consumes only a command tag, even if a CTE uses RETURNING internally.
+func commandOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, commandOnlyKey{}, true)
+}
+
 type returnsRows struct{}
 type queryStart struct{}
 type observeBegin struct{}
@@ -56,9 +63,7 @@ func (counter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 		}
 	}
 	ctx = context.WithValue(ctx, queryStart{}, time.Now())
-	// These Exec statements pass RETURNING rows between the two updates
-	// inside PostgreSQL. The outer UPDATE sends only its command tag.
-	returning := data.SQL != claimProgress && data.SQL != updateProgress && strings.Contains(data.SQL, "RETURNING")
+	returning := ctx.Value(commandOnlyKey{}) != true && strings.Contains(data.SQL, "RETURNING")
 	return context.WithValue(ctx, returnsRows{}, returning)
 }
 func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
