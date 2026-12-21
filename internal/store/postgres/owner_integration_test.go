@@ -145,6 +145,7 @@ func TestPostgresOwnerProcess(t *testing.T) {
 	if db.owner.epoch != 2 {
 		t.Fatalf("epoch after crash = %d", db.owner.epoch)
 	}
+	t.Run("loss during BEGIN", func(t *testing.T) { testBeginLoss(t, db) })
 	if _, err := os.Stat(filepath.Join(dir, ".surreal-runtime.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unexpected local child")
 	}
@@ -291,4 +292,44 @@ func testTakeover(t *testing.T, s config.Storage, dir string) {
 func publishCurrent(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, "INSERT INTO phebs.publication VALUES ('current')")
 	return err
+}
+
+// Withhold the initial acknowledgment on a real worker connection.
+// Losing the owner after BEGIN must never admit the write callback.
+func testBeginLoss(t *testing.T, live *Store) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	owner, lose := context.WithCancel(ctx)
+	defer lose()
+	db := &Store{pool: live.pool, owner: &ownership{
+		id: live.owner.id, epoch: live.owner.epoch, ctx: owner, cancel: lose, checks: make(chan chan struct{}),
+	}}
+	started := make(chan struct{})
+	called := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- db.write(context.WithValue(ctx, observeBegin{}, started), func(context.Context, pgx.Tx) error {
+			close(called)
+			return nil
+		})
+	}()
+	select {
+	case <-db.owner.checks:
+	case <-ctx.Done():
+		t.Fatal("missing owner check")
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("BEGIN waited for the initial acknowledgment")
+	}
+	lose()
+	if err := <-done; !errors.Is(err, ErrOwnerLost) {
+		t.Fatalf("write after owner loss: %v", err)
+	}
+	select {
+	case <-called:
+		t.Fatal("callback ran without an owner acknowledgment")
+	default:
+	}
 }

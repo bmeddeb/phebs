@@ -29,6 +29,7 @@ func IntegrationTransactions() (uint64, uint64, uint64) {
 
 type returnsRows struct{}
 type queryStart struct{}
+type observeBegin struct{}
 
 var queryTime, pingTime atomic.Int64
 
@@ -67,6 +68,9 @@ func (counter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQue
 	switch data.CommandTag.String() {
 	case "BEGIN":
 		begins.Add(1)
+		if started, ok := ctx.Value(observeBegin{}).(chan struct{}); ok {
+			close(started)
+		}
 	case "COMMIT":
 		commits.Add(1)
 	case "ROLLBACK":

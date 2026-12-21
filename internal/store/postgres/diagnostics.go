@@ -14,21 +14,28 @@ func (s *Store) Probe(ctx context.Context) error {
 }
 
 func (s *Store) probeOwnership(ctx context.Context, q querier) error {
-	if err := s.Ready(ctx); err != nil {
+	ack, err := s.startOwnerCheck(ctx)
+	if err != nil {
 		return err
 	}
+	// A slow pool must not hide owner loss while the ping is pending.
+	probe, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.owner.ctx, cancel)
+	defer stop()
 	var current bool
-	if err := q.QueryRow(ctx, "SELECT identity::text=$1 AND epoch=$2 FROM phebs.installation WHERE singleton", s.owner.id, s.owner.epoch).Scan(&current); err != nil {
-		return failure(ctx, errConnection)
-	}
-	if !current {
+	scanErr := q.QueryRow(probe, "SELECT identity::text=$1 AND epoch=$2 FROM phebs.installation WHERE singleton", s.owner.id, s.owner.epoch).Scan(&current)
+	if scanErr == nil && !current {
 		s.owner.cancel()
 		return ErrOwnerLost
 	}
-	if s.owner.ctx.Err() != nil {
-		return ErrOwnerLost
+	if err := s.awaitOwnerCheck(ctx, ack); err != nil {
+		return err
 	}
-	return ctx.Err()
+	if scanErr != nil {
+		return failure(ctx, errConnection)
+	}
+	return nil
 }
 
 // Admit checks the worker pool and owner before dispatch. Requests must

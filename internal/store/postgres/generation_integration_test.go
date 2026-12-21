@@ -113,9 +113,17 @@ func TestPostgresGenerationRecovery(t *testing.T) {
 	reopen()
 	check(db.CompleteGenerationChunk(ctx, *c))
 	progress(1, 0, 1, 2)
+	// One counter statement per transition, with the lease checks and
+	// transaction boundaries still present. Idle pings are independent.
+	q0, p0, _ := IntegrationChecks()
 	next, err := db.ClaimGenerationChunk(ctx, cpu, "worker")
 	check(err)
+	q1, p1, _ := IntegrationChecks()
 	check(db.ReleaseGenerationChunk(ctx, *next, "restart"))
+	q2, p2, _ := IntegrationChecks()
+	if q1-q0 != 6 || q2-q1 != 7 || p1-p0 != 2 || p2-p1 != 2 {
+		t.Fatalf("claim and release SQL/pings = %d/%d and %d/%d", q1-q0, p1-p0, q2-q1, p2-p1)
+	}
 	replacement, err := db.ClaimGenerationChunk(ctx, cpu, "worker")
 	check(err)
 	check(db.CompleteGenerationChunk(ctx, *replacement))
