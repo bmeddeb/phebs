@@ -33,13 +33,41 @@ type combinedReadinessSample struct {
 	IndexedReady, SearchReady, EvidenceReady, CatalogReady bool
 }
 
+// Only the opt-in v3 modes retain probe timings. Never store response text.
+type combinedSearchProbe struct {
+	StartSeconds    float64 `json:"start_seconds"`
+	DurationSeconds float64 `json:"duration_seconds"`
+	HTTPStatus      int     `json:"http_status"`
+	Outcome         string  `json:"outcome"`
+}
+
+type combinedSearchTrace struct {
+	IndexDoneSeconds float64               `json:"index_done_seconds,omitempty"`
+	IndexedSeconds   float64               `json:"indexed_status_seconds"`
+	ControlsSeconds  float64               `json:"matching_controls_seconds,omitempty"`
+	Probes           []combinedSearchProbe `json:"probes"`
+	Omitted          int                   `json:"omitted"`
+}
+
+func (trace *combinedSearchTrace) record(p combinedSearchProbe) {
+	const limit = 32
+	if len(trace.Probes) < limit {
+		trace.Probes = append(trace.Probes, p)
+		return
+	}
+	// Retain the first attempts plus the latest (including eventual success).
+	trace.Probes[limit-1] = p
+	trace.Omitted++
+}
+
 type combinedReadiness struct {
-	SearchSeconds         *float64 `json:"search_ready_seconds"`
-	EvidenceSeconds       *float64 `json:"evidence_settled_seconds"`
-	CatalogSeconds        *float64 `json:"catalog_ready_seconds"`
-	ExtractionGeneration  string   `json:"extraction_generation"`
-	ObservationGeneration string   `json:"observation_generation"`
-	SourceGeneration      string   `json:"source_generation"`
+	SearchTrace           *combinedSearchTrace `json:"search_trace,omitempty"`
+	SearchSeconds         *float64             `json:"search_ready_seconds"`
+	EvidenceSeconds       *float64             `json:"evidence_settled_seconds"`
+	CatalogSeconds        *float64             `json:"catalog_ready_seconds"`
+	ExtractionGeneration  string               `json:"extraction_generation"`
+	ObservationGeneration string               `json:"observation_generation"`
+	SourceGeneration      string               `json:"source_generation"`
 	start                 time.Time
 	commit, version       string
 }
@@ -108,6 +136,7 @@ type combinedTimingTrace struct {
 	open, deferred                             map[string]combinedTimingHandle
 	partitions                                 map[string]extractionpublication.PartitionTimingReport
 	generation, repository                     string
+	indexDone                                  time.Time
 	indexMS                                    int64
 	jobs, events                               int
 	sourceMS, executorMS, resultMS, assemblyMS int64
@@ -175,6 +204,9 @@ func combinedAnalyzeTiming(reader io.Reader, ready combinedReadiness, repository
 	}
 	result.ObservedWaitSeconds = max(0, combinedSpanSeconds(all)-result.BusySeconds)
 	result.UnattributedSeconds = max(0, result.ElapsedSeconds-result.BusySeconds-result.ObservedWaitSeconds)
+	if ready.SearchTrace != nil && !trace.indexDone.IsZero() {
+		ready.SearchTrace.IndexDoneSeconds = trace.indexDone.Sub(ready.start).Seconds()
+	}
 	result.IndexHandleSeconds = float64(trace.indexMS) / 1000
 	result.PartitionAttempts = trace.partitionAttempts
 	result.SourceAcquireSeconds, result.ExecutorSeconds = float64(trace.sourceMS)/1000, float64(trace.executorMS)/1000
@@ -319,6 +351,7 @@ func (trace *combinedTimingTrace) job(at time.Time, raw []byte) error {
 		start, end := maxTime(at.Add(-time.Duration(report.HandleMS)*time.Millisecond), trace.start), minTime(at, trace.end)
 		if end.After(start) {
 			trace.indexMS += end.Sub(start).Milliseconds()
+			trace.indexDone = at
 		}
 	}
 	return nil
