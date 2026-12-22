@@ -5,8 +5,10 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,5 +205,133 @@ func checkConnectionRetirement(t *testing.T, backend string) {
 	requireACL(t, err)
 	if len(allowed) != 0 {
 		t.Fatal("orphan grant survived")
+	}
+	checkOrphanPass(t, d, path, cfg)
+}
+
+// Force a stable order on both stores and fail only the first ownership
+// read. The raw store error must not cross the process log boundary.
+type orphanFailureStore struct {
+	serveStore
+	blocked  string
+	attempts int
+}
+
+// The digest publisher is an optional capability outside serveStore.
+func (s *orphanFailureStore) UpdateServerConfigDigest(ctx context.Context, digest string) error {
+	if server, ok := s.serveStore.(serverDigestPublisher); ok {
+		return server.UpdateServerConfigDigest(ctx, digest)
+	}
+	return s.serveStore.(localDigestPublisher).UpdateLocalConfigDigest(digest)
+}
+
+func (s *orphanFailureStore) RepoStatuses(ctx context.Context) ([]store.RepoStatus, error) {
+	rows, err := s.serveStore.RepoStatuses(ctx)
+	slices.SortFunc(rows, func(a, b store.RepoStatus) int { return strings.Compare(a.Name, b.Name) })
+	return rows, err
+}
+func (s *orphanFailureStore) GetRepoConnections(ctx context.Context, name string) ([]string, error) {
+	if name == s.blocked {
+		s.attempts++
+		return nil, errors.New("private ownership detail")
+	}
+	return s.serveStore.GetRepoConnections(ctx, name)
+}
+
+// The completion diagnostic is outside both the index and reload locks.
+// Pause exactly there to publish a rollback before the next row.
+type orphanProgress struct {
+	match   string
+	deleted chan struct{}
+	resume  <-chan struct{}
+}
+
+func (p orphanProgress) Write(raw []byte) (int, error) {
+	if strings.Contains(string(raw), p.match) {
+		close(p.deleted)
+		<-p.resume
+	}
+	return len(raw), nil
+}
+
+func checkOrphanPass(t *testing.T, d *serveDeps, path string, cfg config.Config) {
+	ctx := t.Context()
+	const first = "example.com/team/first"
+	const second = "example.com/team/second"
+	put := func(name string) {
+		t.Helper()
+		requireACL(t, d.st.UpsertRepo(ctx, store.Repo{Name: name, CloneURL: "https://" + name + ".git", DefaultBranch: "main"}))
+	}
+	put(first)
+	put(second)
+	st := &orphanFailureStore{serveStore: d.st, blocked: first}
+	d.st = st
+	logs := &lockedBuffer{}
+	previous := log.Writer()
+	log.SetOutput(logs)
+	defer log.SetOutput(previous)
+	requireACL(t, d.retireConnections(ctx))
+	if _, err := st.GetRepo(ctx, second); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("later orphan survived: %v", err)
+	}
+	if row, err := st.GetRepo(ctx, first); err != nil || row.Deleting {
+		t.Fatalf("failed orphan was hidden: %v", err)
+	}
+	if got := logs.String(); !strings.Contains(got, "repo=\""+first+"\" reason=read_ownership") || strings.Contains(got, "private ownership detail") {
+		t.Fatalf("unsafe or uninformative diagnostic: %s", got)
+	}
+	retry := d.retirement.failures[first]
+	if retry.delay != syncRetryInterval {
+		t.Fatalf("first delay %v", retry.delay)
+	}
+	// A sync wake cannot bypass the deadline. Expire it without sleeping.
+	requireACL(t, d.retireConnections(ctx))
+	if st.attempts != 1 {
+		t.Fatalf("early retry: %d attempts", st.attempts)
+	}
+	retry.after = time.Time{}
+	d.retirement.failures[first] = retry
+	requireACL(t, d.retireConnections(ctx))
+	if st.attempts != 2 || d.retirement.failures[first].delay != 2*syncRetryInterval {
+		t.Fatalf("missing backoff: %v", d.retirement.failures)
+	}
+	st.blocked = ""
+	d.retirement.failures[first] = orphanRetry{}
+	put(second)
+
+	// Restoring the second connection must stop the old pass, even though
+	// this generation has no claim for it yet.
+	cfg.Connections = []config.Connection{{Name: "restored", Type: "git", URL: "https://" + second + ".git"}}
+	raw, err := yaml.Marshal(cfg)
+	requireACL(t, err)
+	rewriteReloadConfig(t, path, string(raw))
+	resume, release := context.WithCancel(ctx)
+	defer release()
+	progress := orphanProgress{match: "deleted repo=\"" + first + "\"", deleted: make(chan struct{}), resume: resume.Done()}
+	log.SetOutput(progress)
+	done := make(chan error, 1)
+	go func() { done <- d.retireConnections(ctx) }()
+	select {
+	case <-progress.deleted:
+	case err := <-done:
+		t.Fatalf("pass ended before first deletion: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("first deletion did not finish")
+	}
+	reloaded := make(chan error, 1)
+	go func() { _, err := reloadServeConfig(ctx, d); reloaded <- err }()
+	select {
+	case err := <-reloaded:
+		release()
+		requireACL(t, <-done)
+		requireACL(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("reload blocked between deletions")
+	}
+	if _, err := st.GetRepo(ctx, first); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("first deletion not committed: %v", err)
+	}
+	if row, err := st.GetRepo(ctx, second); err != nil || row.Deleting {
+		t.Fatalf("rollback failed to protect second repository: %v", err)
 	}
 }

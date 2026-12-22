@@ -136,5 +136,7 @@ func claimingConnection(ctx context.Context, conns []config.Connection, st store
 			return c, nil
 		}
 	}
-	return config.Connection{}, fmt.Errorf("fetch %s: no configured connection claims it", repoName)
+	// A future owner gets fresh discovery work. Only a definitive absence
+	// of configured claims is terminal. Store failures above still retry.
+	return config.Connection{}, store.WithTerminal(fmt.Errorf("fetch %s: no configured connection claims it", repoName))
 }

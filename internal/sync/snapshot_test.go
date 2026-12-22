@@ -97,11 +97,12 @@ func TestSyncHandlerAcquiresExactlyOnceForAnUnknownTarget(t *testing.T) {
 // connection order decides which claims win.
 type claimingStore struct {
 	store.Store
-	claims map[string][]string
+	claims    map[string][]string
+	lookupErr error
 }
 
 func (s *claimingStore) GetRepoConnections(_ context.Context, repo string) ([]string, error) {
-	return s.claims[repo], nil
+	return s.claims[repo], s.lookupErr
 }
 
 // TestClaimingConnectionFollowsConfiguredOrder pins the precedence rule the
@@ -204,17 +205,17 @@ func waitForEnqueue(t *testing.T, st *resyncStore, target string) {
 func TestClaimingConnectionRejectsUnknownAndEmptyClaims(t *testing.T) {
 	conns := []config.Connection{{Name: "primary", Type: "github", Token: "t"}}
 	st := &claimingStore{claims: map[string][]string{
-		"github.com/acme/api": {"ghost"},
+		"github.com/acme/api":   {"ghost"},
+		"github.com/acme/empty": nil,
 	}}
-	if _, err := claimingConnection(context.Background(), conns, st, "github.com/acme/api"); err == nil {
-		t.Fatal("claimingConnection() with only unknown claimers = nil error")
+	for _, name := range []string{"github.com/acme/api", "github.com/acme/empty", "github.com/acme/unlisted"} {
+		if _, err := claimingConnection(t.Context(), conns, st, name); !store.IsTerminal(err) {
+			t.Fatalf("unclaimed fetch %q should be terminal: %v", name, err)
+		}
 	}
-	st.claims["github.com/acme/empty"] = nil
-	if _, err := claimingConnection(context.Background(), conns, st, "github.com/acme/empty"); err == nil {
-		t.Fatal("claimingConnection() with no claims = nil error")
-	}
-	if _, err := claimingConnection(context.Background(), conns, st, "github.com/acme/unlisted"); err == nil {
-		t.Fatal("claimingConnection() for an unchained repository = nil error")
+	st.lookupErr = errors.New("transient store failure")
+	if _, err := claimingConnection(t.Context(), conns, st, "github.com/acme/api"); !errors.Is(err, st.lookupErr) || store.IsTerminal(err) {
+		t.Fatalf("claim lookup must remain retryable: %v", err)
 	}
 }
 

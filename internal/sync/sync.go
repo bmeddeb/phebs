@@ -441,48 +441,13 @@ func followSourceHead(ctx context.Context, sourcePath, mirrorDir string) {
 	_, _ = runGit(ctx, mirrorDir, "symbolic-ref", "HEAD", branchRef)
 }
 
-// Handler adapts connection syncing to the store.Runner: the job target is
-// the connection name; membership is recorded after a successful sync, and
-// orphan cleanup runs when the config enables it. Every job runs on one
-// configuration snapshot.
+// Handler runs a single connection on one snapshot. Only serve can prove
+// that every connection has published membership and authorize retirement.
 func Handler(source config.Source, st store.Store) func(context.Context, store.Job) error {
-	return HandlerWithCallerLifecycle(source, st, nil)
-}
-
-// HandlerWithCallerLifecycle routes live orphan cleanup through the shared
-// caller publication lease registry.
-func HandlerWithCallerLifecycle(
-	source config.Source,
-	st store.Store,
-	callerLifecycle CallerPublicationLifecycle,
-) func(context.Context, store.Job) error {
-	return HandlerWithLifecycles(source, st, callerLifecycle, nil)
-}
-
-// HandlerWithLifecycles also routes selected-runtime retirement through the
-// live controller during background orphan cleanup. Each job acquires one
-// configuration snapshot and runs the whole sync on it, so a concurrent
-// reload never mixes two configurations inside one job.
-func HandlerWithLifecycles(
-	source config.Source,
-	st store.Store,
-	callerLifecycle CallerPublicationLifecycle,
-	runtimeLifecycle ServiceRuntimeLifecycle,
-) func(context.Context, store.Job) error {
 	return func(ctx context.Context, job store.Job) error {
 		snap, release := source.Acquire()
 		defer release()
-		if err := SyncJob(ctx, st, snap.Config, job); err != nil {
-			return err
-		}
-		if !snap.Config.Sync.CleanupOrphans {
-			return nil
-		}
-		err := CleanupOrphansWithLifecycles(ctx, st, snap.Config.Server.DataDir, callerLifecycle, runtimeLifecycle)
-		if errors.Is(err, errReconcileRepositoryLockBusy) {
-			return store.WithDeferral(err)
-		}
-		return err
+		return SyncJob(ctx, st, snap.Config, job)
 	}
 }
 
@@ -588,53 +553,6 @@ func resyncTurn(ctx context.Context, st store.Store, source config.Source, turn 
 			log.Printf("resync: enqueue %s: %v", conn.Name, err)
 		}
 	}
-}
-
-// CleanupOrphans deletes repo rows and mirrors that no connection claims.
-func CleanupOrphans(ctx context.Context, st store.Store, dataDir string) error {
-	return CleanupOrphansWithCallerLifecycle(ctx, st, dataDir, nil)
-}
-
-// CleanupOrphansWithCallerLifecycle preserves live caller leases while
-// deleting repositories that no configured connection still owns.
-func CleanupOrphansWithCallerLifecycle(
-	ctx context.Context,
-	st store.Store,
-	dataDir string,
-	callerLifecycle CallerPublicationLifecycle,
-) error {
-	return CleanupOrphansWithLifecycles(
-		ctx, st, dataDir, callerLifecycle, nil,
-	)
-}
-
-// CleanupOrphansWithLifecycles preserves both caller and selected-runtime
-// leases while retiring an orphan repository.
-func CleanupOrphansWithLifecycles(
-	ctx context.Context,
-	st store.Store,
-	dataDir string,
-	callerLifecycle CallerPublicationLifecycle,
-	runtimeLifecycle ServiceRuntimeLifecycle,
-) error {
-	// Never sweep staging directories or repair unrelated revisions here.
-	release, err := focusedindex.AcquireMutationLock(ctx, filepath.Join(dataDir, "index"))
-	if err != nil {
-		return fmt.Errorf("acquire orphan cleanup lock: %w", err)
-	}
-	defer release()
-	repos, err := st.ListRepos(ctx)
-	if err != nil {
-		return err
-	}
-	invalid := legacyLayoutCollisions(repos)
-	for _, repo := range repos {
-		if _, err := SafeRepoDir(dataDir, repo.Name); err != nil {
-			invalid[repo.Name] = true
-		}
-	}
-	return reconcileOrphanRows(ctx, st, dataDir, true, invalid, callerLifecycle, runtimeLifecycle,
-		newReconcileRepositoryLocks(reconcileRepositoryLockWait), &ReconcileReport{})
 }
 
 // RemoveShards deletes a repo's zoekt shards from $DATA/index. Without this an

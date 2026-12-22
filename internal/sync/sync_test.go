@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/config"
-	"github.com/bmeddeb/phebs/internal/repowork"
+
 	"github.com/bmeddeb/phebs/internal/store"
 	"github.com/bmeddeb/phebs/internal/sync"
 )
@@ -302,7 +302,7 @@ func TestOrchestration(t *testing.T) {
 	if err := st.PruneConnections(ctx, []string{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := sync.CleanupOrphans(ctx, st, dataDir); err != nil {
+	if _, err := sync.ReconcileArtifacts(ctx, st, dataDir, true); err != nil {
 		t.Fatal(err)
 	}
 	if repos, _ := st.ListRepos(ctx); len(repos) != 0 {
@@ -313,7 +313,7 @@ func TestOrchestration(t *testing.T) {
 	}
 }
 
-func TestHandlerClassifiesBusyArtifactAuditAsDeferral(t *testing.T) {
+func TestSingleSyncLeavesOrphansForCoordinatedCleanup(t *testing.T) {
 	if _, err := exec.LookPath("surreal"); err != nil {
 		t.Skip("surreal binary not installed")
 	}
@@ -360,20 +360,19 @@ func TestHandlerClassifiesBusyArtifactAuditAsDeferral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := repowork.Lock(sync.RepoDir(dataDir, repository))
-	defer release()
-	// An unrelated busy but claimed mirror must not block a live sweep.
-	if err := handler(ctx, job); err != nil {
-		t.Fatalf("unrelated mirror: %v", err)
-	}
 	if err := state.SetRepoConnections(ctx, "blocked", nil); err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
-	err = handler(ctx, job)
-	if !store.IsDeferral(err) || time.Since(started) > 2*time.Second {
-		t.Fatalf("busy cleanup handler = elapsed %s error %v", time.Since(started), err)
+	if err := handler(ctx, job); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := state.GetRepo(ctx, repository); err != nil {
+		t.Fatalf("one successful listing retired an unrelated repository: %v", err)
+	}
+	if err := sync.FetchHandler(config.NewSnapshots(configuration), state)(ctx, store.Job{Target: repository}); !store.IsTerminal(err) {
+		t.Fatalf("push to unclaimed repository would retry: %v", err)
+	}
+
 }
 
 func TestSyncUnsupportedType(t *testing.T) {

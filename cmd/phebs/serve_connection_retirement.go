@@ -22,6 +22,10 @@ type connectionRetirement struct {
 	complete map[string]uint64
 	// Under the reload lock. Zero means removed. A later addition replaces it.
 	required map[string]uint64
+	// Only the retirement worker owns retry state. Fresh sync signals
+	// may wake it early but cannot bypass a failed repository's deadline.
+	failures  map[string]orphanRetry
+	nextRetry time.Time
 }
 
 func newConnectionRetirement(cfg *config.Config) *connectionRetirement {
@@ -30,6 +34,7 @@ func newConnectionRetirement(cfg *config.Config) *connectionRetirement {
 		wake:      make(chan struct{}, 1),
 		complete:  make(map[string]uint64),
 		required:  make(map[string]uint64),
+		failures:  make(map[string]orphanRetry),
 	}
 	// No in-memory proof survives a restart. EnqueueMissing covers every
 	// configured name, even if shutdown interrupted a replacement.
@@ -94,9 +99,19 @@ func (d *serveDeps) syncConnection(ctx context.Context, job store.Job) error {
 	return nil
 }
 
+type orphanRetry struct {
+	delay time.Duration
+	after time.Time
+}
+
+func retirementBackoff(previous time.Duration) time.Duration {
+	return min(5*time.Minute, max(syncRetryInterval, previous*2))
+}
+
 func (d *serveDeps) runConnectionRetirement() {
 	ctx := d.ctx
 	var retry <-chan time.Time
+	var delay time.Duration
 	for {
 		select {
 		case <-ctx.Done():
@@ -105,9 +120,19 @@ func (d *serveDeps) runConnectionRetirement() {
 		case <-retry:
 		}
 		retry = nil
-		if err := d.retireConnections(ctx); err != nil && ctx.Err() == nil {
-			diagnostics.Logf("config connection retirement incomplete, retrying in %s", syncRetryInterval)
-			retry = time.After(syncRetryInterval)
+		d.retirement.nextRetry = time.Time{}
+		if err := d.retireConnections(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			delay = retirementBackoff(delay)
+			diagnostics.Logf("config connection retirement incomplete, retrying in %s", delay)
+			retry = time.After(delay)
+			continue
+		}
+		delay = 0
+		if next := d.retirement.nextRetry; !next.IsZero() {
+			retry = time.After(time.Until(next))
 		}
 	}
 }
@@ -131,14 +156,72 @@ func (d *serveDeps) retireConnections(ctx context.Context) error {
 		return ctx.Err()
 	}
 	defer func() { <-r.discovery }()
+	ready, err := d.pruneConnections(ctx, snap)
+	if err != nil || !ready {
+		return err
+	}
+	// No reload or index lock spans the census or the whole loop. Hold
+	// discovery until the pass ends, including while a rollback publishes.
+	plan, err := reposync.PlanOrphanCleanup(ctx, d.st, snap.Config.Server.DataDir)
+	if err != nil {
+		return err
+	}
+	next := make(map[string]orphanRetry)
+	for _, orphan := range plan {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := orphan.Name()
+		retry := r.failures[name]
+		if !time.Now().Before(retry.after) {
+			var deleted bool
+			current, err := d.snapshots.WithCurrent(snap, func() error {
+				var removeErr error
+				deleted, removeErr = orphan.Remove(ctx, d.callerPublications, d.serviceRuntime)
+				return removeErr
+			})
+			if !current {
+				// Even a formatting-only reload invalidates this pass.
+				r.notify()
+				return nil
+			}
+			if err == nil {
+				delete(r.failures, name)
+				if deleted {
+					diagnostics.Logf("config connection retirement deleted repo=%q", name)
+				}
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			retry.delay = retirementBackoff(retry.delay)
+			retry.after = time.Now().Add(retry.delay)
+			// Keep this deadline even if a reload cuts the pass short.
+			r.failures[name] = retry
+			diagnostics.Logf("config connection retirement incomplete: %v retry_in=%s", err, retry.delay)
+		}
+		next[name] = retry
+		if r.nextRetry.IsZero() || retry.after.Before(r.nextRetry) {
+			r.nextRetry = retry.after
+		}
+	}
+	r.failures = next
+	return nil
+}
+
+// pruneConnections holds the transition only for the handoff from the
+// drained generation. Deletion takes a separate guard per repository.
+func (d *serveDeps) pruneConnections(ctx context.Context, snap *config.Snapshot) (bool, error) {
+	r := d.retirement
 	reload := d.snapshots.BeginReload()
 	defer reload.End()
 	if reload.Current() != snap {
 		r.notify()
-		return nil
+		return false, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	keep := make([]string, 0, len(snap.Config.Connections))
 	ready := true
@@ -155,18 +238,15 @@ func (d *serveDeps) retireConnections(ctx context.Context) error {
 			continue
 		}
 		if _, err := d.st.CancelPendingJobs(ctx, store.JobSync, name); err != nil {
-			return err
+			return false, err
 		}
 		delete(r.complete, name)
 		delete(r.required, name)
 	}
 	if err := d.st.PruneConnections(ctx, keep); err != nil {
-		return err
+		return false, err
 	}
-	if !snap.Config.Sync.CleanupOrphans || !ready {
-		return nil
-	}
-	return reposync.CleanupOrphansWithLifecycles(ctx, d.st, snap.Config.Server.DataDir, d.callerPublications, d.serviceRuntime)
+	return snap.Config.Sync.CleanupOrphans && ready, nil
 }
 
 // No workers are running here. Each successful cancellation removes a

@@ -23921,3 +23921,16 @@ failed retries followed by success.
   authenticated search with cleanup off, replacement discovery with it
   on, late claims and pending jobs, grants, signed pushes, final removal
   and preservation of unrelated staging.
+- **2026-12-21 — PR #261 review.** Retain the discovery lock across
+  the pass. A waiting reload takes precedence over the next repository.
+  Check the snapshot inside each per-repository guard, then take backup
+  exclusion and the mirror lock. A newer generation ends the stale pass.
+  A rollback cannot restore bytes already deleted.
+- Check shared legacy shards before changing visibility. Continue past
+  failed live deletions, log the repository and a fixed reason, and retry
+  each failed repository after five seconds, doubling to five minutes.
+  Startup collects failures while retaining the early exit for a busy
+  mirror under its shared audit lock. Individual sync handlers never
+  delete orphans. A fetch without a configured claimant fails terminally.
+- Cover a mixed legacy shard, private store failures, two orphans in one
+  pass and a rollback between deletions. Exercise both storage profiles.

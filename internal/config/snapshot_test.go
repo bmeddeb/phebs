@@ -573,3 +573,41 @@ func TestSnapshotSupersededOnlyOnPublication(t *testing.T) {
 	default:
 	}
 }
+
+// A reload already waiting on one deletion must beat the next one,
+// even when the worker immediately reacquires the guard in a tight loop.
+func TestSnapshotsWaitingReloadPrecedesNextRetirement(t *testing.T) {
+	s := NewSnapshots(mustEmptyConfig(t))
+	snap := s.Current()
+	next := mustEmptyConfig(t)
+	published := make(chan error, 1)
+	ran, err := s.WithCurrent(snap, func() error {
+		go func() {
+			reload := s.BeginReload()
+			_, err := reload.Publish(next)
+			reload.End()
+			published <- err
+		}()
+		// While this guard is held the writer cannot publish. A failed
+		// nonblocking read tells us it has reached the transition lock.
+		deadline := time.Now().Add(5 * time.Second)
+		for s.transition.TryRLock() {
+			s.transition.RUnlock()
+			if time.Now().After(deadline) {
+				return errors.New("reload never waited for the current step")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return nil
+	})
+	if !ran || err != nil {
+		t.Fatalf("first step: ran=%t error=%v", ran, err)
+	}
+	ran, err = s.WithCurrent(snap, func() error { return errors.New("stale deletion ran") })
+	if ran || err != nil {
+		t.Fatalf("second step: ran=%t error=%v", ran, err)
+	}
+	if err := <-published; err != nil {
+		t.Fatal(err)
+	}
+}
