@@ -583,7 +583,7 @@ func TestQueueAccountingSourceCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, queries := false, 0
+	started, queries, recoveryQueries := false, 0, 0
 	for _, declaration := range file.Decls {
 		function, ok := declaration.(*ast.FuncDecl)
 		if !ok {
@@ -607,6 +607,9 @@ func TestQueueAccountingSourceCoverage(t *testing.T) {
 			}
 			if name, ok := callee.(*ast.Ident); ok && name.Name == "storeQuery" {
 				queries++
+				if function.Name.Name == "ObsoletePendingSyncs" {
+					recoveryQueries++
+				}
 				owner, ok := call.Args[1].(*ast.SelectorExpr)
 				if !ok || owner.Sel.Name != "accounting" {
 					t.Errorf("uncaptured owner in %s", function.Name)
@@ -615,7 +618,9 @@ func TestQueueAccountingSourceCoverage(t *testing.T) {
 			return true
 		})
 	}
-	if !started || queries != 15 {
-		t.Fatalf("queue source queries=%d want15", queries)
+	// Fifteen existing queue calls plus the bounded startup read for
+	// pending syncs whose source has been removed.
+	if !started || queries != 16 || recoveryQueries != 1 {
+		t.Fatalf("queue source queries=%d want 16, recovery reads=%d want 1", queries, recoveryQueries)
 	}
 }
