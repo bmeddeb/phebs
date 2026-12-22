@@ -51,13 +51,22 @@ func TestConnectionRetirementDrainRetryAndShutdown(t *testing.T) {
 		// must apply to two only, even after a failed prune.
 		publish(&config.Config{Connections: []config.Connection{{Name: "one"}}})
 		synctest.Wait()
+		if s := d.reloadStatusSnapshot().Reconciliation; s.Generation != 3 || s.PendingDiscovery != 1 || s.Cleanup != "disabled" || (s.Retirement != "running" && s.Retirement != "pending") {
+			t.Fatalf("reader drain: %+v", s)
+		}
 		if len(st.pruned)+len(st.removals) != 0 {
 			t.Fatal("retirement overtook a reader")
 		}
 		release()
 		synctest.Wait()
+		if s := d.reloadStatusSnapshot().Reconciliation; s.Retirement != "retrying" || s.RetryAt == nil || time.Until(*s.RetryAt) != syncRetryInterval {
+			t.Fatalf("failed prune: %+v", s)
+		}
 		time.Sleep(syncRetryInterval)
 		synctest.Wait()
+		if s := d.reloadStatusSnapshot().Reconciliation; s.Retirement != "idle" || s.RetryAt != nil || s.PendingDiscovery != 1 {
+			t.Fatalf("retried prune: %+v", s)
+		}
 		if !slices.Equal(st.removals, []string{"two"}) || len(st.pruned) != 2 || !slices.Equal(st.pruned[1], []string{"one"}) {
 			t.Fatalf("canceled %v, pruned %v", st.removals, st.pruned)
 		}

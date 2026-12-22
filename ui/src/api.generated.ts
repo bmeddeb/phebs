@@ -331,6 +331,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reload-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get API reload status */
+        get: operations["get-api-reload-status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repo-status": {
         parameters: {
             query?: never;
@@ -1272,6 +1289,25 @@ export interface components {
             schema: string;
             stage: string;
         };
+        ReconciliationStatus: {
+            /** @enum {string} */
+            cleanup: "disabled" | "idle" | "waiting_discovery" | "pending" | "running" | "retrying";
+            /** Format: int64 */
+            cleanup_remaining: number;
+            /** Format: int64 */
+            cleanup_retries: number;
+            discovery_running: boolean;
+            /** Format: int64 */
+            failed_discovery: number;
+            /** Format: int64 */
+            generation: number;
+            /** Format: int64 */
+            pending_discovery: number;
+            /** @enum {string} */
+            retirement: "idle" | "pending" | "running" | "retrying";
+            /** Format: date-time */
+            retry_at?: string;
+        };
         ReferencesResult: {
             /**
              * Format: uri
@@ -1304,6 +1340,33 @@ export interface components {
              */
             readonly $schema?: string;
             enqueued: boolean;
+        };
+        ReloadAttempt: {
+            backup_durability_uncertain?: boolean;
+            /** Format: date-time */
+            completed_at: string;
+            drain?: string;
+            /** Format: int64 */
+            generation?: number;
+            /** @enum {string} */
+            outcome: "accepted" | "rejected" | "ignored";
+            reason?: string;
+        };
+        ReloadStatus: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ReloadStatus.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            active_generation: number;
+            in_progress: boolean;
+            last_attempt?: components["schemas"]["ReloadAttempt"];
+            last_revision_change?: components["schemas"]["RevisionChangeStatus"];
+            /** Format: int64 */
+            pending_sync_retries: number;
+            reconciliation?: components["schemas"]["ReconciliationStatus"];
         };
         Repo: {
             clone_url: string;
@@ -1461,6 +1524,14 @@ export interface components {
             unit: "identities" | "bytes";
             /** Format: int64 */
             value: number | null;
+        };
+        RevisionChangeStatus: {
+            /** Format: int64 */
+            changed_repositories: number;
+            /** Format: int64 */
+            generation: number;
+            /** @enum {string} */
+            scheduling: "manual";
         };
         ScopeReceipt: {
             digest: string;
@@ -2436,6 +2507,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReindexOutBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-api-reload-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReloadStatus"];
                 };
             };
             /** @description Error */

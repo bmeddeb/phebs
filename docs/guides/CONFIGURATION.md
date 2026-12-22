@@ -20,6 +20,9 @@ With PostgreSQL or supervised SurrealDB, a server started with `-config`
 can reload `connections` and `revisions` on `SIGHUP`. Use one complete YAML
 mapping. To remove all configured connections, write `connections: []`
 explicitly. Restart for changes to any other section, including `storage`.
+Administrators can check `GET /api/reload-status` for the accepted
+generation, discovery, cleanup retries and revision edits. Existing
+indexes can require a manual reindex after a revision change.
 For reload and backup details see
 [OPERATIONS.md](OPERATIONS.md) under *Reloading configuration*.
 

@@ -23947,3 +23947,21 @@ failed retries followed by success.
   transition lock. Track pending queue retries separately across rejections.
   Queue acceptance says nothing about discovery, indexing or cleanup.
   Restart resets this process-local view and schedules fresh discovery.
+
+- **2026-12-21 — Reconciliation progress.** Use the retirement worker's
+  required and completed listing generations. A failed refresh invalidates
+  discovery until recovery. Ignore outdated results for replacement names.
+  Read counts under a short mutex, scanning only tracked connection names.
+  Keep the response size independent of repository and connection counts.
+  Status takes no discovery, reload, backup or mirror locks and issues no
+  store queries. Label progress with its generation during reader drain.
+- Separate pruning from cleanup. Track the current plan's unchecked rows,
+  failed deletions and next retry. A rollback supersedes an interrupted
+  pass. Keep progress advisory and preserve all existing deletion checks.
+- Remember the generation and number of affected repositories in the
+  latest accepted revision edit across unrelated signals. Report manual
+  scheduling until #220 PR 4 provides a scheduler. No revision jobs,
+  durable backlog or index completion are inferred from the diff.
+- The Mac UI work for this ticket updates role-specific Repos guidance
+  and regenerates the OpenAPI snapshot and TypeScript bindings. Verify
+  the combined changes on Linux with both storage profiles.

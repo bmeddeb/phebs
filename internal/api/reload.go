@@ -12,10 +12,35 @@ const ReloadStatusPath = "/api/reload-status"
 // ReloadStatus is process-local. LastAttempt is absent until the first
 // completed SIGHUP. A new generation can become active during reader drain.
 type ReloadStatus struct {
-	ActiveGeneration   uint64         `json:"active_generation"`
-	InProgress         bool           `json:"in_progress"`
-	PendingSyncRetries int            `json:"pending_sync_retries"`
-	LastAttempt        *ReloadAttempt `json:"last_attempt,omitempty"`
+	Reconciliation     *ReconciliationStatus `json:"reconciliation,omitempty"`
+	LastRevisionChange *RevisionChangeStatus `json:"last_revision_change,omitempty"`
+	ActiveGeneration   uint64                `json:"active_generation"`
+	InProgress         bool                  `json:"in_progress"`
+	PendingSyncRetries int                   `json:"pending_sync_retries"`
+	LastAttempt        *ReloadAttempt        `json:"last_attempt,omitempty"`
+}
+
+// ReconciliationStatus describes the worker handoff for one generation.
+// Pending includes failed discoveries. CleanupRemaining counts entries in the
+// current pass, including the one being checked. Retries can outlive a pass.
+type ReconciliationStatus struct {
+	Generation       uint64     `json:"generation"`
+	PendingDiscovery int        `json:"pending_discovery"`
+	FailedDiscovery  int        `json:"failed_discovery"`
+	DiscoveryRunning bool       `json:"discovery_running"`
+	Retirement       string     `json:"retirement" enum:"idle,pending,running,retrying"`
+	Cleanup          string     `json:"cleanup" enum:"disabled,idle,waiting_discovery,pending,running,retrying"`
+	CleanupRemaining int        `json:"cleanup_remaining"`
+	CleanupRetries   int        `json:"cleanup_retries"`
+	RetryAt          *time.Time `json:"retry_at,omitempty"`
+}
+
+// RevisionChangeStatus retains the latest mapping edit even after an
+// unrelated reload. This server does not schedule revision reconciliation.
+type RevisionChangeStatus struct {
+	Generation          uint64 `json:"generation"`
+	ChangedRepositories int    `json:"changed_repositories"`
+	Scheduling          string `json:"scheduling" enum:"manual"`
 }
 
 // ReloadAttempt deliberately has no free-form diagnostic, configuration,

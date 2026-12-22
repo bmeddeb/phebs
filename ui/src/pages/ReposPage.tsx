@@ -135,7 +135,15 @@ export default function ReposPage({ isAdmin = false, serviceDirectoryAvailable =
 
       {repos.length === 0 ? (
         <div className={css({ color: tok.textTertiary, padding: '28px 12px', fontSize: '13px' })}>
-          No repos yet — add a connection to the config and restart.
+          {isAdmin ? (
+            <>
+              No repositories yet. Add a connection to the YAML file passed to <code>phebs serve -config</code>.
+              {' '}Send <code>SIGHUP</code> to the server, then check <code>/api/reload-status</code> for discovery progress.
+              {' '}If your deployment copies configuration at startup, restart it to pick up the change.
+            </>
+          ) : (
+            'No repositories are visible to you. Ask an administrator to check repository access and discovery.'
+          )}
         </div>
       ) : (
         <div className={css({ overflowX: 'auto' })}>

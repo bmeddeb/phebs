@@ -21,6 +21,7 @@ func (d *serveDeps) reloadStatusSnapshot() api.ReloadStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	status := m.status
+	status.Reconciliation = d.retirement.snapshot()
 	status.ActiveGeneration = d.snapshots.Current().Generation
 	return status
 }
@@ -51,6 +52,9 @@ func (m *reloadMonitor) finish(result reloadResult, err error) {
 		attempt.Drain = result.Drain
 		attempt.BackupDurabilityUncertain = result.DigestErr != nil
 		m.status.PendingSyncRetries = result.syncs.remaining
+		if n := len(result.Changes.Revisions); n > 0 {
+			m.status.LastRevisionChange = &api.RevisionChangeStatus{Generation: result.Generation, ChangedRepositories: n, Scheduling: "manual"}
+		}
 	}
 	m.status.LastAttempt = attempt
 	m.status.InProgress = false

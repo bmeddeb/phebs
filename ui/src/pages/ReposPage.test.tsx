@@ -28,6 +28,23 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+test('empty repos explain file reload and discovery to administrators', async () => {
+  api.fetchRepoStatus.mockResolvedValue([])
+  render(<StyletronProvider value={engine}><BaseProvider theme={LightTheme}><ReposPage isAdmin /></BaseProvider></StyletronProvider>)
+  await screen.findByText('SIGHUP')
+  expect(screen.getByText('phebs serve -config')).toBeTruthy()
+  expect(screen.getByText('/api/reload-status')).toBeTruthy()
+  expect(screen.getByText(/copies configuration at startup/)).toBeTruthy()
+})
+
+test('empty repos explain access to readers without assuming an empty server', async () => {
+  api.fetchRepoStatus.mockResolvedValue([])
+  render(<StyletronProvider value={engine}><BaseProvider theme={LightTheme}><ReposPage /></BaseProvider></StyletronProvider>)
+  await screen.findByText(/Ask an administrator to check repository access/)
+  expect(screen.queryByText('SIGHUP')).toBeNull()
+  expect(screen.queryByText('/api/reload-status')).toBeNull()
+})
+
 test('slow repository reads finish before the next poll instead of being canceled forever', async () => {
   vi.useFakeTimers()
   let finish!: (rows: RepoStatus[]) => void

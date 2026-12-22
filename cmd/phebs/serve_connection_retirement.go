@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
+
+	"github.com/bmeddeb/phebs/internal/api"
 
 	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/diagnostics"
@@ -16,6 +19,9 @@ import (
 // during network discovery. Only the retirement worker takes both locks,
 // in the order discovery then reload, before it touches the store.
 type connectionRetirement struct {
+	mu        sync.Mutex
+	progress  api.ReconciliationStatus
+	failed    map[string]uint64
 	discovery chan struct{}
 	wake      chan struct{}
 	// Under discovery. A failure invalidates an earlier successful listing.
@@ -33,8 +39,15 @@ func newConnectionRetirement(cfg *config.Config) *connectionRetirement {
 		discovery: make(chan struct{}, 1),
 		wake:      make(chan struct{}, 1),
 		complete:  make(map[string]uint64),
+		failed:    make(map[string]uint64),
 		required:  make(map[string]uint64),
 		failures:  make(map[string]orphanRetry),
+	}
+	r.progress.Generation = 1
+	r.progress.Retirement = "idle"
+	r.progress.Cleanup = "disabled"
+	if cfg.Sync.CleanupOrphans {
+		r.progress.Cleanup = "idle"
 	}
 	// No in-memory proof survives a restart. EnqueueMissing covers every
 	// configured name, even if shutdown interrupted a replacement.
@@ -45,6 +58,18 @@ func newConnectionRetirement(cfg *config.Config) *connectionRetirement {
 }
 
 func (r *connectionRetirement) notify() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.notifyLocked()
+}
+
+func (r *connectionRetirement) notifyLocked() {
+	r.progress.Retirement = "pending"
+	r.progress.RetryAt = nil
+	if r.progress.Cleanup != "disabled" {
+		r.progress.Cleanup = "pending"
+		r.progress.CleanupRemaining = 0
+	}
 	select {
 	case r.wake <- struct{}{}:
 	default:
@@ -54,7 +79,13 @@ func (r *connectionRetirement) notify() {
 // accepted runs inside the successful transition. Formatting changes and
 // unrelated edits cannot invalidate a discovery already in flight.
 func (r *connectionRetirement) accepted(gen uint64, changes []config.ConnectionChange) {
-	if r == nil || len(changes) == 0 {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.progress.Generation = gen
+	if len(changes) == 0 {
 		return
 	}
 	for _, c := range changes {
@@ -64,7 +95,7 @@ func (r *connectionRetirement) accepted(gen uint64, changes []config.ConnectionC
 			r.required[c.Name] = gen
 		}
 	}
-	r.notify()
+	r.notifyLocked()
 }
 
 func (d *serveDeps) syncConnection(ctx context.Context, job store.Job) error {
@@ -77,9 +108,12 @@ func (d *serveDeps) syncConnection(ctx context.Context, job store.Job) error {
 	defer func() { <-r.discovery }()
 	snap, release := d.snapshots.Acquire()
 	defer release()
+	r.mu.Lock()
+	r.progress.DiscoveryRunning = true
+	r.mu.Unlock()
 	err := reposync.SyncJob(ctx, d.st, snap.Config, job)
+	r.listed(job.Target, snap.Generation, err)
 	if err != nil {
-		delete(r.complete, job.Target)
 		// A failed old job must not put retired work back on the queue.
 		current := d.snapshots.Current()
 		if current != snap {
@@ -92,7 +126,6 @@ func (d *serveDeps) syncConnection(ctx context.Context, job store.Job) error {
 		}
 		return err
 	}
-	r.complete[job.Target] = snap.Generation
 	if snap.Config.Sync.CleanupOrphans {
 		r.notify()
 	}
@@ -120,12 +153,12 @@ func (d *serveDeps) runConnectionRetirement() {
 		case <-retry:
 		}
 		retry = nil
-		d.retirement.nextRetry = time.Time{}
 		if err := d.retireConnections(ctx); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			delay = retirementBackoff(delay)
+			d.retirement.retryPass(delay)
 			diagnostics.Logf("config connection retirement incomplete, retrying in %s", delay)
 			retry = time.After(delay)
 			continue
@@ -139,6 +172,11 @@ func (d *serveDeps) runConnectionRetirement() {
 
 func (d *serveDeps) retireConnections(ctx context.Context) error {
 	r := d.retirement
+	r.mu.Lock()
+	r.nextRetry = time.Time{}
+	r.progress.Retirement = "running"
+	r.progress.RetryAt = nil
+	r.mu.Unlock()
 	snap := d.snapshots.Current()
 	// The advisory SIGHUP timeout is never permission to delete. Wait
 	// outside both locks so old readers and subsequent reloads can proceed.
@@ -167,7 +205,8 @@ func (d *serveDeps) retireConnections(ctx context.Context) error {
 		return err
 	}
 	next := make(map[string]orphanRetry)
-	for _, orphan := range plan {
+	r.cleanupProgress(len(plan))
+	for i, orphan := range plan {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -187,6 +226,7 @@ func (d *serveDeps) retireConnections(ctx context.Context) error {
 			}
 			if err == nil {
 				delete(r.failures, name)
+				r.cleanupProgress(len(plan) - i - 1)
 				if deleted {
 					diagnostics.Logf("config connection retirement deleted repo=%q", name)
 				}
@@ -202,11 +242,13 @@ func (d *serveDeps) retireConnections(ctx context.Context) error {
 			diagnostics.Logf("config connection retirement incomplete: %v retry_in=%s", err, retry.delay)
 		}
 		next[name] = retry
+		r.cleanupProgress(len(plan) - i - 1)
 		if r.nextRetry.IsZero() || retry.after.Before(r.nextRetry) {
 			r.nextRetry = retry.after
 		}
 	}
 	r.failures = next
+	r.cleanupFinished()
 	return nil
 }
 
@@ -240,12 +282,21 @@ func (d *serveDeps) pruneConnections(ctx context.Context, snap *config.Snapshot)
 		if _, err := d.st.CancelPendingJobs(ctx, store.JobSync, name); err != nil {
 			return false, err
 		}
+		r.mu.Lock()
 		delete(r.complete, name)
+		delete(r.failed, name)
 		delete(r.required, name)
+		r.mu.Unlock()
 	}
 	if err := d.st.PruneConnections(ctx, keep); err != nil {
 		return false, err
 	}
+	r.mu.Lock()
+	r.progress.Retirement = "idle"
+	if snap.Config.Sync.CleanupOrphans && ready {
+		r.progress.Cleanup = "running"
+	}
+	r.mu.Unlock()
 	return snap.Config.Sync.CleanupOrphans && ready, nil
 }
 
