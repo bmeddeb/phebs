@@ -388,3 +388,14 @@ func TestCombinedTimingControlBounds(t *testing.T) {
 		t.Fatal("symlink control admitted")
 	}
 }
+
+func TestCombinedScaleSearchTrace(t *testing.T) {
+	var trace combinedSearchTrace
+	for i := range 60 {
+		trace.record(combinedSearchProbe{StartSeconds: float64(i), Outcome: "warming"})
+	}
+	trace.record(combinedSearchProbe{Outcome: "current"})
+	if len(trace.Probes) != 32 || trace.Omitted != 29 || trace.Probes[30].StartSeconds != 30 || trace.Probes[31].Outcome != "current" {
+		t.Fatal("unbounded or missing samples")
+	}
+}
