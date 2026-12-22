@@ -23934,3 +23934,16 @@ failed retries followed by success.
   delete orphans. A fetch without a configured claimant fails terminally.
 - Cover a mixed legacy shard, private store failures, two orphans in one
   pass and a rollback between deletions. Exercise both storage profiles.
+
+### PHEBS-114 Configuration reload status
+
+- **2026-12-21 — Administrator visibility.** For PR 7 of
+  [#220](https://github.com/bmeddeb/phebs/issues/220), expose the active
+  snapshot generation, signal loop activity and latest completed attempt
+  through `GET /api/reload-status`. Authorize before reading. Keep only
+  fixed outcome and reason codes, time, generation, reader drain and a
+  backup durability warning. Omit configuration values and raw errors.
+- Sample the active snapshot during reader drain without taking the reload
+  transition lock. Track pending queue retries separately across rejections.
+  Queue acceptance says nothing about discovery, indexing or cleanup.
+  Restart resets this process-local view and schedules fresh discovery.

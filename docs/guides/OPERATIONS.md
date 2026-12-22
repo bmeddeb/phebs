@@ -1860,6 +1860,21 @@ A waiting reload takes priority before the next repository deletion.
 An accepted rollback stops the old pass. A deletion already in progress
 can finish. Restoring configuration cannot undo completed deletions.
 
+Administrators can read `GET /api/reload-status` with a session or API
+key. Each server start resets `active_generation` to 1 and omits
+`last_attempt` until a reload finishes. While `in_progress` is true, the
+new generation may already be active and the previous outcome still visible.
+Check `last_attempt.completed_at` and `outcome` after signaling. An accepted
+attempt records its generation and drain result. If
+`backup_durability_uncertain` is true, check the backup descriptor warning
+below. Rejected and ignored attempts report a short reason.
+
+`pending_sync_retries` counts connection names still waiting for a sync
+submission or cancellation to reach the job queue. A rejected reload
+leaves those retries in place. Even when the count reaches zero, discovery,
+indexing and orphan removal may still be running. Check repository status
+and the server logs for progress.
+
 Look for `config connection sync submitted=N pending_retry=M canceled=C`.
 Submissions include requests coalesced into an existing pending job.
 The canceled count covers pending sync jobs for removed connections.

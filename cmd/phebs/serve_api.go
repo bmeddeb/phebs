@@ -395,6 +395,7 @@ func newServeAPIOptions(d *serveDeps) (api.Options, error) {
 		RetentionStatusSource: api.NewCompleteRetentionStatusSource(
 			st, retentionStatus, nil,
 		),
+		ReloadStatusSource: d.reloadStatusSnapshot,
 		LifecycleStatusSource: func(context.Context) lifecycle.Status {
 			return d.lifecycleStatus.Snapshot()
 		},
