@@ -32,7 +32,8 @@ var serveReloadDrainTimeout = 30 * time.Second
 
 var errServeConfigNotFileBacked = errors.New("configuration is not file-backed")
 
-// reloadResult reports an accepted reload. Drain is "complete" when every
+// reloadResult reports an accepted reload or a fixed rejection reason.
+// Drain is "complete" when every
 // older reader finished within the timeout, "incomplete" when some are still
 // running, or "interrupted" when the process started shutting down.
 type reloadResult struct {
@@ -43,6 +44,7 @@ type reloadResult struct {
 	// DigestErr reports a durability warning after a successful rename.
 	DigestErr error
 	syncs     syncSchedule
+	reason    string // Fixed classification for the admin read. Never copy an error string.
 }
 
 // startServeReload handles SIGHUP once every consumer is wired. The loop
@@ -74,14 +76,18 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 		case <-ctx.Done():
 			return
 		case <-retry:
-			report(retryConnectionSync(ctx, d))
+			retried := retryConnectionSync(ctx, d)
+			d.reloadMonitor.retried(retried.remaining)
+			report(retried)
 			continue
 		case <-signals:
 			if ctx.Err() != nil {
 				return
 			}
 		}
+		d.reloadMonitor.begin()
 		result, err := reload(ctx, d)
+		d.reloadMonitor.finish(result, err)
 		switch {
 		case errors.Is(err, errServeConfigNotFileBacked):
 			diagnostics.Logf("config reload ignored: %v", err)
@@ -120,6 +126,7 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	local, hasLocal := d.st.(localDigestPublisher)
 	server, hasServer := d.st.(serverDigestPublisher)
 	if !hasLocal && !hasServer {
+		result.reason = "restart_required"
 		return result, errors.New("configuration changes on this backend require a restart")
 	}
 	reload := d.snapshots.BeginReload()
@@ -128,19 +135,23 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	candidate, raw, err := newServeConfigSource(d.flags).load()
 	if err != nil {
 		// Decoder errors can quote values from the file. The signal loop logs this error.
+		result.reason = "invalid_config"
 		return result, errors.New("load: could not read or validate configuration")
 	}
 	if err := validateReloadDocument(raw, len(active.Connections) > 0 && len(candidate.Connections) == 0); err != nil {
+		result.reason = "invalid_config"
 		return result, err
 	}
 	changes := config.Diff(active, candidate)
 	if len(changes.Restart) > 0 {
+		result.reason = "restart_required"
 		return result, fmt.Errorf("restart-bound sections changed: %s", strings.Join(changes.Restart, ", "))
 	}
 	// Share the mutation side with index work. An exclusive backup either
 	// finishes first or revalidates the new identity. Release before drain.
 	release, err := focusedindex.AcquireMutationLock(ctx, filepath.Join(active.Server.DataDir, "index"))
 	if err != nil {
+		result.reason = "backup_lock"
 		return result, errors.New("cannot acquire backup exclusion")
 	}
 	published, err := reload.PublishPrepared(candidate, func() error {
@@ -166,6 +177,7 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	})
 	release()
 	if err != nil {
+		result.reason = "publication_failed"
 		return result, fmt.Errorf("publish: %w", err)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, serveReloadDrainTimeout)

@@ -1860,6 +1860,55 @@ A waiting reload takes priority before the next repository deletion.
 An accepted rollback stops the old pass. A deletion already in progress
 can finish. Restoring configuration cannot undo completed deletions.
 
+Administrators can read `GET /api/reload-status` with a session or API
+key. Each server start resets `active_generation` to 1 and omits
+`last_attempt` until a reload finishes. While `in_progress` is true, the
+new generation may already be active and the previous outcome still visible.
+Check `last_attempt.completed_at` and `outcome` after signaling. An accepted
+attempt records its generation and drain result. If
+`backup_durability_uncertain` is true, check the backup descriptor warning
+below. Rejected and ignored attempts report a short reason.
+
+`pending_sync_retries` counts connection names still waiting for a sync
+submission or cancellation to reach the job queue. A rejected reload
+leaves those retries in place. Even when the count reaches zero, discovery,
+indexing and orphan removal may still be running. Check repository status
+and the server logs for progress.
+
+#### Checking reconciliation and recovering a reload
+
+Read the status before and after signaling. Wait for a newer
+`last_attempt.completed_at` and for `in_progress` to clear. Signals can
+coalesce. Compare `reconciliation.generation` with `active_generation`
+before interpreting the counters. During reader drain, the worker handoff
+can still describe the preceding generation.
+
+| Field under `reconciliation` | What to check |
+| --- | --- |
+| `pending_discovery` | Number of configured connections still missing a complete listing for their current definition. This includes the failed count. |
+| `failed_discovery` | A listing failed since the latest change to that connection. Check the sync job, credentials, filters and origin access. The count stays until success, replacement or removal. |
+| `discovery_running` | A sync is working. A periodic refresh can run while the previous listing is still valid. |
+| `retirement` | `pending` or `running` covers reader drain, waiting for discovery and pruning old claims. `retrying` means the pass failed. `idle` means pruning has settled. |
+| `cleanup` | `disabled` preserves unclaimed repositories. Otherwise cleanup can be `waiting_discovery`, `pending`, `running`, `retrying` or `idle`. |
+| `cleanup_remaining` | Candidates still to check in the current pass. Each needs a fresh ownership check. This can reach zero while retries remain. |
+| `cleanup_retries` and `retry_at` | The count tracks repositories with failed deletions until rechecked. The optional UTC time is the next scheduled retirement or cleanup retry. A pass failure can set a time with zero failed repositories. |
+
+If the attempt is rejected, correct file permissions, YAML or validation
+errors and signal again. For `restart_required`, restore the previous
+file before retrying or schedule a restart with the intended changes.
+An ignored request requires starting the ordinary server with `-config`.
+If the reload succeeded but discovery stalled, inspect sync jobs and fix
+the source. An unchanged file alone requests no new listing. Wait for
+the configured remote resync or restart with the corrected file to
+rediscover every configured source.
+
+To roll back an accepted edit, atomically restore the saved owner-only
+file, signal again and verify the new generation and claims. Confirm the
+expected repositories in `/api/repo-status` and run an authenticated
+search. If cleanup already deleted data, restore a verified backup
+or rediscover and index from the origin, then verify grants separately.
+See [Backup & restore](#backup--restore) before replacing live data.
+
 Look for `config connection sync submitted=N pending_retry=M canceled=C`.
 Submissions include requests coalesced into an existing pending job.
 The canceled count covers pending sync jobs for removed connections.
@@ -1929,9 +1978,23 @@ On restart Phebs checks pending syncs and ownership against the startup file
 and repeats discovery before deleting unclaimed rows. With no configured
 sources, startup can finish cleanup immediately.
 
-An index build whose selectors changed during the build is deferred for
-retry. Reload alone does not schedule a full reconciliation of existing
-indexes.
+#### Checking revision changes
+
+The optional `last_revision_change` records the most recent accepted edit
+to revision mappings in this process. Its `generation` and
+`changed_repositories` survive unrelated reloads and rejected edits.
+A repository counts once even when several selectors change. A later
+revision edit replaces the report. It records a diff, so it cannot tell
+you which repositories have finished indexing.
+
+With `scheduling: manual`, reload alone does not reconcile existing
+indexes. An index build whose selectors changed during the build is
+deferred for retry. Refresh the mirror first for a new or retargeted ref.
+Use **Reindex** on the Repos page for each affected repository, including
+selector removals and renames. Check the resulting job and search with
+the expected `rev:` selector. Verify that old selectors have disappeared
+and HEAD remains searchable. A successful reindex leaves the last edit
+visible until another revision change or restart.
 
 ### Backup & restore
 

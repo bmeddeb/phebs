@@ -135,10 +135,19 @@ func TestReloadConnectionRetryTimer(t *testing.T) {
 				return reloadResult{Generation: 2, Drain: "complete", syncs: d.connectionSync.submit(ctx, st, d.snapshots.Current().Config)}, nil
 			})
 		}()
-		time.Sleep(syncSubmitTimeout + 2*syncRetryInterval)
+		time.Sleep(syncSubmitTimeout)
+		synctest.Wait()
+		s := d.reloadStatusSnapshot()
+		if s.InProgress || s.PendingSyncRetries != 2 || s.LastAttempt == nil || s.LastAttempt.Outcome != "accepted" {
+			t.Fatalf("after submission timeout: %+v", s)
+		}
+		time.Sleep(2 * syncRetryInterval)
 		synctest.Wait()
 		cancel()
 		<-done
+		if after := d.reloadStatusSnapshot(); after.PendingSyncRetries != 0 || after.LastAttempt != s.LastAttempt {
+			t.Fatalf("retry lost the last reload or left stale work: %+v", after)
+		}
 		if len(attempts) != 3 || attempts[1].Sub(attempts[0]) != syncSubmitTimeout+syncRetryInterval {
 			t.Fatalf("unexpected submission times: %v", attempts)
 		}

@@ -49,7 +49,8 @@ func TestPostgresEventHTTP(t *testing.T) {
 			t.Cleanup(engine.Close)
 			engine.Usage = auth.UsageRecorder(db)
 			handler := api.New(api.Options{Version: "test", Store: db, DataDir: dir, Search: engine,
-				AuditRecord: record, AuditLog: db, Analytics: db, IsAdmin: func(ctx context.Context) bool {
+				ReloadStatusSource: func() api.ReloadStatus { return api.ReloadStatus{ActiveGeneration: 1} },
+				AuditRecord:        record, AuditLog: db, Analytics: db, IsAdmin: func(ctx context.Context) bool {
 					p, ok := auth.PrincipalFromContext(ctx)
 					return ok && p.IsAdmin
 				},
@@ -60,7 +61,7 @@ func TestPostgresEventHTTP(t *testing.T) {
 			base := server.URL
 			browser, key, csrf := loginWithKey(t, base, email)
 			limited, limitedKey, memberCSRF := loginWithKey(t, base, memberEmail)
-			for _, path := range []string{"/api/audit", "/api/analytics"} {
+			for _, path := range []string{"/api/audit", "/api/analytics", api.ReloadStatusPath} {
 				for _, client := range []*http.Client{browser, key} {
 					assertStatus(t, client, "GET", base+path, "", nil, http.StatusOK, "")
 				}

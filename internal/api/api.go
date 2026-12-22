@@ -77,6 +77,8 @@ type Options struct {
 	// handler authorizes before invoking this function so a denial cannot
 	// consume inventory work.
 	RetentionStatusSource RetentionStatusSource
+	// ReloadStatusSource reads the running server’s in-memory reload monitor.
+	ReloadStatusSource func() ReloadStatus
 	// LifecycleStatusSource supplies T35.4's fixed, source-free in-memory
 	// maintenance snapshot. The handler authorizes before invoking it.
 	LifecycleStatusSource func(context.Context) lifecycle.Status
@@ -537,6 +539,7 @@ func New(opts Options) http.Handler {
 	registerAnalytics(api, opts)
 	registerRetentionStatus(api, opts)
 	registerLifecycleStatus(api, opts)
+	registerReloadStatus(api, opts)
 	registerEvidence(api, opts)
 	registerContractCatalogAPI(api, opts)
 	registerCallerMapAPI(api, opts)

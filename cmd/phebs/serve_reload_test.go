@@ -517,6 +517,10 @@ func TestReloadLoopCoalescesSignalsAndStopsWithTheProcess(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the loop did not react to SIGHUP")
 	}
+	if s := d.reloadStatusSnapshot(); !s.InProgress || s.LastAttempt != nil {
+		close(release)
+		t.Fatalf("blocked reload: %+v", s)
+	}
 	// The first reload is blocked inside the loop: the next signal fills the
 	// channel's single slot and the one after it is dropped.
 	hup()

@@ -4,6 +4,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/cgi"
@@ -15,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bmeddeb/phebs/internal/api"
 	"github.com/bmeddeb/phebs/internal/config"
 	reposync "github.com/bmeddeb/phebs/internal/sync"
 	"gopkg.in/yaml.v3"
@@ -61,12 +64,18 @@ func checkReloadDiscovery(t *testing.T, backend string) {
 			t.Error("unexpected discovery loop")
 		}
 	}
+	listing, releaseListing := context.WithCancel(t.Context())
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/repos/team/api":
 			switch r.Header.Get("Authorization") {
 			case "token " + old:
 				record("list-old")
+				select {
+				case <-listing.Done():
+				case <-r.Context().Done():
+					return
+				}
 			case "token " + fresh:
 				record("list-new")
 			default:
@@ -104,6 +113,7 @@ func checkReloadDiscovery(t *testing.T, backend string) {
 		}
 	}))
 	defer host.Close()
+	defer releaseListing()
 	insecure := false
 	cfg := config.Config{
 		Auth:    config.Auth{CookieSecure: &insecure, BootstrapUser: config.BootstrapUser{Email: profileEmail, Password: "integration-password", DisplayName: "Operator"}},
@@ -147,7 +157,24 @@ func checkReloadDiscovery(t *testing.T, backend string) {
 	}
 	cfg.Connections = []config.Connection{{Name: "team", Type: "gitea", URL: host.URL, Repos: []string{"team/api"}, Token: old}}
 	reload()
-	expect("list-old", "git-old")
+	expect("list-old")
+	progress := func(generation uint64, pending int, running bool, cleanup string) {
+		t.Helper()
+		srv.until(t, client, api.ReloadStatusPath, func(raw []byte) bool {
+			var s api.ReloadStatus
+			requireACL(t, json.Unmarshal(raw, &s))
+			if bytes.Contains(raw, []byte(old)) || bytes.Contains(raw, []byte(fresh)) || bytes.Contains(raw, []byte("team/api")) {
+				t.Fatal("private discovery details in status")
+			}
+			p := s.Reconciliation
+			return s.ActiveGeneration == generation && p != nil && p.Generation == generation && p.PendingDiscovery == pending && p.DiscoveryRunning == running && p.FailedDiscovery == 0 && p.Cleanup == cleanup && (running || p.Retirement == "idle")
+		})
+	}
+	// The listing holds discovery. Status must not queue behind it.
+	progress(2, 1, true, "disabled")
+	releaseListing()
+	expect("git-old")
+	progress(2, 0, false, "disabled")
 	srv.wait(t, client, "/api/search?q=SharedNeedle", "DiscoveryMarker")
 	publish("RotationMarker")
 	cfg.Connections[0].Token = fresh
@@ -193,6 +220,7 @@ func checkReloadDiscovery(t *testing.T, backend string) {
 	srv.wait(t, client, "/api/search?q=SharedNeedle", "PushMarker")
 	name, err := reposync.RepoName(host.URL + "/team/api.git")
 	requireACL(t, err)
+	progress(1, 0, false, "idle")
 	stage := filepath.Join(cfg.Server.DataDir, "index", ".phebs-build-other-worker")
 	requireACL(t, os.Mkdir(stage, 0700))
 	// Remove the final connection while a signed push is being processed.
@@ -204,6 +232,7 @@ func checkReloadDiscovery(t *testing.T, backend string) {
 		return os.IsNotExist(err) && !bytes.Contains(raw, []byte(name))
 	})
 	srv.until(t, client, "/api/search?q=SharedNeedle", func(raw []byte) bool { return !bytes.Contains(raw, []byte("PushMarker")) })
+	progress(2, 0, false, "idle")
 	_, err = os.Stat(stage)
 	requireACL(t, err)
 	srv.stop(t, false)

@@ -116,14 +116,26 @@ func checkConnectionRetirement(t *testing.T, backend string) {
 		_, err = os.Stat(dir)
 		requireACL(t, err)
 	}
+	discovery := func(pending, failed int, cleanup string) {
+		t.Helper()
+		s := d.reloadStatusSnapshot()
+		p := s.Reconciliation
+		if p == nil || p.Generation != s.ActiveGeneration || p.PendingDiscovery != pending || p.FailedDiscovery != failed || p.DiscoveryRunning || p.Cleanup != cleanup {
+			t.Fatalf("want pending=%d failed=%d cleanup=%s, got %+v", pending, failed, cleanup, p)
+		}
+	}
 	reload(a, b)
+	discovery(2, 0, "waiting_discovery")
 	run(true)
+	discovery(1, 0, "waiting_discovery")
 	run(true)
+	discovery(0, 0, "pending")
 	requireACL(t, d.st.SetRepoPermissions(ctx, repo, who))
 	assertOwned(a.Name, b.Name)
 	reload(b)
 	requireACL(t, d.retireConnections(ctx))
 	assertOwned(b.Name)
+	discovery(0, 0, "idle")
 	// A partial refresh must invalidate the prior proof, even if the
 	// connection definition itself did not change.
 	realStore := d.st
@@ -131,6 +143,7 @@ func checkConnectionRetirement(t *testing.T, backend string) {
 	requireACL(t, store.EnqueuePending(ctx, d.st, store.JobSync, b.Name, false))
 	run(false)
 	d.st = realStore
+	discovery(1, 1, "waiting_discovery")
 	if d.retirement.complete[b.Name] != 0 {
 		t.Fatal("partial listing retained previous discovery proof")
 	}
@@ -141,12 +154,15 @@ func checkConnectionRetirement(t *testing.T, backend string) {
 	// connection has published a successful, unrelated discovery.
 	bad := config.Connection{Name: "replacement", Type: "git", URL: "file://" + t.TempDir() + "/missing"}
 	reload(bad)
+	discovery(1, 0, "waiting_discovery")
 	run(false)
+	discovery(1, 1, "waiting_discovery")
 	requireACL(t, d.retireConnections(ctx))
 	assertOwned()
 	other := config.Connection{Name: "other", Type: "git", URL: permissionOrigin(t, "Other")}
 	reload(bad, other)
 	run(true)
+	discovery(1, 1, "waiting_discovery")
 	requireACL(t, d.retireConnections(ctx))
 	assertOwned()
 
@@ -179,6 +195,10 @@ func checkConnectionRetirement(t *testing.T, backend string) {
 	d = nil
 
 	d, path = openRetirementStore(t, cfg)
+	discovery(1, 0, "waiting_discovery")
+	if s := d.reloadStatusSnapshot(); s.ActiveGeneration != 1 || s.LastAttempt != nil || s.Reconciliation.CleanupRetries != 0 {
+		t.Fatal("restart retained prior progress")
+	}
 	requireACL(t, recoverConnections(ctx, d.st, d.cfg))
 	_, err = reposync.AuditBeforeDiscovery(ctx, d.st, cfg.Server.DataDir, true, d.callerPublications)
 	requireACL(t, err)
@@ -188,6 +208,7 @@ func checkConnectionRetirement(t *testing.T, backend string) {
 	run(true)
 	requireACL(t, d.retireConnections(ctx))
 	assertOwned(replacement.Name)
+	discovery(0, 0, "idle")
 	if _, err := d.st.ClaimJob(ctx, store.JobSync, "extra"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("obsolete work survived restart: %v", err)
 	}
@@ -281,6 +302,9 @@ func checkOrphanPass(t *testing.T, d *serveDeps, path string, cfg config.Config)
 		t.Fatalf("unsafe or uninformative diagnostic: %s", got)
 	}
 	retry := d.retirement.failures[first]
+	if p := d.reloadStatusSnapshot().Reconciliation; p.Cleanup != "retrying" || p.CleanupRetries != 1 || p.CleanupRemaining != 0 || p.RetryAt == nil || !p.RetryAt.Equal(retry.after) {
+		t.Fatalf("orphan retry: %+v", p)
+	}
 	if retry.delay != syncRetryInterval {
 		t.Fatalf("first delay %v", retry.delay)
 	}
@@ -318,6 +342,9 @@ func checkOrphanPass(t *testing.T, d *serveDeps, path string, cfg config.Config)
 	case <-time.After(5 * time.Second):
 		t.Fatal("first deletion did not finish")
 	}
+	if p := d.reloadStatusSnapshot().Reconciliation; p.Cleanup != "running" || p.CleanupRemaining != 1 || p.CleanupRetries != 0 || p.RetryAt != nil {
+		t.Fatalf("between deletions: %+v", p)
+	}
 	reloaded := make(chan error, 1)
 	go func() { _, err := reloadServeConfig(ctx, d); reloaded <- err }()
 	select {
@@ -327,6 +354,9 @@ func checkOrphanPass(t *testing.T, d *serveDeps, path string, cfg config.Config)
 		requireACL(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("reload blocked between deletions")
+	}
+	if p := d.reloadStatusSnapshot().Reconciliation; p.Cleanup != "waiting_discovery" || p.PendingDiscovery != 1 || p.CleanupRemaining != 0 || p.Retirement != "pending" {
+		t.Fatalf("stale pass overwrote rollback: %+v", p)
 	}
 	if _, err := st.GetRepo(ctx, first); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("first deletion not committed: %v", err)
