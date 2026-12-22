@@ -724,6 +724,25 @@ type combinedScaleSummary struct {
 	observationAttempts   int
 }
 
+// During startup the endpoints can still describe the preceding revision.
+// Its terminal outcomes belong to the old process log. Check both identities
+// before using the new log to accept or reject any failures.
+func (e combinedScaleExtraction) settledFor(authority extractionpublication.PlanningAuthority, source, observation, logPath string) (bool, int, error) {
+	if source == "" || observation == "" || authority.SourceGenerationDigest != source ||
+		authority.ObservationGenerationDigest != observation {
+		return false, 0, nil
+	}
+	if e.State != "settled" || e.Failed == 0 {
+		return e.State == "current", 0, nil
+	}
+	// Only the synthetic corpus's missing-SCIP refusals are admissible.
+	refused := combinedScaleRefusedFieldReference(logPath, e.Generation)
+	if refused != e.Failed {
+		return false, refused, fmt.Errorf("extraction settled with failures (generation=%s failed=%d refused_field_reference=%d)", e.Generation, e.Failed, refused)
+	}
+	return true, refused, nil
+}
+
 // converge polls product endpoints until the exact commit and catalog version
 // are current everywhere, or a terminal failure or the deadline is reached.
 func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScaleServer, commit, version string, wait time.Duration, ready *combinedReadiness) (combinedScaleSummary, error) {
@@ -734,7 +753,6 @@ func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScale
 	state := "starting"
 	var sourceGeneration string
 	searchable := false
-	validatedExtraction, validatedObservation := "", ""
 	inspectedExtraction := ""
 	var inspectedAuthority extractionpublication.PlanningAuthority
 	for {
@@ -772,19 +790,12 @@ func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScale
 				sourceGeneration = source.Digest
 			}
 		}
-		observed := observationErr == nil && observationStatus == http.StatusOK && observation.State == "current" &&
+		observed := indexed && observationErr == nil && observationStatus == http.StatusOK && observation.State == "current" &&
 			sourceGeneration != "" && observation.SourceGeneration == sourceGeneration && observation.Publication != nil &&
 			observation.Publication.SourceGeneration == sourceGeneration
-		extracted := extractionErr == nil && extractionStatus == http.StatusOK && extraction.State == "current"
-		refused := 0
-		if extractionErr == nil && extraction.State == "settled" && extraction.Failed > 0 {
-			// PHEBS-61: the default-on field-reference packs refuse this
-			// synthetic corpus (no SCIP producer). Those refusals, and only
-			// those, are tolerated; every failure must be accounted for.
-			refused = combinedScaleRefusedFieldReference(server.logPath, extraction.Generation)
-			extracted = refused == extraction.Failed
-		}
-		if observed && extracted && (extraction.Generation != validatedExtraction || observation.Publication.Generation != validatedObservation) {
+		extracted, refused := false, 0
+		if observed && extractionErr == nil && extractionStatus == http.StatusOK &&
+			(extraction.State == "current" || extraction.State == "settled" && extraction.Failed > 0) {
 			if extraction.Generation != inspectedExtraction {
 				runtime := extractionpublication.Runtime{Root: filepath.Join(run.dataRoot, "extraction-publications")}
 				authority, err := runtime.SchedulePlanningAuthority(run.repository, extraction.Generation)
@@ -792,11 +803,14 @@ func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScale
 					inspectedExtraction, inspectedAuthority = extraction.Generation, authority
 				}
 			}
-			if inspectedExtraction == extraction.Generation && inspectedAuthority.SourceGenerationDigest == sourceGeneration && inspectedAuthority.ObservationGenerationDigest == observation.Publication.Generation {
-				validatedExtraction, validatedObservation = extraction.Generation, observation.Publication.Generation
+			if inspectedExtraction == extraction.Generation {
+				var err error
+				extracted, refused, err = extraction.settledFor(inspectedAuthority, sourceGeneration, observation.Publication.Generation, server.logPath)
+				if err != nil {
+					return summary, err
+				}
 			}
 		}
-		extracted = observed && extracted && extraction.Generation != "" && extraction.Generation == validatedExtraction && observation.Publication.Generation == validatedObservation
 		catalogued := inventoryErr == nil && inventoryStatus == http.StatusOK && inventory.Repository.SourceCommit == commit &&
 			inventory.Repository.Authority.Version == version &&
 			inventory.Repository.CatalogServiceCount == combinedScaleServices &&
@@ -835,9 +849,6 @@ func (run *combinedScaleRun) converge(ctx context.Context, server *combinedScale
 		}
 		if observation.Schedule != nil && observation.Schedule.State == "failed" {
 			return summary, fmt.Errorf("observation schedule failed (%s)", state)
-		}
-		if extractionErr == nil && extraction.State == "settled" && extraction.Failed > refused {
-			return summary, fmt.Errorf("extraction settled with failures (%s refused_field_reference=%d)", state, refused)
 		}
 		if time.Now().After(deadline) {
 			return summary, fmt.Errorf("not converged within %s: %s", wait, state)
@@ -1105,4 +1116,42 @@ func TestCombinedScaleSearchReadiness(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCombinedScaleExtractionAcrossRestart(t *testing.T) {
+	ready, sample := combinedTimingFixture()
+	selection := extractionpublication.PlanningAuthority{SourceGenerationDigest: sample.Source, ObservationGenerationDigest: sample.Observation}
+	progress := combinedScaleExtraction{State: "settled", Generation: sample.Extraction, Failed: 2}
+	logPath := filepath.Join(t.TempDir(), "new.log")
+	if err := os.WriteFile(logPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The previous server reported two refusals. The replacement server
+	// has no timing events yet. Neither stale case can settle the new epoch.
+	for _, pair := range [][2]string{{SHA256([]byte("new source")), sample.Observation}, {sample.Source, SHA256([]byte("new observation"))}} {
+		if ok, n, err := progress.settledFor(selection, pair[0], pair[1], logPath); ok || n != 0 || err != nil {
+			t.Fatalf("stale extraction: ready=%t refused=%d err=%v", ok, n, err)
+		}
+	}
+	check := func(want int, wantErr bool) {
+		t.Helper()
+		ok, n, err := progress.settledFor(selection, sample.Source, sample.Observation, logPath)
+		if ok == wantErr || n != want || (err != nil) != wantErr {
+			t.Fatalf("selected extraction: ready=%t refused=%d err=%v", ok, n, err)
+		}
+	}
+	check(0, true)
+	var log string
+	for i, domain := range []string{"scip-proto-field", "scip-thrift-field"} {
+		report := extractionpublication.PartitionTimingReport{Schema: extractionpublication.PartitionTimingSchema, Identity: SHA256([]byte(domain)),
+			Generation: progress.Generation, Domain: domain, Outcome: "terminal_refusal", RefusalStage: "extractor_execution",
+			RefusalGenerationKind: "extraction_domain", RefusalClassification: "unsupported_input", RefusalDimension: "scip_producer"}
+		log += combinedTimingLog(ready.start, "extraction partition timing: ", report)
+		if err := os.WriteFile(logPath, []byte(log), 0600); err != nil {
+			t.Fatal(err)
+		}
+		check(i+1, i == 0)
+	}
+	progress.Generation = SHA256([]byte("new schedule"))
+	check(0, true)
 }

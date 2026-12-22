@@ -23969,8 +23969,8 @@ failed retries followed by success.
 ### PHEBS-116 Large-repository freshness
 
 - **2026-12-22 — Baseline selection.** Measure the released v0.3.30
-  Linux amd64 package on Dave using the PHEBS-73 v2 reporter at
-  `a8690e70`. Keep the published default pack selection and supervised
+  Linux amd64 package on Dave using the PHEBS-73 v2 reporter from
+  `a8690e70` with the restart check below. Keep the published default pack selection and supervised
   SurrealDB. Run the synthetic cold, delta and return cases against
   one isolated data root. No production code or polling changes.
 - Measure startup through each independently verified milestone. Git
@@ -23979,3 +23979,12 @@ failed retries followed by success.
   combined results intact. Different timing boundaries and overlapping
   work preclude deriving an end-to-end speedup by summing stage costs.
   Select any absolute target separately after reviewing the observations.
+- **2026-12-22 — Match failures to the measured revision.** The first
+  v2 attempt stopped at the start of B. The server still advertised A's
+  indexed commit and two settled field-reference refusals. Checking them
+  against B's new process log produced a false failure. The tagged test
+  now verifies the indexed commit, source and observation identities
+  before deciding whether extraction succeeded or failed. A selected
+  failure still needs an exact matching missing-SCIP refusal record for
+  each failed partition. Keep the original result and start the corrected
+  sequence on a fresh data root. No change to the package or polling rate.

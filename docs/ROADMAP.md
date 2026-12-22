@@ -14,8 +14,7 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   [runtime configuration plan](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7707035846)
   have merged. Servers started with `-config` can [reload connections and
   revision mappings on SIGHUP](./guides/OPERATIONS.md#reloading-configuration)
-  on supervised
-  SurrealDB and [PostgreSQL](https://github.com/bmeddeb/phebs/pull/259).
+  on supervised SurrealDB and [PostgreSQL](https://github.com/bmeddeb/phebs/pull/259).
   Reload now updates [discovery and local watchers](https://github.com/bmeddeb/phebs/pull/260),
   [retires removed connections](https://github.com/bmeddeb/phebs/pull/261)
   and reports [progress to administrators](https://github.com/bmeddeb/phebs/pull/262)
