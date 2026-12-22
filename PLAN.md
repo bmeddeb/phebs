@@ -23898,6 +23898,26 @@ failed retries followed by success.
   finds the name absent at snapshot acquisition refuses the job terminally.
 - Exercise cancellation behind an active job, history, claim settlement
   and re-addition on PostgreSQL and SurrealDB. A sync that already holds
-  the old snapshot may still publish. Reconcile persisted claims and
-  orphaned repositories separately after old readers drain and replacement
-  discovery succeeds. This queue step leaves repository data intact.
+  the old snapshot may still publish. Reconcile persisted claims after
+  old readers drain. Defer deletion until replacement discovery succeeds.
+- **2026-12-21 — Ownership and retirement.** Serialize live cleanup with
+  discovery through membership publication. Wait outside both locks for
+  older readers, then take the discovery and reload locks in that order
+  and recheck the generation. Cancel late syncs and prune retired names.
+  Keep shared claims, grants and fetch routing. Changes to an existing
+  name require a discovery from that generation or later. A failed
+  listing invalidates its previous success. Withhold deletion until every
+  current name has a complete listing. An empty configuration needs no
+  worker completion to wake retirement.
+- Keep private staging recovery in startup. Live cleanup visits orphan
+  rows only with backup exclusion, a bounded mirror lock and a fresh
+  claim check before hiding a row or canceling work. Reuse caller lease
+  and selected-runtime retirement. Never reactivate an interrupted
+  deletion on a later failed retry. Retry cleanup independently of sync
+  jobs and join the worker on shutdown.
+- Restart cancels obsolete pending syncs in batches of 128, prunes stale
+  membership and rebuilds discovery evidence from boot syncs. Only a
+  successful empty listing clears prior membership. Cover both stores,
+  authenticated search with cleanup off, replacement discovery with it
+  on, late claims and pending jobs, grants, signed pushes, final removal
+  and preservation of unrelated staging.

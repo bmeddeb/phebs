@@ -186,6 +186,7 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	// Keep the transition until the queue handoff completes, even if
 	// older readers outlasted the advisory drain. Backup exclusion is
 	// already released and no network discovery runs on the signal loop.
+	d.retirement.accepted(published.Generation, changes.Connections)
 	d.connectionSync.merge(changes.Connections)
 	result.syncs = d.connectionSync.submit(ctx, d.st, published.Config)
 	result.Generation = published.Generation

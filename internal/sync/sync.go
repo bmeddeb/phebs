@@ -472,46 +472,48 @@ func HandlerWithLifecycles(
 	return func(ctx context.Context, job store.Job) error {
 		snap, release := source.Acquire()
 		defer release()
-		cfg := snap.Config
-		var conn *config.Connection
-		for i := range cfg.Connections {
-			if cfg.Connections[i].Name == job.Target {
-				// Copy the connection out of the snapshot: the pointer must not
-				// alias the snapshot's backing array across a reload.
-				found := cfg.Connections[i]
-				conn = &found
-				break
-			}
-		}
-		if conn == nil {
-			// Removal can race with a claim. A later addition submits fresh work.
-			return store.WithTerminal(fmt.Errorf("connection %q no longer in config", job.Target))
-		}
-		names, syncErr := SyncConnection(ctx, st, cfg.Server.DataDir, *conn, ACLStore(cfg, st))
-		// Preserve partial progress: one persistently broken repository must
-		// not prevent repositories already fetched during this run from being
-		// indexed. Membership is still replaced only on total success.
-		if err := enqueueIndexJobs(ctx, st, names); err != nil {
+		if err := SyncJob(ctx, st, snap.Config, job); err != nil {
 			return err
 		}
-		if syncErr != nil {
-			return syncErr
+		if !snap.Config.Sync.CleanupOrphans {
+			return nil
 		}
-		if err := st.SetRepoConnections(ctx, conn.Name, names); err != nil {
-			return err
+		err := CleanupOrphansWithLifecycles(ctx, st, snap.Config.Server.DataDir, callerLifecycle, runtimeLifecycle)
+		if errors.Is(err, errReconcileRepositoryLockBusy) {
+			return store.WithDeferral(err)
 		}
-		if cfg.Sync.CleanupOrphans {
-			_, err := ReconcileArtifactsWithLifecycles(
-				ctx, st, cfg.Server.DataDir, true, callerLifecycle,
-				runtimeLifecycle,
-			)
-			if errors.Is(err, errReconcileRepositoryLockBusy) {
-				return store.WithDeferral(err)
-			}
-			return err
-		}
-		return nil
+		return err
 	}
+}
+
+// SyncJob publishes one complete connection membership. Serve coordinates
+// retirement across all connections separately from individual job success.
+func SyncJob(ctx context.Context, st store.Store, cfg *config.Config, job store.Job) error {
+	var conn *config.Connection
+	for i := range cfg.Connections {
+		if cfg.Connections[i].Name == job.Target {
+			// Copy the connection out of the snapshot: the pointer must not
+			// alias the snapshot's backing array across a reload.
+			found := cfg.Connections[i]
+			conn = &found
+			break
+		}
+	}
+	if conn == nil {
+		// Removal can race with a claim. A later addition submits fresh work.
+		return store.WithTerminal(fmt.Errorf("connection %q no longer in config", job.Target))
+	}
+	names, syncErr := SyncConnection(ctx, st, cfg.Server.DataDir, *conn, ACLStore(cfg, st))
+	// Preserve partial progress: one persistently broken repository must
+	// not prevent repositories already fetched during this run from being
+	// indexed. Membership is still replaced only on total success.
+	if err := enqueueIndexJobs(ctx, st, names); err != nil {
+		return err
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	return st.SetRepoConnections(ctx, conn.Name, names)
 }
 
 // enqueueIndexJobs chains indexing after a sync: one job per synced repo
@@ -615,10 +617,24 @@ func CleanupOrphansWithLifecycles(
 	callerLifecycle CallerPublicationLifecycle,
 	runtimeLifecycle ServiceRuntimeLifecycle,
 ) error {
-	_, err := ReconcileArtifactsWithLifecycles(
-		ctx, st, dataDir, true, callerLifecycle, runtimeLifecycle,
-	)
-	return err
+	// Never sweep staging directories or repair unrelated revisions here.
+	release, err := focusedindex.AcquireMutationLock(ctx, filepath.Join(dataDir, "index"))
+	if err != nil {
+		return fmt.Errorf("acquire orphan cleanup lock: %w", err)
+	}
+	defer release()
+	repos, err := st.ListRepos(ctx)
+	if err != nil {
+		return err
+	}
+	invalid := legacyLayoutCollisions(repos)
+	for _, repo := range repos {
+		if _, err := SafeRepoDir(dataDir, repo.Name); err != nil {
+			invalid[repo.Name] = true
+		}
+	}
+	return reconcileOrphanRows(ctx, st, dataDir, true, invalid, callerLifecycle, runtimeLifecycle,
+		newReconcileRepositoryLocks(reconcileRepositoryLockWait), &ReconcileReport{})
 }
 
 // RemoveShards deletes a repo's zoekt shards from $DATA/index. Without this an

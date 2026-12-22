@@ -1890,8 +1890,30 @@ against an old stored target is refused. Check that discovery succeeds
 before relying on the new claims. Removing a connection cancels pending
 syncs for that name with the reason `connection removed`. A worker that
 already acquired the old configuration can finish. A claimed sync that
-finds the name absent fails without retrying. Removal alone leaves stored
-repository claims, checkouts and indexes in place.
+finds the name absent fails without retrying.
+
+After older readers finish, Phebs cancels late submissions and drops
+retired names from repository membership. A drain timeout delays this
+work. Other owners keep their claims and grants. A shared repository
+continues to use the first configured claimant for fetches.
+
+- With the default `sync.cleanup_orphans: false`, unclaimed repositories
+  remain searchable with their existing permissions. Check
+  `/api/repo-status` for `orphaned: true`.
+- With `sync.cleanup_orphans: true`, removing the last connection can
+  delete every unclaimed repository, including mirrors, indexes and
+  grants. Confirm the intended owners before applying `connections: []`.
+  Phebs waits for complete discovery of all configured connections at
+  startup and fresh successful listings for added or modified connections.
+  A failed or partial sync holds deletion until that connection succeeds
+  or is removed. Fix the failing source and request a fresh sync if
+  automatic retries are exhausted.
+
+A busy repository or a failed cleanup produces `config connection
+retirement incomplete`. Phebs retries after five seconds. On restart it
+checks persisted pending syncs and ownership against the startup file
+and repeats discovery before deleting unclaimed rows. With no configured
+sources, startup can finish cleanup immediately.
 
 An index build whose selectors changed during the build is deferred for
 retry. Reload alone does not schedule a full reconciliation of existing

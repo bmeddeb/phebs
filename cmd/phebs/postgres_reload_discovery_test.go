@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/config"
+	reposync "github.com/bmeddeb/phebs/internal/sync"
 	"gopkg.in/yaml.v3"
 )
 
@@ -167,10 +168,43 @@ func checkReloadDiscovery(t *testing.T, backend string) {
 	expect("group")
 	webhook("installation_repositories", "{}")
 	expect("group")
+	// Cleanup is disabled. The old claim disappears while authenticated
+	// search continues to see the checkout and its last publication.
+	srv.wait(t, client, "/api/repo-status", `"orphaned":true`)
+	srv.wait(t, client, "/api/search?q=SharedNeedle", "PushMarker")
 	srv.stop(t, false)
 	logs, err := os.ReadFile(srv.logPath)
 	requireACL(t, err)
 	if bytes.Contains(logs, []byte(old)) || bytes.Contains(logs, []byte(fresh)) {
 		t.Fatal("credential in diagnostics")
 	}
+
+	// Restart with cleanup on and a replacement owner. Its discovery must
+	// run before retirement, even though no old claim remains on disk.
+	cfg.Sync.CleanupOrphans = true
+	cfg.Connections = []config.Connection{{Name: "replacement", Type: "gitea", URL: host.URL, Repos: []string{"team/api"}, Token: fresh}}
+	srv = startProfile(t, cfg)
+	_, client, _ = loginWithKey(t, srv.base, profileEmail)
+	original, err = os.ReadFile(srv.configPath)
+	requireACL(t, err)
+	requireACL(t, yaml.Unmarshal(original, &cfg))
+	expect("list-new", "git-new")
+	srv.wait(t, client, "/api/repo-status", `"orphaned":false`)
+	srv.wait(t, client, "/api/search?q=SharedNeedle", "PushMarker")
+	name, err := reposync.RepoName(host.URL + "/team/api.git")
+	requireACL(t, err)
+	stage := filepath.Join(cfg.Server.DataDir, "index", ".phebs-build-other-worker")
+	requireACL(t, os.Mkdir(stage, 0700))
+	// Remove the final connection while a signed push is being processed.
+	webhook("push", fmt.Sprintf(`{"repository":{"clone_url":%q}}`, host.URL+"/team/api.git"))
+	cfg.Connections = []config.Connection{}
+	reload()
+	srv.until(t, client, "/api/repo-status", func(raw []byte) bool {
+		_, err := os.Stat(reposync.RepoDir(cfg.Server.DataDir, name))
+		return os.IsNotExist(err) && !bytes.Contains(raw, []byte(name))
+	})
+	srv.until(t, client, "/api/search?q=SharedNeedle", func(raw []byte) bool { return !bytes.Contains(raw, []byte("PushMarker")) })
+	_, err = os.Stat(stage)
+	requireACL(t, err)
+	srv.stop(t, false)
 }

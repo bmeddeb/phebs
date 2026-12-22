@@ -20,6 +20,7 @@ var _ serveStore = (*postgres.Store)(nil)
 type serveStore interface {
 	store.Store
 	Probe(context.Context) error
+	ObsoletePendingSyncs(context.Context, []string) ([]string, error)
 	store.JobHistoryStore
 
 	store.AuthStore

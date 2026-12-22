@@ -196,6 +196,13 @@ func (s *reconcileStore) UpsertRepo(_ context.Context, repo store.Repo) error {
 	return nil
 }
 
+func (s *reconcileStore) GetRepoConnections(context.Context, string) ([]string, error) {
+	if s.orphan {
+		return nil, nil
+	}
+	return []string{"c"}, nil
+}
+
 func (s *reconcileStore) RepoStatuses(context.Context) ([]store.RepoStatus, error) {
 	if s.deleted {
 		return nil, nil
@@ -1109,9 +1116,9 @@ func TestDeleteRepoArtifactsRemovesCatalogAndCancelsDerivedJobs(t *testing.T) {
 		store.JobCandidate, store.JobExtract, store.JobResolverCatalog,
 		store.JobCallerLeaf,
 	} {
-		if cancellations[kind] != 2 {
+		if cancellations[kind] != 1 {
 			t.Fatalf(
-				"%s cancellations = %d, want 2 (before and after repo lock)",
+				"%s cancellations = %d, want 1 under the repository lock",
 				kind, cancellations[kind],
 			)
 		}
@@ -1524,5 +1531,32 @@ func TestEnsureRepoArtifactAvailableRejectsDiskCaseAlias(t *testing.T) {
 	}
 	if err := ensureRepoArtifactAvailable(t.Context(), st, dataDir, "host/team/repo", dir); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("disk alias error = %v, want ErrBadInput", err)
+	}
+}
+
+// A stale orphan listing must not authorize even the reversible steps.
+type reclaimedStore struct{ *reconcileStore }
+
+func (s *reclaimedStore) GetRepoConnections(context.Context, string) ([]string, error) {
+	return []string{"other"}, nil
+}
+
+func TestLiveCleanupRechecksOwnership(t *testing.T) {
+	st := &reclaimedStore{&reconcileStore{repo: store.Repo{Name: "example.com/team/live"}, orphan: true}}
+	if err := CleanupOrphans(t.Context(), st, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if st.repo.Deleting || st.deleted || len(st.canceledKinds) != 0 || st.enqueued != 0 {
+		t.Fatal("stale census touched a reclaimed repository")
+	}
+}
+
+func TestInterruptedCleanupKeepsDeletingOnRetryFailure(t *testing.T) {
+	st := &reconcileStore{repo: store.Repo{Name: "example.com/team/retired", Deleting: true}, orphan: true, cancelErr: errors.New("unavailable")}
+	if err := CleanupOrphans(t.Context(), st, t.TempDir()); !errors.Is(err, st.cancelErr) {
+		t.Fatal(err)
+	}
+	if !st.repo.Deleting || st.enqueued != 0 {
+		t.Fatal("interrupted deletion reactivated unverified bytes")
 	}
 }

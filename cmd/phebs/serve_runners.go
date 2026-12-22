@@ -113,14 +113,8 @@ func reconcileServeState(d *serveDeps) error {
 	cfg := d.cfg
 	st := d.st
 
-	// sync pipeline: prune membership of dropped connections, enqueue boot
-	// syncs, run one jittered poller
-	names := make([]string, 0, len(cfg.Connections))
-	for _, c := range cfg.Connections {
-		names = append(names, c.Name)
-	}
-	if err := st.PruneConnections(ctx, names); err != nil {
-		return fmt.Errorf("prune connections: %w", err)
+	if err := recoverConnections(ctx, st, cfg); err != nil {
+		return fmt.Errorf("recover connections: %w", err)
 	}
 	// Stages have no committed owner after process restart. Clean them only at
 	// this startup seam, before any candidate worker can be active; runtime
@@ -182,7 +176,13 @@ func reconcileServeState(d *serveDeps) error {
 			)
 		}
 	}
-	report, reconcileErr := phebssync.ReconcileArtifactsWithCallerLifecycle(
+	// An unclaimed row may belong to a replacement whose first discovery
+	// has not run yet. With no connections, startup can finish deletion now.
+	audit := phebssync.ReconcileArtifactsWithCallerLifecycle
+	if len(cfg.Connections) > 0 {
+		audit = phebssync.AuditBeforeDiscovery
+	}
+	report, reconcileErr := audit(
 		ctx, st, cfg.Server.DataDir, cfg.Sync.CleanupOrphans,
 		d.callerPublications,
 	)
@@ -410,10 +410,10 @@ func startServeSyncRunners(d *serveDeps) error {
 	if err := phebssync.EnqueueMissing(ctx, st, cfg); err != nil {
 		return fmt.Errorf("enqueue sync jobs: %w", err)
 	}
+	d.retirement = newConnectionRetirement(cfg)
+	d.runBackground(d.runConnectionRetirement)
 	runner := &store.Runner{Store: st, Kind: store.JobSync, Owners: owners,
-		Handle: phebssync.HandlerWithLifecycles(
-			d.snapshots, st, d.callerPublications, d.serviceRuntime,
-		),
+		Handle:   d.syncConnection,
 		Interval: cfg.Sync.Interval(), Diagnostics: cfg.Diagnostics.Jobs}
 	fetchRunner := &store.Runner{Store: st, Kind: store.JobFetch, Handle: phebssync.FetchHandler(d.snapshots, st), Owners: owners,
 		Interval: cfg.Sync.Interval(), Diagnostics: cfg.Diagnostics.Jobs}

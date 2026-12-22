@@ -361,9 +361,16 @@ func TestHandlerClassifiesBusyArtifactAuditAsDeferral(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := repowork.Lock(sync.RepoDir(dataDir, repository))
+	defer release()
+	// An unrelated busy but claimed mirror must not block a live sweep.
+	if err := handler(ctx, job); err != nil {
+		t.Fatalf("unrelated mirror: %v", err)
+	}
+	if err := state.SetRepoConnections(ctx, "blocked", nil); err != nil {
+		t.Fatal(err)
+	}
 	started := time.Now()
 	err = handler(ctx, job)
-	release()
 	if !store.IsDeferral(err) || time.Since(started) > 2*time.Second {
 		t.Fatalf("busy cleanup handler = elapsed %s error %v", time.Since(started), err)
 	}
