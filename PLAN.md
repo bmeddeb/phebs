@@ -23965,3 +23965,17 @@ failed retries followed by success.
 - The Mac UI work for this ticket updates role-specific Repos guidance
   and regenerates the OpenAPI snapshot and TypeScript bindings. Verify
   the combined changes on Linux with both storage profiles.
+
+### PHEBS-116 Large-repository freshness
+
+- **2026-12-22 — Baseline selection.** Measure the released v0.3.30
+  Linux amd64 package on Dave using the PHEBS-73 v2 reporter at
+  `a8690e70`. Keep the published default pack selection and supervised
+  SurrealDB. Run the synthetic cold, delta and return cases against
+  one isolated data root. No production code or polling changes.
+- Measure startup through each independently verified milestone. Git
+  import precedes the clock. A restart between revisions limits what
+  these measurements say about continuous operation. Keep the older
+  combined results intact. Different timing boundaries and overlapping
+  work preclude deriving an end-to-end speedup by summing stage costs.
+  Select any absolute target separately after reviewing the observations.

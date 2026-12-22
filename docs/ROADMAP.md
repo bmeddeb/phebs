@@ -10,21 +10,32 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
 - **Shipped.** [v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30)
   renews all 16 signed evidence packs. The [single-node PostgreSQL track](#single-node-postgresql-before-p6)
   is complete. SurrealDB remains the default.
-- **Next contributor work.** [Issue #220](https://github.com/bmeddeb/phebs/issues/220)
-  covers runtime repository configuration. After the reload and backup
-  changes in [#250](https://github.com/bmeddeb/phebs/pull/250), the
-  [agreed next step](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7901000677)
-  is to reconcile changed revisions on known repositories. The
-  [remaining plan](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7707035846)
-  covers connection discovery and watchers, retirement and orphan handling,
-  then administrator visibility and documentation. Today, file-backed
-  SurrealDB servers can [reload `connections` and `revisions`](./guides/OPERATIONS.md#reloading-configuration).
-  PostgreSQL still requires a restart.
+- **On main.** Six of the seven parts of the
+  [runtime configuration plan](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7707035846)
+  have merged. Servers started with `-config` can [reload connections and
+  revision mappings on SIGHUP](./guides/OPERATIONS.md#reloading-configuration)
+  on supervised
+  SurrealDB and [PostgreSQL](https://github.com/bmeddeb/phebs/pull/259).
+  Reload now updates [discovery and local watchers](https://github.com/bmeddeb/phebs/pull/260),
+  [retires removed connections](https://github.com/bmeddeb/phebs/pull/261)
+  and reports [progress to administrators](https://github.com/bmeddeb/phebs/pull/262)
+  through `GET /api/reload-status`. On the published v0.3.30 package,
+  PostgreSQL configuration changes still require a restart.
+- **Remaining contributor work.** [PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/)
+  tracks [PR 4 of #220](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7901000677).
+  Revision edits appear in status on main. Until automatic scheduling lands,
+  [refresh and reindex affected repositories](./guides/OPERATIONS.md#checking-revision-changes).
+  Verify additions, renames and removals with unchanged HEAD on both stores
+  before closing #220. A Repos page revision editor is a later proposal.
+- **Large-repository freshness.** [PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/)
+  measures time to usable search, settled evidence and a current service
+  catalog on Dave. Compare a cold start, a one-file change and a return to
+  the original content. The [baseline](./BACKLOG.md#large-repository-freshness)
+  includes a restart for each revision. A numerical target remains open.
 - **Scheduled maintenance.** [PHEBS-110](https://kite.meddeb.me/phebs/browse/PHEBS-110/)
   targets March 12, 2027 for the next renewal. All v0.3.30 records expire
   on March 20, 2027 at 23:59:59 UTC.
 - **Deferred.** [P6 fleet deployment](#on-demand) remains unscheduled.
-  The absolute freshness target for large repositories is still undecided.
 
 ## Historical planning notes
 

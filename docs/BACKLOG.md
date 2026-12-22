@@ -1,9 +1,47 @@
 # phebs · active backlog
 
-**December 21, 2026.** The [PostgreSQL milestone](#postgresql-before-fleet-deployment-phebs-7597)
-is complete. See the [current roadmap](./ROADMAP.md#release-and-next-work)
-for the contributor sequence and the next pack renewal. Older dated entries
-record the original acceptance criteria and outcomes.
+**December 22, 2026.** The [PostgreSQL milestone](#postgresql-before-fleet-deployment-phebs-7597)
+is complete. The [current roadmap](./ROADMAP.md#release-and-next-work)
+distinguishes the published package from changes on main. The next
+[pack renewal](https://kite.meddeb.me/phebs/browse/PHEBS-110/) targets
+March 12, 2027.
+
+## Runtime configuration
+
+The merged work covers [PostgreSQL reload parity](../PLAN.md#phebs-111-postgresql-configuration-reload),
+[discovery](../PLAN.md#phebs-112-dynamic-connection-discovery-and-local-watchers),
+[retirement](../PLAN.md#phebs-113-connection-retirement-and-orphan-handling)
+and [operator visibility](../PLAN.md#phebs-114-configuration-reload-status).
+[PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/) tracks the
+[remaining contributor work](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7901000677).
+Schedule only affected repositories, coalesce watcher requests, retry
+incomplete submissions and preserve the last good index on an unresolved
+ref. Verify selector changes through reload, jobs and search. Update the
+manual scheduling report and operator guidance when that path lands.
+
+## Large-repository freshness
+
+[PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/) uses the
+[combined-scale integration test](../spike/t421/combined_scale_native_linux_test.go)
+and [PHEBS-73 timing checks](../spike/t421/combined_scale_attribution_test.go).
+Run the v0.3.30 Linux amd64 package on Dave with default pack selection
+and SurrealDB 3.2.0. Use a fresh data root for the sequence of 2,031,604
+files and 10,000 services. Keep it across A, B and the return to A.
+B changes one file and renames one catalog service.
+
+- Record Git import separately. Start each clock immediately before server
+  launch. Include startup and report first observations at the five-second
+  polling cadence plus request time.
+- Require a search hit for the expected commit, matching observation and
+  extraction generations, and the expected catalog version with all live
+  services current. Separate any accepted missing-SCIP refusals from
+  successful extraction.
+- Record actual partition reuse, overlapping work, waits, unattributed
+  time, peak process-tree RSS and data size. Keep incomplete observations
+  explicit. Use the measurements to identify the next bottleneck before
+  selecting a freshness target.
+
+## Earlier acceptance criteria and outcomes
 
 T31.1 bounded pipeline diagnostics and Epic 32's complete microservice v2
 contract/validation gate are retained in the completed backlog. T32.5 recorded
