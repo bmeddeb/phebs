@@ -68,6 +68,7 @@ func TestCombinedTimingColdDeltaAndReturn(t *testing.T) {
 	}{{"cold", 0}, {"delta", 2}, {"a-return", 2}} {
 		t.Run(epoch.name, func(t *testing.T) {
 			ready, sample := combinedTimingFixture()
+			ready.SearchTrace = &combinedSearchTrace{}
 			sample.EvidenceReady, sample.CatalogReady = false, false
 			ready.observe(ready.start.Add(11*time.Second), sample)
 			sample.EvidenceReady = true
@@ -84,7 +85,8 @@ func TestCombinedTimingColdDeltaAndReturn(t *testing.T) {
 			log += combinedTimingLog(ready.start.Add(30*time.Second), "generation chunk lifecycle: ", chunk)
 			timing, err := combinedAnalyzeTiming(strings.NewReader(log), ready, "example.invalid/timing", ready.start.Add(30*time.Second), 3)
 			if err != nil || timing.ReusedPartitions != epoch.reused || timing.ReportedPartitions != 3 || timing.BusySeconds != 17 || timing.UnattributedSeconds != 1 || timing.ObservedWaitSeconds != 12 ||
-				timing.IndexHandleSeconds != 10 || timing.PartitionAttempts != 3 || timing.ExecutorSeconds != .06 {
+				timing.IndexHandleSeconds != 10 || timing.Readiness.SearchTrace.IndexDoneSeconds != 11 ||
+				timing.PartitionAttempts != 3 || timing.ExecutorSeconds != .06 {
 				t.Fatalf("timing=%+v err=%v", timing, err)
 			}
 			if *timing.Readiness.SearchSeconds != 11 || *timing.Readiness.EvidenceSeconds != 15 || *timing.Readiness.CatalogSeconds != 30 {

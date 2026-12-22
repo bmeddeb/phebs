@@ -176,3 +176,39 @@ func TestCombinedScaleSearchTrace(t *testing.T) {
 		t.Fatal("unbounded or missing samples")
 	}
 }
+
+func TestCombinedScaleCommittedProjection(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "catalogs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "b.json")
+	run := combinedScaleRun{request: combinedScaleRequest{Work: dir}, catalogs: map[string]string{"b": path}}
+	catalog := servicecatalog.Catalog{
+		Authority: servicecatalog.Authority{Kind: servicecatalog.AuthorityOperator, ID: combinedAuthorityID, Version: combinedAuthorityB},
+		Services:  []servicecatalog.Service{{Key: "example", DisplayName: "example-b"}},
+	}
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const commit = "0123456789012345678901234567890123456789"
+	if err := run.installCatalog("b", commit); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.installCatalog("b", "invalid"); err == nil {
+		t.Fatal("invalid commit replaced projection")
+	}
+	installed, err := os.ReadFile(run.catalogPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Authority.Kind, catalog.Authority.Version = servicecatalog.AuthorityCommitted, commit
+	var got servicecatalog.Catalog
+	if err := json.Unmarshal(installed, &got); err != nil || !reflect.DeepEqual(got, catalog) {
+		t.Fatalf("projection changed catalog: %v", err)
+	}
+}

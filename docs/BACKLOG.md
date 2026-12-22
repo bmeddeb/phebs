@@ -47,22 +47,73 @@ succeeded and two field-reference partitions reported the expected
 missing-SCIP refusal. All 10,000 services were current at the matching
 commit and catalog version. Exactly one row changed on each update.
 
-### What to investigate next
-
-The indexing job logged completion about 224 seconds into B and 229
-seconds into the return. The first matching search response followed
-roughly 108 and 110 seconds later. Trace index publication, searcher
-refresh and individual probe timings to distinguish visibility delay
-from request latency. Then measure the same change with a continuously
-running server before choosing a target.
-
 The [timing report](../spike/t421/combined_scale_attribution_test.go)
 accounts for overlapping handlers once. B had 238.2 seconds of observed
 work, 141.7 seconds of waiting outside that work and 78.4 seconds
 unattributed. The return had 245.8, 139.3 and 80.6 seconds respectively.
-These are whole-window totals. They do not explain the search gap on
-their own. Peak process-tree RSS was 3.05 GiB. The data directory grew
+These are whole-window totals. Peak process-tree RSS was 3.05 GiB. The data directory grew
 from 18.83 GiB after A to 20.32 GiB after the return.
+
+### Continuous updates and traced restarts
+
+The [continuous run](../spike/t421/results/phebs-116-continuous-v0.3.30.json)
+and [restart control](../spike/t421/results/phebs-116-restart-v0.3.30.json)
+used the same release, pack selection, backend, hardware and three commits.
+The [v3 reporter](../PLAN.md#phebs-116-large-repository-freshness) at
+`dc21afd9` ran them separately on Dave (12 CPUs, 14.89 GiB RAM).
+Each sequence used its own fresh directory. All times below are seconds.
+
+| Mode | Revision | Search | Evidence settled | Catalog current | Reused partitions |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Continuous | Cold A | 488.1 | 518.2 | 613.8 | 0 / 64 |
+| Continuous | B | 241.7 | 272.0 | 368.1 | 21 / 64 |
+| Continuous | Return to A | 247.0 | 277.4 | 368.4 | 21 / 64 |
+| Restart | Cold A | 493.3 | 533.5 | 629.1 | 0 / 64 |
+| Restart | B | 327.6 | 368.1 | 459.1 | 21 / 64 |
+| Restart | Return to A | 339.0 | 374.4 | 465.5 | 21 / 64 |
+
+Both cold clocks and all restart clocks start at launch after import.
+For B and the return, the live clock includes Git import (0.029 and
+0.021 seconds) and watcher detection. The process stayed up and read
+the new commit-bound catalog at the same path. Restarting with the
+original operator catalog took 80.6 and 81.6 seconds just to reach
+health on the two updates. The catalog bindings differ, and each mode
+ran once. Treat the differences as observations. All six epochs met
+the same search, evidence and catalog checks, including the two
+expected missing-SCIP refusals and one changed row per update.
+
+Live B spent 228.6 seconds in observed handlers, 138.0 waiting outside
+those intervals and 1.5 unattributed. The return recorded 237.9, 129.2
+and 1.3 seconds respectively. These whole-window categories count
+overlaps once. Search can run during any category. Peak tree RSS reached
+4.43 GiB in the live sequence and 3.14 GiB in the restart control.
+The final data directories occupied 20.30 and 20.32 GiB respectively.
+
+### Why search took another 110 seconds
+
+| Update | Matching controls and first probe | Job logged done | Warming replies | First hit after job log |
+| --- | ---: | ---: | ---: | ---: |
+| Continuous B | 126.4 | 136.4 | 7 | 105.3 |
+| Continuous return | 126.4 | 136.2 | 8 | 110.9 |
+| Restart B | 212.2 | 224.5 | 7 | 103.1 |
+| Restart return | 218.4 | 227.7 | 8 | 111.3 |
+
+Repository status and the source and search manifests already matched
+when each probe started. The job logs have one-second resolution and
+can trail that status. Each failed attempt took about ten seconds and
+returned HTTP 409 with the generation-warming detail. The test waited
+five seconds between turns. The first probe through the first correct
+hit spanned 115–121 seconds on these updates. No probe returned a stale
+or empty result. The wait includes concurrent server work and polling.
+
+A separate load of the final stopped live index took 110.1 seconds.
+The [exact reader](../internal/search/whole.go) validates 91 shards
+(19.04 GB), checks the source records, then hashes the same shards
+again on the descriptors that Zoekt will map. The [profile and stage
+measurements](../PLAN.md#phebs-116-large-repository-freshness) identify
+the two full reads as the largest cost. Investigate a single validated
+read per shard while retaining all identity and publication checks.
+Repeat the live comparison before choosing a numerical target.
 
 ## Earlier acceptance criteria and outcomes
 

@@ -1,0 +1,468 @@
+{
+  "mode": "continuous",
+  "schema": "phebs60-combined-scale-v3",
+  "runtime_version": "v0.3.30",
+  "runtime_commit": "9799d15c8675abceec0062cf399b0648fab76e1e",
+  "plan_schema": "t421-combined-gate-plan-v4",
+  "package_default": "",
+  "regular_files": 2031604,
+  "services": 10000,
+  "host_mem_total_bytes": 15991529472,
+  "host_cpus": 12,
+  "epochs": [
+    {
+      "epoch": 1,
+      "logical_revision": "a",
+      "commit": "d84f49c0ea97f9c5d6ab6fcd796c1ae4253616a9",
+      "import_seconds": 8.492121226,
+      "converge_seconds": 613.782927536,
+      "peak_tree_rss_bytes": 3493515264,
+      "peak_server_rss_bytes": 1117581312,
+      "min_mem_available_bytes": 10464813056,
+      "data_root_bytes": 20238471168,
+      "catalog_service_count": 10000,
+      "live_service_count": 10000,
+      "current_count": 10000,
+      "state_control_revision": 41,
+      "changed_services": 10000,
+      "changed_at_moved": -1,
+      "renamed_display_name": "svc.load-05000",
+      "observation_records": 21601,
+      "observation_partitions": 0,
+      "observation_materialized": 0,
+      "extraction_partitions": 64,
+      "extraction_materialized": 64,
+      "extraction_domains": 10,
+      "extraction_refused_field_reference": 2,
+      "index_seconds": 368.448,
+      "reused_partitions": 0,
+      "startup_health_seconds": 2.504561025,
+      "timing": {
+        "schema": "phebs-epoch-timing-v1",
+        "readiness": {
+          "search_trace": {
+            "index_done_seconds": 370.087761106,
+            "indexed_status_seconds": 362.941905894,
+            "matching_controls_seconds": 362.966919527,
+            "probes": [
+              {
+                "start_seconds": 362.966921106,
+                "duration_seconds": 10.000683191,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 377.993071296,
+                "duration_seconds": 10.001494082,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 393.020674006,
+                "duration_seconds": 10.001200846,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 408.04749194,
+                "duration_seconds": 10.000879538,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 423.069414834,
+                "duration_seconds": 10.00112394,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 438.095490392,
+                "duration_seconds": 10.001281881,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 453.123461386,
+                "duration_seconds": 10.001096045,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 468.159760675,
+                "duration_seconds": 10.002607313,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 483.187496756,
+                "duration_seconds": 4.891480434,
+                "http_status": 200,
+                "outcome": "current"
+              }
+            ],
+            "omitted": 0
+          },
+          "search_ready_seconds": 488.079039634,
+          "evidence_settled_seconds": 518.247906014,
+          "catalog_ready_seconds": 613.782902624,
+          "extraction_generation": "sha256:078461e33bddf9cae04699686196fa92fe0d0a3c317de00ce687a2a8caf0fefd",
+          "observation_generation": "sha256:5f3bb3c56a99c419c00261197f1a7bd9d38054c2434273c610e61d3d865d72d1",
+          "source_generation": "sha256:4c3ade813dc34d183d0ab05444ce3e8c8f8712da1bd7cb8d2dfb1f50a7cb9d94"
+        },
+        "elapsed_seconds": 613.782927536,
+        "observed_busy_seconds": 458.154,
+        "observed_wait_seconds": 56.212999999999965,
+        "unattributed_seconds": 99.41592753600003,
+        "stages": [
+          {
+            "stage": "caller_leaf_job",
+            "busy_seconds": 15.231,
+            "deferred_wait_seconds": 13
+          },
+          {
+            "stage": "candidate_manifest_job",
+            "busy_seconds": 21.226,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "connection_sync_job",
+            "busy_seconds": 0.015,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction-partitions",
+            "busy_seconds": 74.334,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction_job",
+            "busy_seconds": 4.445,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "indexing_job",
+            "busy_seconds": 368.448,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "resolver_catalog_job",
+            "busy_seconds": 52.242,
+            "deferred_wait_seconds": 66
+          }
+        ],
+        "reused_partitions": 0,
+        "reported_partitions": 64,
+        "terminal_partitions": 2,
+        "index_handle_seconds": 368.448,
+        "unfinished_handles": 0,
+        "partition_attempts": 64,
+        "source_acquire_handle_seconds": 28.108,
+        "executor_handle_seconds": 44.439,
+        "result_handle_seconds": 0.233,
+        "assembly_handle_seconds": 6.838,
+        "timestamp_resolution_seconds": 1
+      }
+    },
+    {
+      "epoch": 2,
+      "logical_revision": "b",
+      "commit": "c11484fd6a566601cff0020ef795cf5553e2e730",
+      "import_seconds": 0.028810836,
+      "converge_seconds": 368.105958572,
+      "peak_tree_rss_bytes": 3050397696,
+      "peak_server_rss_bytes": 1416802304,
+      "min_mem_available_bytes": 11390644224,
+      "data_root_bytes": 21061201920,
+      "catalog_service_count": 10000,
+      "live_service_count": 10000,
+      "current_count": 10000,
+      "state_control_revision": 44,
+      "changed_services": 1,
+      "changed_at_moved": 1,
+      "renamed_display_name": "svc.load-05000-b",
+      "observation_records": 21601,
+      "observation_partitions": 0,
+      "observation_materialized": 0,
+      "extraction_partitions": 64,
+      "extraction_materialized": 64,
+      "extraction_domains": 10,
+      "extraction_refused_field_reference": 2,
+      "index_seconds": 134.781,
+      "reused_partitions": 21,
+      "startup_health_seconds": 0,
+      "timing": {
+        "schema": "phebs-epoch-timing-v1",
+        "readiness": {
+          "search_trace": {
+            "index_done_seconds": 136.364614702,
+            "indexed_status_seconds": 126.37321687,
+            "matching_controls_seconds": 126.428567423,
+            "probes": [
+              {
+                "start_seconds": 126.428568916,
+                "duration_seconds": 10.000786487,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 141.493773325,
+                "duration_seconds": 10.001497769,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 156.552639069,
+                "duration_seconds": 10.001046298,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 171.609399692,
+                "duration_seconds": 10.001176771,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 186.674751345,
+                "duration_seconds": 10.001559406,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 201.770918091,
+                "duration_seconds": 10.00165391,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 216.86207758,
+                "duration_seconds": 10.001452289,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 231.94561086,
+                "duration_seconds": 9.70489261,
+                "http_status": 200,
+                "outcome": "current"
+              }
+            ],
+            "omitted": 0
+          },
+          "search_ready_seconds": 241.650660722,
+          "evidence_settled_seconds": 271.996903378,
+          "catalog_ready_seconds": 368.105934386,
+          "extraction_generation": "sha256:2f366a925e1f552950bcced59a15238e8bda822c42b5f29d03745119391539c3",
+          "observation_generation": "sha256:495dae1a949af8d31aac891a3a5e570a82270302cedd09e6ad67fb97cfd42b9f",
+          "source_generation": "sha256:109e6b0e35c400d2a5ae9f5dc74cf63bf37abe4a4cb7afa50623d54af31c45f7"
+        },
+        "elapsed_seconds": 368.105958572,
+        "observed_busy_seconds": 228.563,
+        "observed_wait_seconds": 138.011343871,
+        "unattributed_seconds": 1.5316147010000236,
+        "stages": [
+          {
+            "stage": "caller_leaf_job",
+            "busy_seconds": 14.733,
+            "deferred_wait_seconds": 13
+          },
+          {
+            "stage": "candidate_manifest_job",
+            "busy_seconds": 21.517,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "connection_sync_job",
+            "busy_seconds": 0.052,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction-partitions",
+            "busy_seconds": 73.289,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction_job",
+            "busy_seconds": 6.989,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "indexing_job",
+            "busy_seconds": 134.781,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "resolver_catalog_job",
+            "busy_seconds": 77.17,
+            "deferred_wait_seconds": 222.741343871
+          }
+        ],
+        "reused_partitions": 21,
+        "reported_partitions": 64,
+        "terminal_partitions": 2,
+        "index_handle_seconds": 134.781,
+        "unfinished_handles": 0,
+        "partition_attempts": 64,
+        "source_acquire_handle_seconds": 27.087,
+        "executor_handle_seconds": 46.545,
+        "result_handle_seconds": 0.094,
+        "assembly_handle_seconds": 7.329,
+        "timestamp_resolution_seconds": 1
+      }
+    },
+    {
+      "epoch": 3,
+      "logical_revision": "a-return",
+      "commit": "67758255e398db5dc0e32804fc4b4828280091d7",
+      "import_seconds": 0.021426525,
+      "converge_seconds": 368.443022813,
+      "peak_tree_rss_bytes": 4757020672,
+      "peak_server_rss_bytes": 1462644736,
+      "min_mem_available_bytes": 9732509696,
+      "data_root_bytes": 21795405824,
+      "catalog_service_count": 10000,
+      "live_service_count": 10000,
+      "current_count": 10000,
+      "state_control_revision": 47,
+      "changed_services": 1,
+      "changed_at_moved": 1,
+      "renamed_display_name": "svc.load-05000",
+      "observation_records": 21601,
+      "observation_partitions": 0,
+      "observation_materialized": 0,
+      "extraction_partitions": 64,
+      "extraction_materialized": 64,
+      "extraction_domains": 10,
+      "extraction_refused_field_reference": 2,
+      "index_seconds": 134.833,
+      "reused_partitions": 21,
+      "startup_health_seconds": 0,
+      "timing": {
+        "schema": "phebs-epoch-timing-v1",
+        "readiness": {
+          "search_trace": {
+            "index_done_seconds": 136.167316662,
+            "indexed_status_seconds": 126.340805661,
+            "matching_controls_seconds": 126.408336899,
+            "probes": [
+              {
+                "start_seconds": 126.40833842,
+                "duration_seconds": 10.001652329,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 141.477573042,
+                "duration_seconds": 10.001709852,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 156.54242747,
+                "duration_seconds": 10.001123679,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 171.594558718,
+                "duration_seconds": 10.001737808,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 186.663749891,
+                "duration_seconds": 10.001570266,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 201.743473383,
+                "duration_seconds": 10.001644311,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 216.832102724,
+                "duration_seconds": 10.001237267,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 231.938514016,
+                "duration_seconds": 10.001211589,
+                "http_status": 409,
+                "outcome": "warming"
+              },
+              {
+                "start_seconds": 247.018427125,
+                "duration_seconds": 0.007762922,
+                "http_status": 200,
+                "outcome": "current"
+              }
+            ],
+            "omitted": 0
+          },
+          "search_ready_seconds": 247.026224014,
+          "evidence_settled_seconds": 277.40350337899997,
+          "catalog_ready_seconds": 368.443000591,
+          "extraction_generation": "sha256:ac5a796dad259fb623a06b2511c73022ab1f004129679f4a6298ddbca437ff55",
+          "observation_generation": "sha256:96561408e7305b9fde7cc2ee5f027d489eebbcea145adc0dd3b1e2c6df5d6e56",
+          "source_generation": "sha256:4dd4f6e09081fde1d50c9087927ba938c7b6dc77f2e54e11d8ce65021902a901"
+        },
+        "elapsed_seconds": 368.443022813,
+        "observed_busy_seconds": 237.931,
+        "observed_wait_seconds": 129.17770617299996,
+        "unattributed_seconds": 1.3343166400000541,
+        "stages": [
+          {
+            "stage": "caller_leaf_job",
+            "busy_seconds": 14.066,
+            "deferred_wait_seconds": 14
+          },
+          {
+            "stage": "candidate_manifest_job",
+            "busy_seconds": 21.643,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "connection_sync_job",
+            "busy_seconds": 0.054,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction-partitions",
+            "busy_seconds": 75.56,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction_job",
+            "busy_seconds": 14.443,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "indexing_job",
+            "busy_seconds": 134.833,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "resolver_catalog_job",
+            "busy_seconds": 77.673,
+            "deferred_wait_seconds": 221.275706173
+          }
+        ],
+        "reused_partitions": 21,
+        "reported_partitions": 64,
+        "terminal_partitions": 2,
+        "index_handle_seconds": 134.833,
+        "unfinished_handles": 0,
+        "partition_attempts": 64,
+        "source_acquire_handle_seconds": 27.876,
+        "executor_handle_seconds": 47.426,
+        "result_handle_seconds": 0.098,
+        "assembly_handle_seconds": 8.035,
+        "timestamp_resolution_seconds": 1
+      }
+    }
+  ],
+  "elapsed_seconds": 1410.922518899
+}

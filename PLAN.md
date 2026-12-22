@@ -23996,3 +23996,52 @@ failed retries followed by success.
   log timestamps. Measure the publication and query paths separately
   before assigning a cause or choosing a target. The [baseline](docs/BACKLOG.md#large-repository-freshness)
   covers one SurrealDB run with a restart for each revision.
+- **2026-12-22 — Continuous operation and search timing.** The opt-in
+  v3 reporter at `dc21afd9` accepts `mode` of `continuous` or `restart`
+  in the native test's request. Omitting it retains the v2 restart
+  protocol. The [live sequence](spike/t421/results/phebs-116-continuous-v0.3.30.json)
+  launches one server. Install each catalog by atomic rename before
+  moving the watched ref. Use a committed projection at a stable path
+  because a running server pins an operator catalog's version. The
+  projection changes the authority kind and uses the exact expected
+  Git commit as its version. Check the actual imported ref against the
+  plan, the selected commit and version against that ref, and the renamed
+  row and all 10,000 timestamps against the preceding inventory.
+  The [restart control](spike/t421/results/phebs-116-restart-v0.3.30.json)
+  keeps the original operator selections and starts one process per epoch.
+- Cold and restarted clocks begin at launch. Live delta clocks begin
+  immediately before fast-import so no watcher work escapes the clock.
+  The live import is part of the reported duration. Reset the sampler
+  and record the shared log's byte offset at each transition. The first
+  two live epochs validate the converged files and analyze only their
+  own log range before the next update. Join the server on the final
+  epoch or on error. Preserve all generation and refusal checks.
+- On the existing five-second poll plus request time, record the first
+  matching repository status, paired source and search controls, and
+  authenticated search attempts. The controls establish matching
+  identities only. A search hit still requires the exact repository,
+  root file and commit. The trace adds at most one bounded search
+  manifest read per indexed turn until the controls match. It keeps
+  the first 31 attempts and the latest, counts omissions and stores
+  status and classification without response bodies. The job log has
+  one-second precision. Its completion event can follow the first
+  matching status and probe, so report both clock origins.
+- **2026-12-22 — Reader cost.** The [comparison](docs/BACKLOG.md#large-repository-freshness)
+  points to the first exact whole-repository reader load. A read-only
+  Go test overlay on Dave opened the stopped live return index, checked
+  its commit and source digest against the report, and timed an empty
+  `wholeCache.load` with the CPU profiler enabled. The relevant search,
+  focused index and repository index sources matched v0.3.30. The load
+  took 110.068 seconds of wall time. Of 112.18 sampled CPU seconds,
+  `focusedindex.DigestRegularFileContext` accounted for 47.62 and
+  `search.digestShardFileContext` for 47.52. The first verifies published
+  content. The second hashes the exact open file that Zoekt maps.
+- A separate pass over the same stopped generation measured
+  `focusedindex.ValidateWholePublishedContext` (49.328 seconds),
+  `repositoryindex.ValidatePublished` (13.184 seconds) and
+  `materializeStaticShards` (48.888 seconds) in that order. These
+  diagnostics isolate costs outside the live run. Do not add them to
+  request latency. Next, test whether validation and mapping can share
+  one verified descriptor per shard while preserving replacement,
+  mutation, cancellation, source, metadata and final generation checks.
+  Keep the numerical target open for a separate decision.

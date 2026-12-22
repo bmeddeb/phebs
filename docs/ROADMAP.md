@@ -27,12 +27,13 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   Verify additions, renames and removals with unchanged HEAD on both stores
   before closing #220. A Repos page revision editor is a later proposal.
 - **Large-repository freshness.** [PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/)
-  recorded a [freshness baseline](./BACKLOG.md#large-repository-freshness)
-  on Dave with v0.3.30, SurrealDB and 10,000 services. Times include
-  a server restart for each revision. After a one-file
-  change, search was usable at 5m 32s, evidence settled at 6m 07s and the
-  catalog was current at 7m 38s. Next, trace the time from index completion
-  to the first matching search result. A numerical target remains open.
+  measured [three readiness milestones](./BACKLOG.md#large-repository-freshness)
+  on Dave with v0.3.30, SurrealDB and 10,000 services. With the server
+  running, the one-file update reached search in 4m 02s, settled evidence
+  in 4m 32s and a current catalog in 6m 08s. Loading the exact search
+  reader took 110 seconds in isolation. Next, investigate whether the
+  reader can validate and open each shard in one pass while retaining
+  the same integrity checks. A numerical target remains open.
 - **Scheduled maintenance.** [PHEBS-110](https://kite.meddeb.me/phebs/browse/PHEBS-110/)
   targets March 12, 2027 for the next renewal. All v0.3.30 records expire
   on March 20, 2027 at 23:59:59 UTC.
