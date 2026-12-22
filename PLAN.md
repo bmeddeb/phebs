@@ -23988,3 +23988,11 @@ failed retries followed by success.
   failure still needs an exact matching missing-SCIP refusal record for
   each failed partition. Keep the original result and start the corrected
   sequence on a fresh data root. No change to the package or polling rate.
+- **2026-12-22 — Measurement outcome.** The corrected test at
+  `97e6653f` completed [all three revisions](spike/t421/results/phebs-116-v0.3.30.json).
+  Both updates reused 21 of 64 partitions. The first matching search
+  response trailed the indexing job's completion by roughly 108 seconds
+  for B and 110 seconds on return, based on whole-second import and job
+  log timestamps. Measure the publication and query paths separately
+  before assigning a cause or choosing a target. The [baseline](docs/BACKLOG.md#large-repository-freshness)
+  covers one SurrealDB run with a restart for each revision.

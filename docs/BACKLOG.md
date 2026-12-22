@@ -21,25 +21,48 @@ manual scheduling report and operator guidance when that path lands.
 
 ## Large-repository freshness
 
-[PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/) uses the
-[combined-scale integration test](../spike/t421/combined_scale_native_linux_test.go)
-and [PHEBS-73 timing checks](../spike/t421/combined_scale_attribution_test.go).
-Run the v0.3.30 Linux amd64 package on Dave with default pack selection
-and SurrealDB 3.2.0. Use a fresh data root for the sequence of 2,031,604
-files and 10,000 services. Keep it across A, B and the return to A.
-B changes one file and renames one catalog service.
+[PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/) recorded
+[one complete sequence](../spike/t421/results/phebs-116-v0.3.30.json)
+on Dave on December 22, 2026. The [native test](../spike/t421/combined_scale_native_linux_test.go)
+at `97e6653f` ran the published Linux amd64 v0.3.30 package with its default
+packs and SurrealDB 3.2.0. The synthetic repository contained 2,031,604
+files and the catalog listed 10,000 services. The server started with a
+fresh data directory and reused it across restarts. B changed one file
+and renamed one service.
 
-- Record Git import separately. Start each clock immediately before server
-  launch. Include startup and report first observations at the five-second
-  polling cadence plus request time.
-- Require a search hit for the expected commit, matching observation and
-  extraction generations, and the expected catalog version with all live
-  services current. Separate any accepted missing-SCIP refusals from
-  successful extraction.
-- Record actual partition reuse, overlapping work, waits, unattributed
-  time, peak process-tree RSS and data size. Keep incomplete observations
-  explicit. Use the measurements to identify the next bottleneck before
-  selecting a freshness target.
+### First observed readiness in seconds
+
+| Revision | Healthy | Search | Evidence settled | Catalog current | Reused partitions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold A | 2.5 | 488.1 | 508.2 | 608.7 | 0 / 64 |
+| B | 79.6 | 331.8 | 367.3 | 458.3 | 21 / 64 |
+| Return to A | 81.6 | 339.1 | 369.5 | 465.7 | 21 / 64 |
+
+All timings start at server launch. Git import took 8.5 seconds
+for A and under 0.04 seconds for each update, outside the clock. Polls
+were five seconds apart plus request time. Search required an authenticated
+root `go.mod` hit for the exact commit. Evidence required matching
+observation and extraction generations. In every revision 62 partitions
+succeeded and two field-reference partitions reported the expected
+missing-SCIP refusal. All 10,000 services were current at the matching
+commit and catalog version. Exactly one row changed on each update.
+
+### What to investigate next
+
+The indexing job logged completion about 224 seconds into B and 229
+seconds into the return. The first matching search response followed
+roughly 108 and 110 seconds later. Trace index publication, searcher
+refresh and individual probe timings to distinguish visibility delay
+from request latency. Then measure the same change with a continuously
+running server before choosing a target.
+
+The [timing report](../spike/t421/combined_scale_attribution_test.go)
+accounts for overlapping handlers once. B had 238.2 seconds of observed
+work, 141.7 seconds of waiting outside that work and 78.4 seconds
+unattributed. The return had 245.8, 139.3 and 80.6 seconds respectively.
+These are whole-window totals. They do not explain the search gap on
+their own. Peak process-tree RSS was 3.05 GiB. The data directory grew
+from 18.83 GiB after A to 20.32 GiB after the return.
 
 ## Earlier acceptance criteria and outcomes
 

@@ -1,0 +1,287 @@
+{
+  "schema": "phebs60-combined-scale-v2",
+  "runtime_version": "v0.3.30",
+  "runtime_commit": "9799d15c8675abceec0062cf399b0648fab76e1e",
+  "plan_schema": "t421-combined-gate-plan-v4",
+  "package_default": "",
+  "regular_files": 2031604,
+  "services": 10000,
+  "host_mem_total_bytes": 15991529472,
+  "host_cpus": 12,
+  "epochs": [
+    {
+      "epoch": 1,
+      "logical_revision": "a",
+      "commit": "d84f49c0ea97f9c5d6ab6fcd796c1ae4253616a9",
+      "import_seconds": 8.518128569,
+      "converge_seconds": 608.706276516,
+      "peak_tree_rss_bytes": 3275194368,
+      "peak_server_rss_bytes": 1123319808,
+      "min_mem_available_bytes": 10688229376,
+      "data_root_bytes": 20222955520,
+      "catalog_service_count": 10000,
+      "live_service_count": 10000,
+      "current_count": 10000,
+      "state_control_revision": 41,
+      "changed_services": 10000,
+      "changed_at_moved": -1,
+      "renamed_display_name": "svc.load-05000",
+      "observation_records": 21601,
+      "observation_partitions": 0,
+      "observation_materialized": 0,
+      "extraction_partitions": 64,
+      "extraction_materialized": 64,
+      "extraction_domains": 10,
+      "extraction_refused_field_reference": 2,
+      "index_seconds": 368.039,
+      "reused_partitions": 0,
+      "startup_health_seconds": 2.504498094,
+      "timing": {
+        "schema": "phebs-epoch-timing-v1",
+        "readiness": {
+          "search_ready_seconds": 488.065117096,
+          "evidence_settled_seconds": 508.161736162,
+          "catalog_ready_seconds": 608.706253218,
+          "extraction_generation": "sha256:e1d29a2d5f5167227a557b60e55451461cac073a4792f684a2134118a678bb73",
+          "observation_generation": "sha256:ad1ea5d47ee630e9b052b42c883ef19ccb456973a9ed08c91d6be5f8b28df1b7",
+          "source_generation": "sha256:34f9a53da6762b82d23605c7ea1a18fd5b1d5bbae19d0efe917f9cb650769191"
+        },
+        "elapsed_seconds": 608.706276516,
+        "observed_busy_seconds": 457.207,
+        "observed_wait_seconds": 44.75799999999998,
+        "unattributed_seconds": 106.74127651600003,
+        "stages": [
+          {
+            "stage": "caller_leaf_job",
+            "busy_seconds": 15.483,
+            "deferred_wait_seconds": 13
+          },
+          {
+            "stage": "candidate_manifest_job",
+            "busy_seconds": 21.16,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "connection_sync_job",
+            "busy_seconds": 0.015,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction-partitions",
+            "busy_seconds": 73.768,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction_job",
+            "busy_seconds": 5.133,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "indexing_job",
+            "busy_seconds": 368.039,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "resolver_catalog_job",
+            "busy_seconds": 51.656,
+            "deferred_wait_seconds": 53
+          }
+        ],
+        "reused_partitions": 0,
+        "reported_partitions": 64,
+        "terminal_partitions": 2,
+        "index_handle_seconds": 368.039,
+        "unfinished_handles": 0,
+        "partition_attempts": 64,
+        "source_acquire_handle_seconds": 28.388,
+        "executor_handle_seconds": 43.98,
+        "result_handle_seconds": 0.116,
+        "assembly_handle_seconds": 6.683,
+        "timestamp_resolution_seconds": 1
+      }
+    },
+    {
+      "epoch": 2,
+      "logical_revision": "b",
+      "commit": "c11484fd6a566601cff0020ef795cf5553e2e730",
+      "import_seconds": 0.031743236,
+      "converge_seconds": 458.291032497,
+      "peak_tree_rss_bytes": 2795433984,
+      "peak_server_rss_bytes": 1173069824,
+      "min_mem_available_bytes": 11487662080,
+      "data_root_bytes": 21059915776,
+      "catalog_service_count": 10000,
+      "live_service_count": 10000,
+      "current_count": 10000,
+      "state_control_revision": 46,
+      "changed_services": 1,
+      "changed_at_moved": 1,
+      "renamed_display_name": "svc.load-05000-b",
+      "observation_records": 21601,
+      "observation_partitions": 0,
+      "observation_materialized": 0,
+      "extraction_partitions": 64,
+      "extraction_materialized": 64,
+      "extraction_domains": 10,
+      "extraction_refused_field_reference": 2,
+      "index_seconds": 144.247,
+      "reused_partitions": 21,
+      "startup_health_seconds": 79.628424513,
+      "timing": {
+        "schema": "phebs-epoch-timing-v1",
+        "readiness": {
+          "search_ready_seconds": 331.837927045,
+          "evidence_settled_seconds": 367.261178558,
+          "catalog_ready_seconds": 458.291009114,
+          "extraction_generation": "sha256:7ff527ea18920a5990655311de323f226b551e08dacd7694b0207e278c6d63ed",
+          "observation_generation": "sha256:b2db0bc8257f26b64601ac6a6bcf7320527eefe367f365da860177ef3ff85a0f",
+          "source_generation": "sha256:eb242ce95d5426b24bcaed2579b7e5f0f73fd6c6e1e2940da3dc6d2f12e1434f"
+        },
+        "elapsed_seconds": 458.291032497,
+        "observed_busy_seconds": 238.159,
+        "observed_wait_seconds": 141.725645,
+        "unattributed_seconds": 78.40638749700003,
+        "stages": [
+          {
+            "stage": "caller_leaf_job",
+            "busy_seconds": 14.652,
+            "deferred_wait_seconds": 127.668645
+          },
+          {
+            "stage": "candidate_manifest_job",
+            "busy_seconds": 23.053,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "connection_sync_job",
+            "busy_seconds": 0.053,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction-partitions",
+            "busy_seconds": 75.734,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction_job",
+            "busy_seconds": 21.561,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "indexing_job",
+            "busy_seconds": 144.247,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "resolver_catalog_job",
+            "busy_seconds": 81.309,
+            "deferred_wait_seconds": 224.668645
+          }
+        ],
+        "reused_partitions": 21,
+        "reported_partitions": 64,
+        "terminal_partitions": 2,
+        "index_handle_seconds": 144.247,
+        "unfinished_handles": 0,
+        "partition_attempts": 64,
+        "source_acquire_handle_seconds": 28.299,
+        "executor_handle_seconds": 46.726,
+        "result_handle_seconds": 0.098,
+        "assembly_handle_seconds": 6.922,
+        "timestamp_resolution_seconds": 1
+      }
+    },
+    {
+      "epoch": 3,
+      "logical_revision": "a-return",
+      "commit": "67758255e398db5dc0e32804fc4b4828280091d7",
+      "import_seconds": 0.022880286,
+      "converge_seconds": 465.691543473,
+      "peak_tree_rss_bytes": 3201765376,
+      "peak_server_rss_bytes": 1171005440,
+      "min_mem_available_bytes": 11073835008,
+      "data_root_bytes": 21817044992,
+      "catalog_service_count": 10000,
+      "live_service_count": 10000,
+      "current_count": 10000,
+      "state_control_revision": 51,
+      "changed_services": 1,
+      "changed_at_moved": 1,
+      "renamed_display_name": "svc.load-05000",
+      "observation_records": 21601,
+      "observation_partitions": 0,
+      "observation_materialized": 0,
+      "extraction_partitions": 64,
+      "extraction_materialized": 64,
+      "extraction_domains": 10,
+      "extraction_refused_field_reference": 2,
+      "index_seconds": 147.582,
+      "reused_partitions": 21,
+      "startup_health_seconds": 81.638532106,
+      "timing": {
+        "schema": "phebs-epoch-timing-v1",
+        "readiness": {
+          "search_ready_seconds": 339.146897166,
+          "evidence_settled_seconds": 369.522761444,
+          "catalog_ready_seconds": 465.691520788,
+          "extraction_generation": "sha256:0dbf9e318c120381b9497edbf3914abab450684d117c570c51f25807228552b5",
+          "observation_generation": "sha256:d47912cc5d175b868dde7d56595994ea4614cb5b511b028b4df1e55be98d9022",
+          "source_generation": "sha256:f4594d55a5f19463cab8abc28013ad972d11657fc5f101337cabe88349ee7959"
+        },
+        "elapsed_seconds": 465.691543473,
+        "observed_busy_seconds": 245.845,
+        "observed_wait_seconds": 139.289931709,
+        "unattributed_seconds": 80.55661176400002,
+        "stages": [
+          {
+            "stage": "caller_leaf_job",
+            "busy_seconds": 15.196,
+            "deferred_wait_seconds": 14
+          },
+          {
+            "stage": "candidate_manifest_job",
+            "busy_seconds": 23.555,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "connection_sync_job",
+            "busy_seconds": 0.055,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction-partitions",
+            "busy_seconds": 78.593,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "extraction_job",
+            "busy_seconds": 22.25,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "indexing_job",
+            "busy_seconds": 147.582,
+            "deferred_wait_seconds": 0
+          },
+          {
+            "stage": "resolver_catalog_job",
+            "busy_seconds": 86.91,
+            "deferred_wait_seconds": 227.079931709
+          }
+        ],
+        "reused_partitions": 21,
+        "reported_partitions": 64,
+        "terminal_partitions": 2,
+        "index_handle_seconds": 147.582,
+        "unfinished_handles": 0,
+        "partition_attempts": 64,
+        "source_acquire_handle_seconds": 29.312,
+        "executor_handle_seconds": 50.115,
+        "result_handle_seconds": 0.121,
+        "assembly_handle_seconds": 7.063,
+        "timestamp_resolution_seconds": 1
+      }
+    }
+  ],
+  "elapsed_seconds": 1594.22595694
+}
