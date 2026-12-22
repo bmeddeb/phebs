@@ -27,13 +27,19 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   Verify additions, renames and removals with unchanged HEAD on both stores
   before closing #220. A Repos page revision editor is a later proposal.
 - **Large-repository freshness.** [PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/)
-  measured [three readiness milestones](./BACKLOG.md#large-repository-freshness)
-  on Dave with v0.3.30, SurrealDB and 10,000 services. With the server
-  running, the one-file update reached search in 4m 02s, settled evidence
-  in 4m 32s and a current catalog in 6m 08s. Loading the exact search
-  reader took 110 seconds in isolation. Next, investigate whether the
-  reader can validate and open each shard in one pass while retaining
-  the same integrity checks. A numerical target remains open.
+  found a [search outage during reader loading](./BACKLOG.md#search-outage-after-publication)
+  on Dave with v0.3.30 and SurrealDB. After the one-file update,
+  the first hit arrived 4m 02s after import began. Evidence settled at
+  4m 32s and the catalog was current at 6m 08s. For roughly 110 seconds,
+  ordinary searches returned HTTP 409. The first query starts
+  the load, even after an idle period. The previous version is unavailable.
+  Code inspection shows that users who can see the updated repository
+  can lose search across their other repositories too, even with a
+  `repo:` filter. The test used one repository.
+  Compare loading at publication while serving the last verified version,
+  bounded parallel hashing and a single verified read per shard. Also trace
+  the 99–107 unattributed seconds on cold runs and the 91–101 seconds
+  between settled evidence and a current catalog. A numerical target remains open.
 - **Scheduled maintenance.** [PHEBS-110](https://kite.meddeb.me/phebs/browse/PHEBS-110/)
   targets March 12, 2027 for the next renewal. All v0.3.30 records expire
   on March 20, 2027 at 23:59:59 UTC.

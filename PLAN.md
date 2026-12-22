@@ -24041,7 +24041,8 @@ failed retries followed by success.
   `repositoryindex.ValidatePublished` (13.184 seconds) and
   `materializeStaticShards` (48.888 seconds) in that order. These
   diagnostics isolate costs outside the live run. Do not add them to
-  request latency. Next, test whether validation and mapping can share
-  one verified descriptor per shard while preserving replacement,
+  request latency. The [availability investigation](docs/BACKLOG.md#what-to-investigate-next)
+  compares loading at publication, bounded parallel hashing and sharing
+  a verified descriptor per shard. Preserve authorization, replacement,
   mutation, cancellation, source, metadata and final generation checks.
   Keep the numerical target open for a separate decision.

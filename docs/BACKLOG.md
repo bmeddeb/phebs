@@ -89,7 +89,22 @@ overlaps once. Search can run during any category. Peak tree RSS reached
 4.43 GiB in the live sequence and 3.14 GiB in the restart control.
 The final data directories occupied 20.30 and 20.32 GiB respectively.
 
-### Why search took another 110 seconds
+### Search outage after publication
+
+On Dave, the first ordinary search after a large update triggered a
+reader load that took about 110 seconds. During that interval users
+could get no results, including from the previous version. The test
+queried as soon as it saw the new indexed commit. On a normal server,
+publication alone does not start the load. If nobody searches for an
+hour, the first query can still encounter the full outage.
+
+The test contained one repository. [Query compilation](../internal/search/searcher.go)
+shows the broader impact. An ordinary HEAD search binds every indexed
+repository visible to the caller before applying the query. A `repo:`
+filter targeting another repository does not narrow that set. One
+warming reader can therefore cause HTTP 409 across that caller's
+searches. Callers without access to the updated repository skip it.
+The MCP `search_code` tool reports a retryable error without results.
 
 | Update | Matching controls and first probe | Job logged done | Warming replies | First hit after job log |
 | --- | ---: | ---: | ---: | ---: |
@@ -111,9 +126,37 @@ The [exact reader](../internal/search/whole.go) validates 91 shards
 (19.04 GB), checks the source records, then hashes the same shards
 again on the descriptors that Zoekt will map. The [profile and stage
 measurements](../PLAN.md#phebs-116-large-repository-freshness) identify
-the two full reads as the largest cost. Investigate a single validated
-read per shard while retaining all identity and publication checks.
-Repeat the live comparison before choosing a numerical target.
+the two full reads as the largest cost. The [two-pass check](./guides/OPERATIONS.md#whole-repository-publication-handoff)
+is deliberate. It guards against mixed shards, replacement during
+validation and watcher lag. The [August 29 lazy-loading decision, T40.13x](https://github.com/bmeddeb/phebs/blob/0089eea9910fe8cb54f5b20e3f7beec85b7dc5b8/PLAN.md?plain=1#L2426)
+kept validation off the startup path and made request timeouts retryable.
+
+### What to investigate next
+
+Measure availability separately from time to the first current result.
+Test two repositories with and without access to the updated one, an
+idle interval before the first query, and a filter for the unaffected
+repository. Compare three options against the same integrity checks.
+
+- Start loading at publication. Test retaining the previous verified
+  reader until the new one is ready, with explicit revision reporting,
+  current authorization and safe retirement of in-flight reads.
+- Hash a bounded number of shards in parallel. Both passes currently
+  process one shard at a time. Measure CPU, disk contention and impact
+  on concurrent indexing on Dave's 12 CPUs.
+- Share a verified open file between validation and mapping. Even saving
+  a full 48-second pass would leave roughly a minute of unavailability
+  with lazy loading. That saving is an estimate.
+
+Cold A left 106.7 seconds unattributed in the original baseline, 99.4
+in the continuous run and 104.2 in the traced restart. Trace work
+outside the recorded handlers and waits before assigning a cause.
+
+Across all nine epochs, the catalog first appeared current 91–101
+seconds after evidence settled, whether one or 10,000 service rows
+changed. Trace catalog reconciliation, deferred work and selection
+separately. Polling and overlapping work prevent us from attributing the
+whole interval to catalog processing.
 
 ## Earlier acceptance criteria and outcomes
 
