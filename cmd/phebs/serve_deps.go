@@ -58,6 +58,7 @@ type serveDeps struct {
 	// reload.
 	snapshots      *config.Snapshots
 	connectionSync connectionSyncQueue
+	retirement     *connectionRetirement
 
 	exs                []extract.Extractor
 	resolverRegistry   *resolvermaterialize.Registry

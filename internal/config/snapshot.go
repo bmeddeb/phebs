@@ -39,7 +39,7 @@ type Snapshots struct {
 	current     *Snapshot
 	readers     map[uint64]int
 	changed     chan struct{}
-	transition  sync.Mutex
+	transition  sync.RWMutex
 	publication sync.RWMutex
 }
 
@@ -105,6 +105,19 @@ type Reload struct {
 func (s *Snapshots) BeginReload() *Reload {
 	s.transition.Lock()
 	return &Reload{snapshots: s}
+}
+
+// WithCurrent runs one retirement step only while snap is current. A
+// waiting BeginReload writer takes priority over the next step. Callers
+// must not hold a snapshot reader (a reload can be waiting for its drain)
+// or try to begin another transition inside step.
+func (s *Snapshots) WithCurrent(snap *Snapshot, step func() error) (bool, error) {
+	s.transition.RLock()
+	defer s.transition.RUnlock()
+	if snap == nil || s.Current() != snap {
+		return false, nil
+	}
+	return true, step()
 }
 
 // Current returns the configuration the reload started from.

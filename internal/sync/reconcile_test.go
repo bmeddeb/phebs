@@ -196,6 +196,13 @@ func (s *reconcileStore) UpsertRepo(_ context.Context, repo store.Repo) error {
 	return nil
 }
 
+func (s *reconcileStore) GetRepoConnections(context.Context, string) ([]string, error) {
+	if s.orphan {
+		return nil, nil
+	}
+	return []string{"c"}, nil
+}
+
 func (s *reconcileStore) RepoStatuses(context.Context) ([]store.RepoStatus, error) {
 	if s.deleted {
 		return nil, nil
@@ -1109,9 +1116,9 @@ func TestDeleteRepoArtifactsRemovesCatalogAndCancelsDerivedJobs(t *testing.T) {
 		store.JobCandidate, store.JobExtract, store.JobResolverCatalog,
 		store.JobCallerLeaf,
 	} {
-		if cancellations[kind] != 2 {
+		if cancellations[kind] != 1 {
 			t.Fatalf(
-				"%s cancellations = %d, want 2 (before and after repo lock)",
+				"%s cancellations = %d, want 1 under the repository lock",
 				kind, cancellations[kind],
 			)
 		}
@@ -1524,5 +1531,112 @@ func TestEnsureRepoArtifactAvailableRejectsDiskCaseAlias(t *testing.T) {
 	}
 	if err := ensureRepoArtifactAvailable(t.Context(), st, dataDir, "host/team/repo", dir); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("disk alias error = %v, want ErrBadInput", err)
+	}
+}
+
+// A stale orphan listing must not authorize even the reversible steps.
+type reclaimedStore struct{ *reconcileStore }
+
+func (s *reclaimedStore) GetRepoConnections(context.Context, string) ([]string, error) {
+	return []string{"other"}, nil
+}
+
+func TestLiveCleanupRechecksOwnership(t *testing.T) {
+	st := &reclaimedStore{&reconcileStore{repo: store.Repo{Name: "example.com/team/live"}, orphan: true}}
+	plan, err := PlanOrphanCleanup(t.Context(), st, t.TempDir())
+	if err != nil || len(plan) != 1 {
+		t.Fatalf("plan: %v %v", plan, err)
+	}
+	if _, err := plan[0].Remove(t.Context(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if st.repo.Deleting || st.deleted || len(st.canceledKinds) != 0 || st.enqueued != 0 {
+		t.Fatal("stale census touched a reclaimed repository")
+	}
+}
+
+func TestInterruptedCleanupKeepsDeletingOnRetryFailure(t *testing.T) {
+	st := &reconcileStore{repo: store.Repo{Name: "example.com/team/retired", Deleting: true}, orphan: true, cancelErr: errors.New("unavailable")}
+	plan, err := PlanOrphanCleanup(t.Context(), st, t.TempDir())
+	if err != nil || len(plan) != 1 {
+		t.Fatalf("plan: %v %v", plan, err)
+	}
+	if _, err := plan[0].Remove(t.Context(), nil, nil); !errors.Is(err, st.cancelErr) {
+		t.Fatal(err)
+	}
+	if !st.repo.Deleting || st.enqueued != 0 {
+		t.Fatal("interrupted deletion reactivated unverified bytes")
+	}
+}
+
+// Put two owners into a real legacy shard. Refusing its deletion must not
+// make the orphan disappear from search or cancel any of its jobs.
+func TestOrphanSharedShardPreflightPreservesVisibility(t *testing.T) {
+	dir := t.TempDir()
+	idx := filepath.Join(dir, "index")
+	if err := os.Mkdir(idx, 0700); err != nil {
+		t.Fatal(err)
+	}
+	st := &reconcileStore{repo: store.Repo{Name: "example.com/team/orphan"}, orphan: true}
+	var files []index.IndexFile
+	for _, name := range []string{st.repo.Name, "example.com/team/live"} {
+		path := writeManagedShardWithMetadata(t, t.TempDir(), "source.zoekt", name)
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src, err := index.NewIndexFile(file)
+		if err != nil {
+			_ = file.Close()
+			t.Fatal(err)
+		}
+		defer src.Close()
+		files = append(files, src)
+	}
+	merged, _, err := index.Merge(t.TempDir(), files...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(merged, filepath.Join(idx, "private-fixture.zoekt")); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := deleteRepoArtifacts(t.Context(), st, dir, st.repo.Name)
+	if deleted || !errors.Is(err, errSharedLegacyShard) || !strings.Contains(err.Error(), "shared_legacy_shard") || strings.Contains(err.Error(), "private-fixture") {
+		t.Fatalf("legacy refusal: deleted=%v err=%v", deleted, err)
+	}
+	if st.repo.Deleting || st.enqueued != 0 || len(st.canceledKinds) != 0 || st.deleted {
+		t.Fatal("legacy preflight changed visibility or pending jobs")
+	}
+}
+
+type failingOrphanCensus struct{ *reconcileStore }
+
+func (s *failingOrphanCensus) RepoStatuses(context.Context) ([]store.RepoStatus, error) {
+	return []store.RepoStatus{
+		{Repo: store.Repo{Name: "example.com/a"}, Orphaned: true},
+		{Repo: store.Repo{Name: "example.com/b"}, Orphaned: true},
+		{Repo: s.repo, Orphaned: true},
+	}, nil
+}
+
+func (s *failingOrphanCensus) GetRepo(ctx context.Context, name string) (*store.Repo, error) {
+	if name == "example.com/a" {
+		return nil, store.ErrConflict
+	}
+	if name == "example.com/b" {
+		return nil, errors.New("private store error")
+	}
+	return s.reconcileStore.GetRepo(ctx, name)
+}
+
+func TestStartupOrphanFailuresAreJoined(t *testing.T) {
+	st := &failingOrphanCensus{&reconcileStore{repo: store.Repo{Name: "example.com/c"}, orphan: true}}
+	var report ReconcileReport
+	err := reconcileOrphanRows(t.Context(), st, t.TempDir(), true, nil, nil, nil, newReconcileRepositoryLocks(reconcileRepositoryLockWait), &report)
+	if !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "example.com/a") || !strings.Contains(err.Error(), "example.com/b") || strings.Contains(err.Error(), "private store error") {
+		t.Fatalf("startup failures: %v", err)
+	}
+	if !st.deleted || report.Deleted != 1 || report.OrphanRepos != 3 {
+		t.Fatalf("later orphan skipped: %+v", report)
 	}
 }

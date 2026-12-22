@@ -129,12 +129,19 @@ func (s *Store) ClaimJob(ctx context.Context, kind store.JobKind, who string) (*
 	return job, nil
 }
 
+// ObsoletePendingSyncs returns one bounded page of pending targets left
+// by interrupted reconfiguration. The startup caller cancels before repeating.
+func (s *Store) ObsoletePendingSyncs(ctx context.Context, keep []string) ([]string, error) {
+	return readRows(ctx, s, errJob, `SELECT target FROM phebs.job WHERE kind=$1 AND status='pending'
+ AND NOT (target=ANY(COALESCE($2::text[],'{}'))) LIMIT 128`, pgx.RowTo[string], store.JobSync, keep)
+}
+
 func (s *Store) CancelPendingJobs(ctx context.Context, kind store.JobKind, target string) (int, error) {
 	n := 0
 	err := s.write(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		now := queueNow(ctx)
-		tag, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled',error='repository deleting',
-   finished_at=$3,not_before=NULL WHERE kind=$1 AND target=$2 AND status='pending'`, kind, target, instant(&now))
+		tag, err := tx.Exec(ctx, `UPDATE phebs.job SET status='canceled',error=$4,
+   finished_at=$3,not_before=NULL WHERE kind=$1 AND target=$2 AND status='pending'`, kind, target, instant(&now), store.PendingCancellationReason(kind))
 		if err != nil {
 			return failure(ctx, errJob)
 		}

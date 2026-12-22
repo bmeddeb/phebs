@@ -23887,3 +23887,50 @@ failed retries followed by success.
   event. Hold a real sync and index across two URL changes and verify
   a single successor, a refused stale clone and the latest claim.
   Independently advance a watched checkout without a second reload.
+
+### PHEBS-113 Connection retirement and orphan handling
+
+- **2026-12-21 — Pending syncs.** Under [#220](https://github.com/bmeddeb/phebs/issues/220),
+  keep changed names through the bounded queue handoff, including removals.
+  Use the latest accepted snapshot on every retry under the reload lock.
+  Cancel only pending connection syncs for absent names. A re-added name
+  gets ordinary coalesced work. Leave worker leases alone. A worker that
+  finds the name absent at snapshot acquisition refuses the job terminally.
+- Exercise cancellation behind an active job, history, claim settlement
+  and re-addition on PostgreSQL and SurrealDB. A sync that already holds
+  the old snapshot may still publish. Reconcile persisted claims after
+  old readers drain. Defer deletion until replacement discovery succeeds.
+- **2026-12-21 — Ownership and retirement.** Serialize live cleanup with
+  discovery through membership publication. Wait outside both locks for
+  older readers, then take the discovery and reload locks in that order
+  and recheck the generation. Cancel late syncs and prune retired names.
+  Keep shared claims, grants and fetch routing. Changes to an existing
+  name require a discovery from that generation or later. A failed
+  listing invalidates its previous success. Withhold deletion until every
+  current name has a complete listing. An empty configuration needs no
+  worker completion to wake retirement.
+- Keep private staging recovery in startup. Live cleanup visits orphan
+  rows only with backup exclusion, a bounded mirror lock and a fresh
+  claim check before hiding a row or canceling work. Reuse caller lease
+  and selected-runtime retirement. Never reactivate an interrupted
+  deletion on a later failed retry. Retry cleanup independently of sync
+  jobs and join the worker on shutdown.
+- Restart cancels obsolete pending syncs in batches of 128, prunes stale
+  membership and rebuilds discovery evidence from boot syncs. Only a
+  successful empty listing clears prior membership. Cover both stores,
+  authenticated search with cleanup off, replacement discovery with it
+  on, late claims and pending jobs, grants, signed pushes, final removal
+  and preservation of unrelated staging.
+- **2026-12-21 — PR #261 review.** Retain the discovery lock across
+  the pass. A waiting reload takes precedence over the next repository.
+  Check the snapshot inside each per-repository guard, then take backup
+  exclusion and the mirror lock. A newer generation ends the stale pass.
+  A rollback cannot restore bytes already deleted.
+- Check shared legacy shards before changing visibility. Continue past
+  failed live deletions, log the repository and a fixed reason, and retry
+  each failed repository after five seconds, doubling to five minutes.
+  Startup collects failures while retaining the early exit for a busy
+  mirror under its shared audit lock. Individual sync handlers never
+  delete orphans. A fetch without a configured claimant fails terminally.
+- Cover a mixed legacy shard, private store failures, two orphans in one
+  pass and a rollback between deletions. Exercise both storage profiles.

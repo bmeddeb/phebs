@@ -3146,6 +3146,11 @@ func (s *Surreal) repoConnectionCensus(ctx context.Context, selection string, va
 }
 
 func (s *Surreal) SetRepoConnections(ctx context.Context, conn string, repos []string) error {
+	// A successful empty listing clears old membership. SurrealQL FOR
+	// requires an array, while a nil Go slice is encoded as NULL.
+	if repos == nil {
+		repos = []string{}
+	}
 	vars := map[string]any{"conn": conn, "repos": repos}
 	ids, err := s.repoConnectionCensus(ctx, repoConnectionSelection, vars)
 	if err != nil {
@@ -3205,6 +3210,10 @@ func (s *Surreal) GetRepoConnections(ctx context.Context, repo string) ([]string
 		map[string]any{"repo": repo}, storeRead())
 	if err != nil {
 		return nil, err
+	}
+	// A missing ownership answer must never authorize orphan deletion.
+	if memb == nil || len(*memb) != 1 || (*memb)[0].Status != "OK" || (*memb)[0].Error != nil || (*memb)[0].Result == nil {
+		return nil, errors.New("invalid repository ownership result")
 	}
 	var conns []string
 	for _, m := range (*memb)[0].Result {
@@ -4448,8 +4457,22 @@ func btoi(value bool) int {
 	return 0
 }
 
+// ObsoletePendingSyncs reads pending names only, without walking terminal
+// job history or exposing truncated diagnostic targets to cancellation.
+func (s *Surreal) ObsoletePendingSyncs(ctx context.Context, keep []string) ([]string, error) {
+	rows, err := storeQuery[[]string](ctx, s.accounting, s.db, `SELECT VALUE target FROM connection_sync_job
+ WHERE status = 'pending' AND target NOT IN $keep LIMIT 128`, map[string]any{"keep": keep}, storeRead())
+	if err != nil {
+		return nil, err
+	}
+	if rows == nil || len(*rows) != 1 || (*rows)[0].Status != "OK" || (*rows)[0].Error != nil {
+		return nil, errors.New("invalid obsolete sync census")
+	}
+	return (*rows)[0].Result, nil
+}
+
 func (s *Surreal) CancelPendingJobs(ctx context.Context, kind JobKind, target string) (int, error) {
-	vars := map[string]any{"table": string(kind), "target": target, "limit": restoreClearRows + 1}
+	vars := map[string]any{"table": string(kind), "target": target, "limit": restoreClearRows + 1, "reason": PendingCancellationReason(kind)}
 	selected, err := storeQuery[[]models.RecordID](ctx, s.accounting, s.db, cancelPendingJobSelection, vars, storeRead())
 	if err != nil {
 		return 0, err
@@ -4475,7 +4498,7 @@ func (s *Surreal) CancelPendingJobs(ctx context.Context, kind JobKind, target st
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	statement := `UPDATE type::table($table) SET status = 'canceled', error = 'repository deleting',
+	statement := `UPDATE type::table($table) SET status = 'canceled', error = $reason,
 		 finished_at = time::now(), not_before = NONE, pending_key = NONE
 		 WHERE target = $target AND status = 'pending' RETURN AFTER`
 	recipe := storeUnsupported()
@@ -4503,7 +4526,7 @@ LET $actual = ` + cancelPendingJobSelection + `;
 IF $actual != $ids OR array::len(array::distinct($ids)) != array::len($ids) {
     THROW 'phebs-conflict: pending cancellation census changed';
 };
-UPDATE $ids SET status = 'canceled', error = 'repository deleting',
+UPDATE $ids SET status = 'canceled', error = $reason,
     finished_at = time::now(), not_before = NONE, pending_key = NONE
     WHERE target = $target AND status = 'pending' RETURN AFTER;
 COMMIT;`

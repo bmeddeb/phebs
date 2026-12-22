@@ -441,76 +441,44 @@ func followSourceHead(ctx context.Context, sourcePath, mirrorDir string) {
 	_, _ = runGit(ctx, mirrorDir, "symbolic-ref", "HEAD", branchRef)
 }
 
-// Handler adapts connection syncing to the store.Runner: the job target is
-// the connection name; membership is recorded after a successful sync, and
-// orphan cleanup runs when the config enables it. Every job runs on one
-// configuration snapshot.
+// Handler runs a single connection on one snapshot. Only serve can prove
+// that every connection has published membership and authorize retirement.
 func Handler(source config.Source, st store.Store) func(context.Context, store.Job) error {
-	return HandlerWithCallerLifecycle(source, st, nil)
-}
-
-// HandlerWithCallerLifecycle routes live orphan cleanup through the shared
-// caller publication lease registry.
-func HandlerWithCallerLifecycle(
-	source config.Source,
-	st store.Store,
-	callerLifecycle CallerPublicationLifecycle,
-) func(context.Context, store.Job) error {
-	return HandlerWithLifecycles(source, st, callerLifecycle, nil)
-}
-
-// HandlerWithLifecycles also routes selected-runtime retirement through the
-// live controller during background orphan cleanup. Each job acquires one
-// configuration snapshot and runs the whole sync on it, so a concurrent
-// reload never mixes two configurations inside one job.
-func HandlerWithLifecycles(
-	source config.Source,
-	st store.Store,
-	callerLifecycle CallerPublicationLifecycle,
-	runtimeLifecycle ServiceRuntimeLifecycle,
-) func(context.Context, store.Job) error {
 	return func(ctx context.Context, job store.Job) error {
 		snap, release := source.Acquire()
 		defer release()
-		cfg := snap.Config
-		var conn *config.Connection
-		for i := range cfg.Connections {
-			if cfg.Connections[i].Name == job.Target {
-				// Copy the connection out of the snapshot: the pointer must not
-				// alias the snapshot's backing array across a reload.
-				found := cfg.Connections[i]
-				conn = &found
-				break
-			}
-		}
-		if conn == nil {
-			return fmt.Errorf("connection %q no longer in config", job.Target)
-		}
-		names, syncErr := SyncConnection(ctx, st, cfg.Server.DataDir, *conn, ACLStore(cfg, st))
-		// Preserve partial progress: one persistently broken repository must
-		// not prevent repositories already fetched during this run from being
-		// indexed. Membership is still replaced only on total success.
-		if err := enqueueIndexJobs(ctx, st, names); err != nil {
-			return err
-		}
-		if syncErr != nil {
-			return syncErr
-		}
-		if err := st.SetRepoConnections(ctx, conn.Name, names); err != nil {
-			return err
-		}
-		if cfg.Sync.CleanupOrphans {
-			_, err := ReconcileArtifactsWithLifecycles(
-				ctx, st, cfg.Server.DataDir, true, callerLifecycle,
-				runtimeLifecycle,
-			)
-			if errors.Is(err, errReconcileRepositoryLockBusy) {
-				return store.WithDeferral(err)
-			}
-			return err
-		}
-		return nil
+		return SyncJob(ctx, st, snap.Config, job)
 	}
+}
+
+// SyncJob publishes one complete connection membership. Serve coordinates
+// retirement across all connections separately from individual job success.
+func SyncJob(ctx context.Context, st store.Store, cfg *config.Config, job store.Job) error {
+	var conn *config.Connection
+	for i := range cfg.Connections {
+		if cfg.Connections[i].Name == job.Target {
+			// Copy the connection out of the snapshot: the pointer must not
+			// alias the snapshot's backing array across a reload.
+			found := cfg.Connections[i]
+			conn = &found
+			break
+		}
+	}
+	if conn == nil {
+		// Removal can race with a claim. A later addition submits fresh work.
+		return store.WithTerminal(fmt.Errorf("connection %q no longer in config", job.Target))
+	}
+	names, syncErr := SyncConnection(ctx, st, cfg.Server.DataDir, *conn, ACLStore(cfg, st))
+	// Preserve partial progress: one persistently broken repository must
+	// not prevent repositories already fetched during this run from being
+	// indexed. Membership is still replaced only on total success.
+	if err := enqueueIndexJobs(ctx, st, names); err != nil {
+		return err
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	return st.SetRepoConnections(ctx, conn.Name, names)
 }
 
 // enqueueIndexJobs chains indexing after a sync: one job per synced repo
@@ -585,39 +553,6 @@ func resyncTurn(ctx context.Context, st store.Store, source config.Source, turn 
 			log.Printf("resync: enqueue %s: %v", conn.Name, err)
 		}
 	}
-}
-
-// CleanupOrphans deletes repo rows and mirrors that no connection claims.
-func CleanupOrphans(ctx context.Context, st store.Store, dataDir string) error {
-	return CleanupOrphansWithCallerLifecycle(ctx, st, dataDir, nil)
-}
-
-// CleanupOrphansWithCallerLifecycle preserves live caller leases while
-// deleting repositories that no configured connection still owns.
-func CleanupOrphansWithCallerLifecycle(
-	ctx context.Context,
-	st store.Store,
-	dataDir string,
-	callerLifecycle CallerPublicationLifecycle,
-) error {
-	return CleanupOrphansWithLifecycles(
-		ctx, st, dataDir, callerLifecycle, nil,
-	)
-}
-
-// CleanupOrphansWithLifecycles preserves both caller and selected-runtime
-// leases while retiring an orphan repository.
-func CleanupOrphansWithLifecycles(
-	ctx context.Context,
-	st store.Store,
-	dataDir string,
-	callerLifecycle CallerPublicationLifecycle,
-	runtimeLifecycle ServiceRuntimeLifecycle,
-) error {
-	_, err := ReconcileArtifactsWithLifecycles(
-		ctx, st, dataDir, true, callerLifecycle, runtimeLifecycle,
-	)
-	return err
 }
 
 // RemoveShards deletes a repo's zoekt shards from $DATA/index. Without this an

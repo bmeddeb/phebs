@@ -65,8 +65,8 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 		if syncs.remaining > 0 && ctx.Err() == nil {
 			retry = time.After(syncRetryInterval)
 		}
-		if syncs.submitted+syncs.remaining > 0 {
-			diagnostics.Logf("config connection sync submitted=%d pending_retry=%d", syncs.submitted, syncs.remaining)
+		if syncs.submitted+syncs.canceled+syncs.remaining > 0 {
+			diagnostics.Logf("config connection sync submitted=%d pending_retry=%d canceled=%d", syncs.submitted, syncs.remaining, syncs.canceled)
 		}
 	}
 	for {
@@ -186,8 +186,9 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	// Keep the transition until the queue handoff completes, even if
 	// older readers outlasted the advisory drain. Backup exclusion is
 	// already released and no network discovery runs on the signal loop.
+	d.retirement.accepted(published.Generation, changes.Connections)
 	d.connectionSync.merge(changes.Connections)
-	result.syncs = d.connectionSync.submit(ctx, d.st)
+	result.syncs = d.connectionSync.submit(ctx, d.st, published.Config)
 	result.Generation = published.Generation
 	result.Changes = changes
 	return result, nil

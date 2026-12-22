@@ -1856,18 +1856,24 @@ attempt. Look for these outcomes in the log.
 `drain` reports whether readers of the previous generation finished
 within 30 seconds. A timeout leaves the new generation active and logs
 `incomplete`. To roll back, restore the previous file and signal again.
+A waiting reload takes priority before the next repository deletion.
+An accepted rollback stops the old pass. A deletion already in progress
+can finish. Restoring configuration cannot undo completed deletions.
 
-When sync work is submitted or waiting for retry, look for
-`config connection sync submitted=N pending_retry=M`. Submissions include
-requests coalesced into an existing pending job. Phebs spends up to three
-seconds per batch, then retries outstanding names after five seconds or
-on the next accepted reload. Removing a connection drops its outstanding
-submission. A restart syncs all configured connections.
+Look for `config connection sync submitted=N pending_retry=M canceled=C`.
+Submissions include requests coalesced into an existing pending job.
+The canceled count covers pending sync jobs for removed connections.
+Phebs spends up to three seconds per batch, then retries outstanding
+names after five seconds or on the next accepted reload. If you re-add a
+name before a retry, Phebs requests a sync using its current configuration.
+A restart syncs all configured connections.
 
 Signed push webhooks still request a fetch for one known repository.
 Membership events and periodic resync use the current remote connections.
 A fetch uses the first configured claimant and checks the stored clone
-target before applying its credentials.
+target before applying its credentials. If no configured connection
+claims the repository, the fetch fails without retrying. A temporary
+store failure during the ownership lookup can still retry.
 
 The online backup digest covers the exact file bytes, including comments.
 A running backup delays activation. A waiting backup rechecks the
@@ -1886,10 +1892,46 @@ health and retry the reload after resolving the sync failure.
 
 When a Git connection name is reused with a different URL, a fetch
 against an old stored target is refused. Check that discovery succeeds
-before relying on the new claims. Removing a connection does not by
-itself cancel durable jobs or retire its repositories. An index build
-whose selectors changed during the build is deferred for retry. Reload
-alone does not schedule a full reconciliation of existing indexes.
+before relying on the new claims. Removing a connection cancels pending
+syncs for that name with the reason `connection removed`. A worker that
+already acquired the old configuration can finish. A claimed sync that
+finds the name absent fails without retrying.
+
+After older readers finish, Phebs cancels late submissions and drops
+retired names from repository membership. A drain timeout delays this
+work. Other owners keep their claims and grants. A shared repository
+continues to use the first configured claimant for fetches.
+
+- With the default `sync.cleanup_orphans: false`, unclaimed repositories
+  remain searchable with their existing permissions. Check
+  `/api/repo-status` for `orphaned: true`.
+- With `sync.cleanup_orphans: true`, removing the last connection can
+  delete every unclaimed repository, including mirrors, indexes and
+  grants. Confirm the intended owners before applying `connections: []`.
+  Phebs waits for complete discovery of all configured connections at
+  startup and fresh successful listings for added or modified connections.
+  On both stores, a successful empty listing clears the connection's
+  claims and can delete repositories with no other owner. Check token
+  access and exclusion filters before reloading.
+  A failed or partial sync holds deletion until that connection succeeds
+  or is removed. Fix the failing source and request a fresh sync if
+  automatic retries are exhausted.
+
+For a failed repository, look for `config connection retirement incomplete`
+with `repo`, `reason` and `retry_in`. A busy mirror (`mirror_busy`) or
+a shared legacy shard (`shared_legacy_shard`) leaves the repository
+visible and its jobs intact. Other orphans can still be deleted.
+Retries start after five seconds and double up to five minutes per
+repository. A fresh sync cannot shorten a failed repository's wait.
+Each completed deletion logs `config connection retirement deleted`.
+
+On restart Phebs checks pending syncs and ownership against the startup file
+and repeats discovery before deleting unclaimed rows. With no configured
+sources, startup can finish cleanup immediately.
+
+An index build whose selectors changed during the build is deferred for
+retry. Reload alone does not schedule a full reconciliation of existing
+indexes.
 
 ### Backup & restore
 
@@ -8135,29 +8177,20 @@ settlement therefore run without the repository lock. Replayed installed
 results still open no source lease. This preserves exact result and authority
 validation while removing the repository-lock-to-publication-fence wait edge.
 
-Artifact reconciliation still holds the shared backup/mutation fence across
-its audit, but a repository lock is now only a 250-ms probe. The first busy
-repository stops the audit and releases the shared fence. Startup treats that
-as a failed trust-boundary audit. A runtime sync job classifies the same busy
-edge as a delayed, non-attempt-consuming deferral: the exact leased job returns
-to pending behind its base interval and already-ready siblings retain the
-runner's bounded drain opportunity. Reconciliation never mutates filesystem
-artifacts for a repository whose lock was not acquired. If an orphan-deletion
-branch reaches the busy lock, it has already performed its existing
-mark-deleting write and six bounded pending-job cancellations; rollback
-reactivates the row and may enqueue the existing forced recovery successor.
-Uncontended audits perform the same inventory and mutations, with one
-immediately canceled timeout context per repository-lock acquisition.
+The startup artifact audit holds the shared backup/mutation fence.
+Each repository lock has a 250-ms wait limit. The first busy mirror stops
+the audit and releases the fence. Startup treats this as a failed
+trust-boundary audit.
 
-A late runtime cleanup collision occurs after the sync handler has already run
-the existing connection sync/fetch, index-job enqueue, and connection-membership
-write, as well as every audit scan and mutation preceding the busy repository.
-Each eligible deferred execution can repeat all of that bounded work until the
-lock clears; the deferral does not consume the three-attempt failure budget, so
-the repetition count is controlled by lock lifetime and the configured sync
-cadence rather than an attempt ceiling. This path adds no new operation kind,
-but operators should not interpret the 250-ms probe as the total cost of a
-deferred sync turn.
+Live orphan cleanup runs separately from sync jobs. It keeps discovery
+serialized through the pass and takes the reload and backup locks for
+one repository at a time. It probes the mirror lock for up to 250 ms,
+rechecks ownership and checks legacy shard metadata before marking the
+repository as deleting or canceling pending jobs. A busy mirror releases
+the fences for that repository. Other candidates proceed and the worker
+retries the failed repository with backoff. A retry repeats the orphan
+census and the checks for eligible repositories without repeating network
+discovery. The 250-ms limit covers only the mirror lock wait.
 
 Relationship unavailable transitions and relationship build chunks acquire
 their shared mutation fence through 25-ms probes with 10-ms retry delays and a
@@ -8193,8 +8226,8 @@ token after each bounded failure.
 
 The extraction path adds no read, write, hash, heap allocation, or child process
 and shortens one held lock. Uncontended reconciliation adds no scan or write and
-bounds its opposite-order wait; the busy orphan branch pays the bounded
-control writes and rollback above. Relationship contention adds bounded lock
+bounds its opposite-order wait. A busy orphan requires no visibility
+change or rollback. Relationship contention adds bounded lock
 syscalls plus one same-row deferral transaction under a scheduler or ordinary
 job owner. A deferred upstream publication callback may repeat that owning
 handler's existing bounded work at its runner or scheduler cadence; direct

@@ -130,6 +130,17 @@ func ReconcileArtifactsWithLifecycles(
 	callerLifecycle CallerPublicationLifecycle,
 	runtimeLifecycle ServiceRuntimeLifecycle,
 ) (ReconcileReport, error) {
+	return auditArtifacts(ctx, st, dataDir, cleanupEnabled, false, callerLifecycle, runtimeLifecycle)
+}
+
+// AuditBeforeDiscovery keeps startup-only recovery and untracked file cleanup
+// but leaves repository rows intact until boot discovery confirms ownership.
+func AuditBeforeDiscovery(ctx context.Context, st store.Store, dataDir string, cleanupEnabled bool, callerLifecycle CallerPublicationLifecycle) (ReconcileReport, error) {
+	return auditArtifacts(ctx, st, dataDir, cleanupEnabled, true, callerLifecycle, nil)
+}
+
+func auditArtifacts(ctx context.Context, st store.Store, dataDir string, cleanupEnabled, deferOrphans bool,
+	callerLifecycle CallerPublicationLifecycle, runtimeLifecycle ServiceRuntimeLifecycle) (ReconcileReport, error) {
 	var report ReconcileReport
 	var errs []error
 	if err := ctx.Err(); err != nil {
@@ -187,38 +198,9 @@ func ReconcileArtifactsWithLifecycles(
 		return report, errors.Join(errs...)
 	}
 
-	statuses, err := st.RepoStatuses(ctx)
-	if err != nil {
-		return report, errors.Join(append(errs, err)...)
-	}
-	for _, status := range statuses {
-		if err := ctx.Err(); err != nil {
-			return report, errors.Join(append(errs, err)...)
-		}
-		if !status.Orphaned {
-			continue
-		}
-		report.OrphanRepos++
-		if !cleanupEnabled {
-			continue
-		}
-		if invalidNames[status.Name] {
-			continue // quarantined legacy collisions are never touched automatically
-		}
-		deleted, err := deleteRepoArtifactsWithLifecyclesAndLocks(
-			ctx, st, dataDir, status.Name, callerLifecycle, runtimeLifecycle,
-			repositoryLocks,
-		)
-		if err != nil {
-			errs = append(errs, err)
-			if errors.Is(err, errReconcileRepositoryLockBusy) {
-				return report, errors.Join(errs...)
-			}
-			continue
-		}
-		if deleted {
-			report.Deleted++
-		}
+	if err := reconcileOrphanRows(ctx, st, dataDir, cleanupEnabled && !deferOrphans,
+		invalidNames, callerLifecycle, runtimeLifecycle, repositoryLocks, &report); err != nil {
+		return report, err
 	}
 
 	// Reload after row cleanup. Shards and mirrors without a row may have been
@@ -271,6 +253,110 @@ func ReconcileArtifactsWithLifecycles(
 		}
 	}
 	return report, errors.Join(errs...)
+}
+
+// Startup holds backup exclusion across the audit. A busy mirror means
+// we must give up that lock immediately. Other errors are independent.
+func reconcileOrphanRows(ctx context.Context, st store.Store, dataDir string, cleanupEnabled bool,
+	invalidNames map[string]bool, callerLifecycle CallerPublicationLifecycle, runtimeLifecycle ServiceRuntimeLifecycle,
+	repositoryLocks *reconcileRepositoryLocks, report *ReconcileReport) error {
+	names, err := orphanNames(ctx, st, invalidNames, report)
+	if err != nil || !cleanupEnabled {
+		return err
+	}
+	var errs []error
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		deleted, err := deleteRepoArtifactsWithLifecyclesAndLocks(ctx, st, dataDir, name, callerLifecycle, runtimeLifecycle, repositoryLocks)
+		if err != nil {
+			errs = append(errs, err)
+			if errors.Is(err, errReconcileRepositoryLockBusy) {
+				break
+			}
+		} else if deleted {
+			report.Deleted++
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func orphanNames(ctx context.Context, st store.Store, invalid map[string]bool, report *ReconcileReport) ([]string, error) {
+	statuses, err := st.RepoStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, status := range statuses {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if status.Orphaned {
+			report.OrphanRepos++
+			if !invalid[status.Name] {
+				names = append(names, status.Name)
+			}
+		}
+	}
+	return names, nil
+}
+
+// OrphanCleanup restricts live deletion to a checked census. The caller
+// serializes discovery for the pass and fences each Remove against reload.
+type OrphanCleanup struct {
+	store store.Store
+	dir   string
+	name  string
+}
+
+// PlanOrphanCleanup never touches staging or repairs unrelated revisions.
+func PlanOrphanCleanup(ctx context.Context, st store.Store, dir string) ([]OrphanCleanup, error) {
+	repos, err := st.ListRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	invalid := legacyLayoutCollisions(repos)
+	for _, repo := range repos {
+		if _, err := SafeRepoDir(dir, repo.Name); err != nil {
+			invalid[repo.Name] = true
+		}
+	}
+	names, err := orphanNames(ctx, st, invalid, &ReconcileReport{})
+	if err != nil {
+		return nil, err
+	}
+	plan := make([]OrphanCleanup, len(names))
+	for i, name := range names {
+		plan[i] = OrphanCleanup{store: st, dir: dir, name: name}
+	}
+	return plan, nil
+}
+
+// Name identifies the repository checked by Remove.
+func (p OrphanCleanup) Name() string { return p.name }
+
+// Remove rechecks ownership under the mirror lock. Acquiring backup
+// exclusion here keeps the lock order reload, index, then mirror.
+func (p OrphanCleanup) Remove(ctx context.Context, caller CallerPublicationLifecycle, runtime ServiceRuntimeLifecycle) (bool, error) {
+	release, err := focusedindex.AcquireMutationLock(ctx, filepath.Join(p.dir, "index"))
+	if err != nil {
+		return false, &orphanFailure{p.name, "backup_lock", err}
+	}
+	defer release()
+	return deleteRepoArtifactsWithLifecyclesAndLocks(ctx, p.store, p.dir, p.name, caller, runtime, newReconcileRepositoryLocks(reconcileRepositoryLockWait))
+}
+
+// Keep the underlying cause for errors.Is without logging store details,
+// credentials, shard names or absolute filesystem paths.
+type orphanFailure struct {
+	name, reason string
+	cause        error
+}
+
+func (e *orphanFailure) Unwrap() error { return e.cause }
+func (e *orphanFailure) Error() string {
+	return fmt.Sprintf("orphan cleanup repo=%q reason=%s", e.name, e.reason)
 }
 
 func reconcileCandidateArtifacts(
@@ -598,93 +684,80 @@ func deleteRepoArtifactsWithLifecyclesAndLocks(
 	runtimeLifecycle ServiceRuntimeLifecycle,
 	repositoryLocks *reconcileRepositoryLocks,
 ) (bool, error) {
+	fail := func(reason string, err error) (bool, error) { return false, &orphanFailure{name, reason, err} }
 	dir, err := SafeRepoDir(dataDir, name)
 	if err != nil {
-		return false, fmt.Errorf("refuse cleanup of %q: %w", name, err)
+		return fail("unsafe_mirror", err)
 	}
-	if err := st.SetRepoDeleting(ctx, name, true); err != nil {
-		return false, fmt.Errorf("mark %s deleting: %w", name, err)
-	}
-	rollback := func(cause error) (bool, error) {
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := st.SetRepoDeleting(rollbackCtx, name, false); err != nil && !errors.Is(err, store.ErrNotFound) {
-			cause = errors.Join(cause, fmt.Errorf("reactivate %s after failed cleanup: %w", name, err))
-		}
-		return false, cause
-	}
-	for _, kind := range []store.JobKind{
-		store.JobFetch, store.JobIndex, store.JobCandidate, store.JobExtract,
-		store.JobResolverCatalog, store.JobCallerLeaf,
-	} {
-		if _, err := st.CancelPendingJobs(ctx, kind, name); err != nil {
-			return rollback(fmt.Errorf("cancel %s jobs for %s: %w", kind, name, err))
-		}
-	}
-
+	// The census can be stale. Check both row and ownership while holding
+	// the mirror lock, before hiding a repository or canceling any work.
 	unlock, err := repositoryLocks.Lock(ctx, dir)
 	if err != nil {
-		return rollback(err)
+		if errors.Is(err, errReconcileRepositoryLockBusy) {
+			return fail("mirror_busy", err)
+		}
+		return fail("mirror_lock", err)
 	}
 	defer unlock()
-	// Close the enqueue-before-lock window.
-	for _, kind := range []store.JobKind{
-		store.JobFetch, store.JobIndex, store.JobCandidate, store.JobExtract,
-		store.JobResolverCatalog, store.JobCallerLeaf,
-	} {
-		if _, err := st.CancelPendingJobs(ctx, kind, name); err != nil {
-			return rollback(fmt.Errorf("cancel late %s jobs for %s: %w", kind, name, err))
-		}
-	}
 	current, err := st.GetRepo(ctx, name)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
-		return rollback(fmt.Errorf("recheck cleanup identity for %s: %w", name, err))
+		return fail("read_repository", err)
 	}
-	if !current.Deleting {
-		return false, nil // a concurrent sync reactivated this repository
-	}
-	legacyShards, err := planRepoShardsByMetadata(
-		ctx, dataDir, name,
-	)
+	claims, err := st.GetRepoConnections(ctx, name)
 	if err != nil {
-		return rollback(fmt.Errorf(
-			"preflight %s legacy shards: %w", name, err,
-		))
+		return fail("read_ownership", err)
 	}
-	// From this point onward, a failure leaves the row marked deleting. Disk
-	// mutation may already have removed the authoritative receipt/member set,
-	// so reactivation would expose a searchable row without its bytes.
-	destructiveFailure := func(cause error) (bool, error) {
-		return false, cause
+	if len(claims) != 0 {
+		return false, nil
 	}
-	if err := retireServiceRuntimeSelection(
-		ctx, st, runtimeLifecycle, name,
-	); err != nil {
-		// The transaction may have committed before an interrupted confirmation.
-		// Keep authorization disabled instead of reactivating a repository whose
-		// selected authority may already be retired.
-		return destructiveFailure(fmt.Errorf(
-			"cleanup %s selected service runtime: %w", name, err,
-		))
+
+	// The mirror lock also serializes index publication. Check legacy
+	// ownership before changing visibility or canceling queued work.
+	legacyShards, err := planRepoShardsByMetadata(ctx, dataDir, name)
+	if err != nil {
+		if errors.Is(err, errSharedLegacyShard) {
+			return fail("shared_legacy_shard", err)
+		}
+		return fail("inspect_legacy_shards", err)
+	}
+	if err := st.SetRepoDeleting(ctx, name, true); err != nil {
+		return fail("mark_deleting", err)
+	}
+	for _, kind := range []store.JobKind{
+		store.JobFetch, store.JobIndex, store.JobCandidate, store.JobExtract,
+		store.JobResolverCatalog, store.JobCallerLeaf,
+	} {
+		if _, err := st.CancelPendingJobs(ctx, kind, name); err != nil {
+			// An interrupted deletion may already have removed bytes.
+			if !current.Deleting {
+				rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if undo := st.SetRepoDeleting(rollbackCtx, name, false); undo != nil && !errors.Is(undo, store.ErrNotFound) {
+					return fail("reactivate_repository", errors.Join(err, undo))
+				}
+			}
+			return fail("cancel_"+string(kind), err)
+		}
+	}
+	// From here onward a transaction may have committed or removed
+	// authoritative bytes. Leave the repository hidden on failure.
+	if err := retireServiceRuntimeSelection(ctx, st, runtimeLifecycle, name); err != nil {
+		return fail("retire_service_runtime", err)
 	}
 	if err := focusedindex.RemoveRepository(ctx, filepath.Join(dataDir, "index"), name); err != nil {
-		return destructiveFailure(fmt.Errorf("cleanup %s shards: %w", name, err))
+		return fail("remove_index", err)
 	}
 	if err := removeRepoShardPaths(legacyShards); err != nil {
-		return destructiveFailure(fmt.Errorf("cleanup %s legacy shards: %w", name, err))
+		return fail("remove_legacy_shards", err)
 	}
-	if err := candidate.Remove(
-		ctx, filepath.Join(dataDir, "candidates"), name,
-	); err != nil {
-		return destructiveFailure(fmt.Errorf("cleanup %s candidate artifacts: %w", name, err))
+	if err := candidate.Remove(ctx, filepath.Join(dataDir, "candidates"), name); err != nil {
+		return fail("remove_candidates", err)
 	}
-	if err := resolvercatalog.RemoveRepository(
-		ctx, filepath.Join(dataDir, "resolver-catalogs"), name,
-	); err != nil {
-		return destructiveFailure(fmt.Errorf("cleanup %s resolver catalog: %w", name, err))
+	if err := resolvercatalog.RemoveRepository(ctx, filepath.Join(dataDir, "resolver-catalogs"), name); err != nil {
+		return fail("remove_catalog", err)
 	}
 	// This literal is the same package-owned root returned by
 	// callerexecute.Root. Importing callerexecute here would create a cycle
@@ -698,18 +771,16 @@ func deleteRepoArtifactsWithLifecyclesAndLocks(
 		)
 	}
 	if callerErr != nil {
-		return destructiveFailure(fmt.Errorf(
-			"cleanup %s caller leaves: %w", name, callerErr,
-		))
+		return fail("remove_caller_leaves", callerErr)
 	}
 	if err := ctx.Err(); err != nil {
-		return destructiveFailure(err)
+		return fail("interrupted", err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		return destructiveFailure(fmt.Errorf("cleanup %s mirror: %w", name, err))
+		return fail("remove_mirror", err)
 	}
 	if err := st.DeleteRepo(ctx, name); err != nil {
-		return destructiveFailure(fmt.Errorf("cleanup %s row: %w", name, err))
+		return fail("delete_repository", err)
 	}
 	return true, nil
 }
@@ -729,6 +800,8 @@ func retireServiceRuntimeSelection(
 	}
 	return retirer.RetireServiceRuntimeSelectorForRepositoryDeletion(ctx, repository)
 }
+
+var errSharedLegacyShard = errors.New("legacy shard contains multiple repositories")
 
 func planRepoShardsByMetadata(
 	ctx context.Context,
@@ -767,10 +840,7 @@ func planRepoShardsByMetadata(
 			allTarget = allTarget && repo.Name == name
 		}
 		if contains && !allTarget {
-			return nil, fmt.Errorf(
-				"shard %s mixes %q with live repositories",
-				filepath.Base(shard), name,
-			)
+			return nil, errSharedLegacyShard
 		}
 		if allTarget {
 			removals = append(removals, shard)
