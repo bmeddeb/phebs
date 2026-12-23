@@ -44,6 +44,7 @@ type reloadResult struct {
 	// DigestErr reports a durability warning after a successful rename.
 	DigestErr error
 	syncs     syncSchedule
+	revisions revisionSchedule
 	reason    string // Fixed classification for the admin read. Never copy an error string.
 }
 
@@ -62,13 +63,17 @@ func startServeReload(d *serveDeps) {
 // file state is always applied.
 func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, reload func(context.Context, *serveDeps) (reloadResult, error)) {
 	var retry <-chan time.Time
-	report := func(syncs syncSchedule) {
+	report := func(syncs syncSchedule, revisions revisionSchedule) {
 		retry = nil
-		if syncs.remaining > 0 && ctx.Err() == nil {
+		if (syncs.remaining > 0 || revisions.remaining > 0) && ctx.Err() == nil {
 			retry = time.After(syncRetryInterval)
 		}
 		if syncs.submitted+syncs.canceled+syncs.remaining > 0 {
 			diagnostics.Logf("config connection sync submitted=%d pending_retry=%d canceled=%d", syncs.submitted, syncs.remaining, syncs.canceled)
+		}
+		if revisions.submitted+revisions.skipped+revisions.remaining > 0 {
+			diagnostics.Logf("config revision reconciliation submitted=%d fetch=%d sync=%d index=%d skipped=%d pending_retry=%d",
+				revisions.submitted, revisions.fetch, revisions.sync, revisions.index, revisions.skipped, revisions.remaining)
 		}
 	}
 	for {
@@ -77,8 +82,9 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 			return
 		case <-retry:
 			retried := retryConnectionSync(ctx, d)
-			d.reloadMonitor.retried(retried.remaining)
-			report(retried)
+			retriedRevisions := retryRevisionSync(ctx, d)
+			d.reloadMonitor.retried(retried.remaining, retriedRevisions)
+			report(retried, retriedRevisions)
 			continue
 		case <-signals:
 			if ctx.Err() != nil {
@@ -95,7 +101,7 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 			diagnostics.Logf("config reload rejected: %v", err)
 		default:
 			diagnostics.Logf("config reload accepted gen=%d %s drain=%s wait=%s", result.Generation, result.Changes, result.Drain, result.Wait.Round(time.Millisecond))
-			report(result.syncs)
+			report(result.syncs, result.revisions)
 			if result.DigestErr != nil {
 				log.Printf("WARNING: config reload gen=%d is live but backup descriptor durability is uncertain", result.Generation)
 			}
@@ -201,6 +207,11 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	d.retirement.accepted(published.Generation, changes.Connections)
 	d.connectionSync.merge(changes.Connections)
 	result.syncs = d.connectionSync.submit(ctx, d.st, published.Config)
+	// Hand the changed revision allowlists to the workers while the
+	// transition is still held, so a comment-only reload cannot leave the
+	// edit unscheduled. Nothing above waits for Git or an index build.
+	d.revisionSync.merge(changes.Revisions, active, published.Config)
+	result.revisions = d.revisionSync.submit(ctx, d.st, published.Config)
 	result.Generation = published.Generation
 	result.Changes = changes
 	return result, nil

@@ -17,7 +17,10 @@ type ReloadStatus struct {
 	ActiveGeneration   uint64                `json:"active_generation"`
 	InProgress         bool                  `json:"in_progress"`
 	PendingSyncRetries int                   `json:"pending_sync_retries"`
-	LastAttempt        *ReloadAttempt        `json:"last_attempt,omitempty"`
+	// PendingRevisionRetries counts repositories whose revision edit has not
+	// reached the durable queue yet.
+	PendingRevisionRetries int            `json:"pending_revision_retries"`
+	LastAttempt            *ReloadAttempt `json:"last_attempt,omitempty"`
 }
 
 // ReconciliationStatus describes the worker handoff for one generation.
@@ -36,11 +39,13 @@ type ReconciliationStatus struct {
 }
 
 // RevisionChangeStatus retains the latest mapping edit even after an
-// unrelated reload. This server does not schedule revision reconciliation.
+// unrelated reload. Scheduling reports what this server did with it: the
+// affected repositories reached the queue, some are still waiting for a
+// retry, or none of them is reachable until discovery creates their rows.
 type RevisionChangeStatus struct {
 	Generation          uint64 `json:"generation"`
 	ChangedRepositories int    `json:"changed_repositories"`
-	Scheduling          string `json:"scheduling" enum:"manual"`
+	Scheduling          string `json:"scheduling" enum:"scheduled,deferred,unreachable"`
 }
 
 // ReloadAttempt deliberately has no free-form diagnostic, configuration,

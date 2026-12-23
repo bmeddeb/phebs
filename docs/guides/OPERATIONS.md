@@ -1852,6 +1852,16 @@ attempt. Look for these outcomes in the log.
   section, which the line names. Nothing was published and the running
   configuration is unchanged; fix the file and signal again.
 - `config reload ignored: configuration is not file-backed`.
+- `config revision reconciliation submitted=N fetch=N sync=N index=N skipped=N
+  pending_retry=N` — the accepted revision edit reached the queue. `fetch`
+  counts code-host mirrors fetched for a new or retargeted ref, `sync` counts
+  single-repository Git connections refreshed for the same reason, and `index`
+  counts repositories reindexed in place for a removal or a same-ref rename.
+  `skipped` counts repositories this server cannot reach yet: no repository
+  row (discovery owns the first sync) or no configured connection claiming it
+  (retirement owns the removal). `pending_retry` counts repositories waiting
+  for the next attempt after a failed submission; the line reappears until it
+  reaches zero. Scheduling failures never reject the reload.
 
 `drain` reports whether readers of the previous generation finished
 within 30 seconds. A timeout leaves the new generation active and logs
@@ -1987,14 +1997,34 @@ A repository counts once even when several selectors change. A later
 revision edit replaces the report. It records a diff, so it cannot tell
 you which repositories have finished indexing.
 
-With `scheduling: manual`, reload alone does not reconcile existing
-indexes. An index build whose selectors changed during the build is
-deferred for retry. Refresh the mirror first for a new or retargeted ref.
-Use **Reindex** on the Repos page for each affected repository, including
-selector removals and renames. Check the resulting job and search with
-the expected `rev:` selector. Verify that old selectors have disappeared
-and HEAD remains searchable. A successful reindex leaves the last edit
-visible until another revision change or restart.
+`pending_revision_retries` counts repositories whose edit has not reached
+the job queue yet, for example because the store was briefly unavailable.
+
+The edit schedules work for the affected repositories only.
+
+- A new or retargeted ref fetches that one code-host mirror and indexes it,
+  or runs the ordinary sync for a single-repository Git connection. The
+  shared host discovery does not run again.
+- A removal or a rename over the same ref reindexes the repository in place.
+  The indexer reuses a matching generation or rebuilds, and the rebuilt shard
+  no longer publishes the retired selector because every build resolves the
+  current allowlist from the active configuration.
+- `scheduling: scheduled` means every affected repository reached the queue,
+  `deferred` means at least one is waiting for a retry, and `unreachable`
+  means none is on this server yet, so discovery must create its repository
+  row first.
+
+A selector that cannot be resolved fails that repository's index job and
+leaves the last good index searchable, so an accepted reload with a typo
+does not remove content from search. Fix the file and signal again.
+
+Verify the result through search: query with the expected `rev:` selector,
+confirm the retired selectors return an error, and confirm unqualified search
+still returns the HEAD revision. An index build that was running when the
+edit landed is deferred and retried. Use **Reindex** on the Repos page only
+when the scheduled work was skipped or failed and [repository
+status](#checking-reconciliation-and-recovering-a-reload) shows no pending
+job.
 
 ### Backup & restore
 

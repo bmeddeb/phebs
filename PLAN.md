@@ -23966,6 +23966,40 @@ failed retries followed by success.
   and regenerates the OpenAPI snapshot and TypeScript bindings. Verify
   the combined changes on Linux with both storage profiles.
 
+### PHEBS-115 Dynamic revision reconciliation
+
+- **2026-12-23 — Scheduling the accepted edit.** For PR 4 of
+  [#220](https://github.com/bmeddeb/phebs/issues/220), hand every repository
+  in the accepted revision diff to the existing job queue before the reload
+  releases its transition. Keep one intent per repository across failed
+  submissions and retry it on the signal loop's timer, so a comment-only
+  follow-up reload cannot leave an edit unscheduled. Scheduling failures
+  never reject the reload; one log line counts submitted, fetched, synced,
+  indexed, skipped and pending work.
+- A ref the mirror cannot hold yet needs a transfer: a code-host repository
+  enqueues `JobFetch` for that one mirror, which chains its index, and a
+  single-repository Git connection enqueues `JobSync`. Compare ref values
+  rather than selectors, so a rename over the same ref and a removal only
+  enqueue `JobIndex`. The indexer already compares the complete selector set,
+  so a changed allowlist forces a rebuild and the rebuilt shard drops the
+  retired selector. Shard-level removal stays out of scope.
+- Re-resolve the claiming connection from the current snapshot on every
+  attempt instead of storing a job kind, so a reused connection name cannot
+  route credentials to a previous source. A repository without a row is left
+  to discovery and one without a configured claim to retirement; both are
+  reported as skipped instead of retried forever.
+- `last_revision_change.scheduling` reports `scheduled`, `deferred` or
+  `unreachable` instead of `manual`, and `pending_revision_retries` reports
+  the queue backlog. Both stay process-local, lock-free and free of raw
+  errors.
+- Cover additions, retargets, removals and same-ref renames; a repository
+  outside the server; a failed submission retried with the latest
+  configuration; a shortened drain that still schedules; an index build
+  paused after revision resolution that defers instead of publishing; an
+  unresolved selector that keeps the last good index searchable; and, with a
+  real store and zoekt, a rename driven through reload and the queue with
+  `rev:` search assertions.
+
 ### PHEBS-116 Large-repository freshness
 
 - **2026-12-22 — Baseline selection.** Measure the released v0.3.30

@@ -54,7 +54,7 @@ func TestPostgresReloadStatus(t *testing.T) {
 			requireACL(t, err)
 			srv.reloadConfig(t, edit, "config reload accepted gen=2")
 			s := read(key)
-			if rev := s.LastRevisionChange; rev == nil || rev.Generation != 2 || rev.ChangedRepositories != 2 || rev.Scheduling != "manual" {
+			if rev := s.LastRevisionChange; rev == nil || rev.Generation != 2 || rev.ChangedRepositories != 2 || rev.Scheduling != "unreachable" {
 				t.Fatalf("missing revision change: %+v", rev)
 			}
 			if a := s.LastAttempt; s.ActiveGeneration != 2 || a == nil || a.Generation != 2 || a.Outcome != "accepted" || a.Drain != "complete" || a.CompletedAt.IsZero() {

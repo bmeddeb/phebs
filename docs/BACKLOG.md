@@ -10,14 +10,16 @@ March 12, 2027.
 
 The merged work covers [PostgreSQL reload parity](../PLAN.md#phebs-111-postgresql-configuration-reload),
 [discovery](../PLAN.md#phebs-112-dynamic-connection-discovery-and-local-watchers),
-[retirement](../PLAN.md#phebs-113-connection-retirement-and-orphan-handling)
-and [operator visibility](../PLAN.md#phebs-114-configuration-reload-status).
-[PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/) tracks the
-[remaining contributor work](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7901000677).
-Schedule only affected repositories, coalesce watcher requests, retry
-incomplete submissions and preserve the last good index on an unresolved
-ref. Verify selector changes through reload, jobs and search. Update the
-manual scheduling report and operator guidance when that path lands.
+[retirement](../PLAN.md#phebs-113-connection-retirement-and-orphan-handling),
+[operator visibility](../PLAN.md#phebs-114-configuration-reload-status) and
+[revision reconciliation](../PLAN.md#phebs-115-dynamic-revision-reconciliation).
+An accepted revision edit now schedules only the affected repositories,
+retries failed submissions on the signal timer and preserves the last good
+index when a ref does not resolve.
+[PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/) therefore closes
+the [seven-part plan](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7707035846).
+Remaining acceptance work is verifying additions, renames and removals with
+an unchanged HEAD through reload, queue and search on both storage profiles.
 
 ## Large-repository freshness
 

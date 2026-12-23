@@ -18,14 +18,19 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
-// reloadStore records digest publications and sync submissions; embedding a nil serveStore makes
-// any other store call fail the test.
+// reloadStore records digest publications, queue submissions and the
+// repository rows a reload can reach; embedding a nil serveStore makes any
+// other store call fail the test.
 type reloadStore struct {
 	serveStore
 	mu        sync.Mutex
 	digests   []string
 	syncs     []string
+	indexes   []string
+	fetches   []string
 	removals  []string
+	claims    map[string][]string // repository -> claiming connection names
+	repoErr   error
 	removeErr error
 	submit    func(context.Context, string) error
 	err       error
@@ -33,12 +38,45 @@ type reloadStore struct {
 
 func (*reloadStore) Probe(context.Context) error { return nil }
 
+// GetRepo reports ErrNotFound for an unknown name, which is what discovery
+// leaves behind before it creates the row.
+func (s *reloadStore) GetRepo(_ context.Context, name string) (*store.Repo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.repoErr != nil {
+		return nil, s.repoErr
+	}
+	if _, known := s.claims[name]; !known {
+		return nil, store.ErrNotFound
+	}
+	return &store.Repo{Name: name}, nil
+}
+
+func (s *reloadStore) GetRepoConnections(_ context.Context, repo string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.repoErr != nil {
+		return nil, s.repoErr
+	}
+	return append([]string(nil), s.claims[repo]...), nil
+}
+
 func (s *reloadStore) EnqueuePending(ctx context.Context, kind store.JobKind, target string, force bool) (*store.Job, error) {
-	if kind != store.JobSync || force {
-		panic("expected ordinary connection sync")
+	if force {
+		panic("expected a freshness event")
 	}
 	s.mu.Lock()
-	s.syncs = append(s.syncs, target)
+	switch kind {
+	case store.JobSync:
+		s.syncs = append(s.syncs, target)
+	case store.JobIndex:
+		s.indexes = append(s.indexes, target)
+	case store.JobFetch:
+		s.fetches = append(s.fetches, target)
+	default:
+		s.mu.Unlock()
+		panic("unexpected job kind " + string(kind))
+	}
 	s.mu.Unlock()
 	if s.submit != nil {
 		return nil, s.submit(ctx, target)

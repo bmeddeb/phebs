@@ -10,22 +10,23 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
 - **Shipped.** [v0.3.30](https://github.com/bmeddeb/phebs/releases/tag/v0.3.30)
   renews all 16 signed evidence packs. The [single-node PostgreSQL track](#single-node-postgresql-before-p6)
   is complete. SurrealDB remains the default.
-- **On main.** Six of the seven parts of the
+- **On main.** All seven parts of the
   [runtime configuration plan](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7707035846)
   have merged. Servers started with `-config` can [reload connections and
   revision mappings on SIGHUP](./guides/OPERATIONS.md#reloading-configuration)
   on supervised SurrealDB and [PostgreSQL](https://github.com/bmeddeb/phebs/pull/259).
   Reload now updates [discovery and local watchers](https://github.com/bmeddeb/phebs/pull/260),
-  [retires removed connections](https://github.com/bmeddeb/phebs/pull/261)
-  and reports [progress to administrators](https://github.com/bmeddeb/phebs/pull/262)
-  through `GET /api/reload-status`. On the published v0.3.30 package,
-  PostgreSQL configuration changes still require a restart.
-- **Remaining contributor work.** [PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/)
-  tracks [PR 4 of #220](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7901000677).
-  Revision edits appear in status on main. Until automatic scheduling lands,
-  [refresh and reindex affected repositories](./guides/OPERATIONS.md#checking-revision-changes).
-  Verify additions, renames and removals with unchanged HEAD on both stores
-  before closing #220. A Repos page revision editor is a later proposal.
+  [retires removed connections](https://github.com/bmeddeb/phebs/pull/261),
+  reports [progress to administrators](https://github.com/bmeddeb/phebs/pull/262)
+  through `GET /api/reload-status`, and schedules [only the repositories whose
+  revision mappings changed](./guides/OPERATIONS.md#checking-revision-changes).
+  On the published v0.3.30 package, PostgreSQL configuration changes still
+  require a restart.
+- **Remaining acceptance work.** [PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/)
+  lands [PR 4 of #220](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7901000677)
+  on main. Verify additions, renames and removals with unchanged HEAD through
+  reload, queue and search on both stores before closing #220. A Repos page
+  revision editor is a later proposal.
 - **Large-repository freshness.** [PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/)
   found a [search outage during reader loading](./BACKLOG.md#search-outage-after-publication)
   on Dave with v0.3.30 and SurrealDB. After the one-file update,

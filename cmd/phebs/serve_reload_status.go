@@ -52,16 +52,42 @@ func (m *reloadMonitor) finish(result reloadResult, err error) {
 		attempt.Drain = result.Drain
 		attempt.BackupDurabilityUncertain = result.DigestErr != nil
 		m.status.PendingSyncRetries = result.syncs.remaining
+		m.status.PendingRevisionRetries = result.revisions.remaining
 		if n := len(result.Changes.Revisions); n > 0 {
-			m.status.LastRevisionChange = &api.RevisionChangeStatus{Generation: result.Generation, ChangedRepositories: n, Scheduling: "manual"}
+			m.status.LastRevisionChange = &api.RevisionChangeStatus{
+				Generation:          result.Generation,
+				ChangedRepositories: n,
+				Scheduling:          revisionScheduling(result.revisions),
+			}
 		}
 	}
 	m.status.LastAttempt = attempt
 	m.status.InProgress = false
 }
 
-func (m *reloadMonitor) retried(remaining int) {
+// revisionScheduling reports what the accepted reload did with the changed
+// allowlists: every affected repository reached the queue, some are still
+// waiting for the next attempt, or none is in this server's reach yet because
+// no discovery has created its repository row.
+func revisionScheduling(schedule revisionSchedule) string {
+	switch {
+	case schedule.remaining > 0:
+		return "deferred"
+	case schedule.submitted > 0:
+		return "scheduled"
+	default:
+		return "unreachable"
+	}
+}
+
+// retried records the outcome of one retry pass, so a deferred edit becomes
+// scheduled as soon as its repositories reach the queue.
+func (m *reloadMonitor) retried(syncs int, revisions revisionSchedule) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.status.PendingSyncRetries = remaining
+	m.status.PendingSyncRetries = syncs
+	m.status.PendingRevisionRetries = revisions.remaining
+	if change := m.status.LastRevisionChange; change != nil {
+		change.Scheduling = revisionScheduling(revisions)
+	}
 }
