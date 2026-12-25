@@ -125,18 +125,45 @@ func FetchHandler(source config.Source, st store.Store) func(context.Context, st
 // claimingConnection resolves the configured connection that owns a repo, so
 // a fetch can reuse its credentials. conns is the connection list of the
 // snapshot the caller acquired: order decides which credentials win when
-// several connections claim the repository.
+// several connections claim the repository. A single-repository Git
+// connection whose URL no longer targets the repository (a reused or
+// repointed name keeps its stored claim until discovery replaces it) is
+// skipped, so the next claimant still gets the work.
 func claimingConnection(ctx context.Context, conns []config.Connection, st store.Store, repoName string) (config.Connection, error) {
 	claims, err := st.GetRepoConnections(ctx, repoName)
 	if err != nil {
 		return config.Connection{}, err
 	}
 	for _, c := range conns {
-		if slices.Contains(claims, c.Name) {
+		if slices.Contains(claims, c.Name) && connectionTargetsRepo(c, repoName) {
 			return c, nil
 		}
 	}
 	// A future owner gets fresh discovery work. Only a definitive absence
 	// of configured claims is terminal. Store failures above still retry.
 	return config.Connection{}, store.WithTerminal(fmt.Errorf("fetch %s: no configured connection claims it", repoName))
+}
+
+// ConnectionClaimsRepo reports whether a configured connection claims the
+// repository and still targets it. Scheduling a transfer needs the same
+// answer a claiming fetch would get: a connection whose name was reused for
+// another repository must not be handed this repository's work.
+func ConnectionClaimsRepo(conns []config.Connection, claims []string, repoName string) bool {
+	for _, c := range conns {
+		if slices.Contains(claims, c.Name) && connectionTargetsRepo(c, repoName) {
+			return true
+		}
+	}
+	return false
+}
+
+// connectionTargetsRepo checks the connection's configured target against the
+// repository's canonical identity. Code-host connections claim by host, while
+// a single-repository Git connection must resolve to exactly this repository.
+func connectionTargetsRepo(conn config.Connection, repoName string) bool {
+	if conn.Type != "git" {
+		return true
+	}
+	source, err := resolveGenericGitSource(conn.URL)
+	return err == nil && source.repoName == repoName
 }

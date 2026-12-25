@@ -3,6 +3,8 @@ package sync
 // Watch mode (T2.5): live search over local working repos. HEAD plus the
 // configured revision allowlist is the exact change signal — commits, branch
 // switches, and allowlisted branch/tag moves trigger; working-tree edits don't.
+// A selector added or removed between ticks is a configuration edit, which
+// reload reconciliation already schedules, so it alone does not request a sync.
 //
 // ponytail: exec-git polling every Interval instead of fsnotify — one ~5ms
 // `rev-parse HEAD` per repo per tick, no dependency, no recursive-watch or
@@ -148,7 +150,7 @@ func (w *Watcher) tick(ctx context.Context, turn dispatchadmission.OwnerTurn, la
 			last[key] = fingerprint
 			continue
 		}
-		if !seen || prev != fingerprint {
+		if !seen || watchFingerprintsDiffer(prev, fingerprint) {
 			if err := store.EnqueuePending(ctx, w.Store, store.JobSync, conn.Name, false); err != nil {
 				continue // do not advance the baseline until the intent is durable
 			}
@@ -218,4 +220,38 @@ func watchFingerprint(ctx context.Context, dir string, configured map[string]str
 		parts = append(parts, ref+"="+values[ref]) // empty records an absent ref
 	}
 	return strings.Join(parts, "\n"), nil
+}
+
+// watchFingerprintsDiffer reports whether the source moved between two ticks:
+// its HEAD commit changed, or a ref present in both ticks moved. A ref only
+// present in one tick came from a configuration edit (a removal or an added
+// selector), which reload reconciliation schedules, so queuing a connection
+// sync for it would run Git a second time for nothing.
+func watchFingerprintsDiffer(previous, current string) bool {
+	old := parseWatchFingerprint(previous)
+	next := parseWatchFingerprint(current)
+	if old["HEAD"] != next["HEAD"] {
+		return true
+	}
+	for ref, hash := range old {
+		if ref == "HEAD" {
+			continue
+		}
+		if newHash, ok := next[ref]; ok && newHash != hash {
+			return true
+		}
+	}
+	return false
+}
+
+func parseWatchFingerprint(fingerprint string) map[string]string {
+	values := make(map[string]string)
+	for _, line := range strings.Split(fingerprint, "\n") {
+		// Object names are hex, so the last separator is always the key's
+		// end even when a ref name itself contains one.
+		if at := strings.LastIndexByte(line, '='); at > 0 {
+			values[line[:at]] = line[at+1:]
+		}
+	}
+	return values
 }

@@ -10,10 +10,27 @@ import (
 
 // The signal loop is the only writer. No monitor lock spans file loading,
 // waiting for readers, queue operations or a store call. Published attempts
-// are immutable, so a status read never needs the reload transition lock.
+// and revision reports are immutable: an update builds a new record and
+// replaces the pointer under the lock, so a status response that already left
+// the lock never changes and never races with a marshal.
 type reloadMonitor struct {
 	mu     sync.Mutex
 	status api.ReloadStatus
+	// edit tracks the last accepted revision edit separately from the
+	// global backlog. A pass that belongs to another edit must not rewrite
+	// its outcome.
+	edit revisionEdit
+}
+
+// revisionEdit accumulates what happened to the repositories of the last
+// accepted revision edit: reached the queue, skipped as out of reach, or still
+// waiting. Every changed repository is in exactly one of the three.
+type revisionEdit struct {
+	generation uint64
+	changed    int
+	submitted  int
+	skipped    int
+	pending    int
 }
 
 func (d *serveDeps) reloadStatusSnapshot() api.ReloadStatus {
@@ -52,42 +69,70 @@ func (m *reloadMonitor) finish(result reloadResult, err error) {
 		attempt.Drain = result.Drain
 		attempt.BackupDurabilityUncertain = result.DigestErr != nil
 		m.status.PendingSyncRetries = result.syncs.remaining
-		m.status.PendingRevisionRetries = result.revisions.remaining
 		if n := len(result.Changes.Revisions); n > 0 {
-			m.status.LastRevisionChange = &api.RevisionChangeStatus{
-				Generation:          result.Generation,
-				ChangedRepositories: n,
-				Scheduling:          revisionScheduling(result.revisions),
-			}
+			m.edit = revisionEdit{generation: result.Generation, changed: n}
+			m.publishRevisionStatus()
 		}
+		m.applyRevisionOutcomes(result.revisionOutcomes, result.revisions.remaining)
 	}
 	m.status.LastAttempt = attempt
 	m.status.InProgress = false
 }
 
-// revisionScheduling reports what the accepted reload did with the changed
-// allowlists: every affected repository reached the queue, some are still
-// waiting for the next attempt, or none is in this server's reach yet because
-// no discovery has created its repository row.
-func revisionScheduling(schedule revisionSchedule) string {
-	switch {
-	case schedule.remaining > 0:
-		return "deferred"
-	case schedule.submitted > 0:
-		return "scheduled"
-	default:
-		return "unreachable"
+// applyRevisionOutcomes folds one submission pass into the last edit's
+// outcome. PendingRevisionRetries stays global: it counts every repository
+// still waiting, including edits older than the reported one. A pass that
+// processed nothing from the reported edit leaves its outcome alone.
+func (m *reloadMonitor) applyRevisionOutcomes(outcomes revisionOutcomes, remaining int) {
+	m.status.PendingRevisionRetries = remaining
+	if m.edit.changed == 0 {
+		return
+	}
+	outcome, touched := outcomes[m.edit.generation]
+	if !touched {
+		return
+	}
+	m.edit.submitted += outcome.submitted
+	m.edit.skipped += outcome.skipped
+	m.edit.pending = outcome.pending
+	m.publishRevisionStatus()
+}
+
+// publishRevisionStatus replaces the published record: a switch under the
+// lock, never an edit of a record an earlier response may still hold.
+func (m *reloadMonitor) publishRevisionStatus() {
+	edit := m.edit
+	m.status.LastRevisionChange = &api.RevisionChangeStatus{
+		Generation:          edit.generation,
+		ChangedRepositories: edit.changed,
+		Scheduling:          revisionScheduling(edit),
 	}
 }
 
-// retried records the outcome of one retry pass, so a deferred edit becomes
-// scheduled as soon as its repositories reach the queue.
-func (m *reloadMonitor) retried(syncs int, revisions revisionSchedule) {
+// revisionScheduling reports what happened to the repositories of the last
+// revision edit: every one reached the queue, at least one is still waiting
+// for a retry, some reached the queue while others are outside this server's
+// reach, or none of them is reachable yet.
+func revisionScheduling(edit revisionEdit) string {
+	switch {
+	case edit.pending > 0:
+		return "deferred"
+	case edit.skipped == 0 && edit.submitted >= edit.changed:
+		return "scheduled"
+	case edit.submitted == 0:
+		return "unreachable"
+	default:
+		return "partial"
+	}
+}
+
+// retried records the outcome of one timer pass, so a deferred edit becomes
+// scheduled as soon as its repositories reach the queue. A connection-only
+// retry, or one that only processed another edit's intents, does not touch the
+// last edit's outcome.
+func (m *reloadMonitor) retried(syncs int, outcomes revisionOutcomes, remaining int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.status.PendingSyncRetries = syncs
-	m.status.PendingRevisionRetries = revisions.remaining
-	if change := m.status.LastRevisionChange; change != nil {
-		change.Scheduling = revisionScheduling(revisions)
-	}
+	m.applyRevisionOutcomes(outcomes, remaining)
 }

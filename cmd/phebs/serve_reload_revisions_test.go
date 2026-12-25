@@ -205,7 +205,7 @@ func TestReloadSchedulesRevisionReconciliation(t *testing.T) {
 	result := revisionReload(t, d, path, func(cfg *config.Config) {
 		cfg.Revisions = config.RevisionAllowlist{repoName: {"release": "refs/heads/release/1"}}
 	})
-	if result.revisions != (revisionSchedule{submitted: 1, sync: 1}) {
+	if result.revisions != (revisionSchedule{submitted: 1, fetch: 1}) {
 		t.Fatalf("added branch schedule %+v", result.revisions)
 	}
 	if s := d.reloadStatusSnapshot(); s.LastRevisionChange == nil || s.LastRevisionChange.Scheduling != "scheduled" {
@@ -250,7 +250,7 @@ func TestReloadSchedulesRevisionReconciliation(t *testing.T) {
 	result = revisionReload(t, d, path, func(cfg *config.Config) {
 		cfg.Revisions = config.RevisionAllowlist{repoName: {"broken": "refs/heads/missing"}}
 	})
-	if result.revisions != (revisionSchedule{submitted: 1, sync: 1}) {
+	if result.revisions != (revisionSchedule{submitted: 1, fetch: 1}) {
 		t.Fatalf("unresolved selector schedule %+v", result.revisions)
 	}
 	if failures := revisionDrain(t, ctx, st, ix, d); len(failures) != 1 {
@@ -294,7 +294,7 @@ func TestReloadRevisionSchedulingSurvivesPausedBuild(t *testing.T) {
 	}
 	if result := revisionReload(t, d, path, func(cfg *config.Config) {
 		cfg.Revisions = config.RevisionAllowlist{repoName: {"release": "refs/heads/release/1"}}
-	}); result.revisions != (revisionSchedule{submitted: 1, sync: 1}) {
+	}); result.revisions != (revisionSchedule{submitted: 1, fetch: 1}) {
 		t.Fatalf("branch schedule %+v", result.revisions)
 	}
 	if failures := revisionDrain(t, ctx, st, ix, d); len(failures) != 0 {

@@ -42,10 +42,11 @@ type reloadResult struct {
 	Drain      string
 	Wait       time.Duration
 	// DigestErr reports a durability warning after a successful rename.
-	DigestErr error
-	syncs     syncSchedule
-	revisions revisionSchedule
-	reason    string // Fixed classification for the admin read. Never copy an error string.
+	DigestErr        error
+	syncs            syncSchedule
+	revisions        revisionSchedule
+	revisionOutcomes revisionOutcomes
+	reason           string // Fixed classification for the admin read. Never copy an error string.
 }
 
 // startServeReload handles SIGHUP once every consumer is wired. The loop
@@ -72,8 +73,8 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 			diagnostics.Logf("config connection sync submitted=%d pending_retry=%d canceled=%d", syncs.submitted, syncs.remaining, syncs.canceled)
 		}
 		if revisions.submitted+revisions.skipped+revisions.remaining > 0 {
-			diagnostics.Logf("config revision reconciliation submitted=%d fetch=%d sync=%d index=%d skipped=%d pending_retry=%d",
-				revisions.submitted, revisions.fetch, revisions.sync, revisions.index, revisions.skipped, revisions.remaining)
+			diagnostics.Logf("config revision reconciliation submitted=%d fetch=%d index=%d skipped=%d pending_retry=%d",
+				revisions.submitted, revisions.fetch, revisions.index, revisions.skipped, revisions.remaining)
 		}
 	}
 	for {
@@ -82,8 +83,8 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 			return
 		case <-retry:
 			retried := retryConnectionSync(ctx, d)
-			retriedRevisions := retryRevisionSync(ctx, d)
-			d.reloadMonitor.retried(retried.remaining, retriedRevisions)
+			retriedRevisions, outcomes := retryRevisionSync(ctx, d)
+			d.reloadMonitor.retried(retried.remaining, outcomes, retriedRevisions.remaining)
 			report(retried, retriedRevisions)
 			continue
 		case <-signals:
@@ -210,8 +211,8 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	// Hand the changed revision allowlists to the workers while the
 	// transition is still held, so a comment-only reload cannot leave the
 	// edit unscheduled. Nothing above waits for Git or an index build.
-	d.revisionSync.merge(changes.Revisions, active, published.Config)
-	result.revisions = d.revisionSync.submit(ctx, d.st, published.Config)
+	d.revisionSync.merge(changes.Revisions, active, published.Config, published.Generation)
+	result.revisions, result.revisionOutcomes = d.revisionSync.submit(ctx, d.st, published.Config)
 	result.Generation = published.Generation
 	result.Changes = changes
 	return result, nil

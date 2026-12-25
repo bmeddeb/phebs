@@ -1365,6 +1365,8 @@ export interface components {
             last_attempt?: components["schemas"]["ReloadAttempt"];
             last_revision_change?: components["schemas"]["RevisionChangeStatus"];
             /** Format: int64 */
+            pending_revision_retries: number;
+            /** Format: int64 */
             pending_sync_retries: number;
             reconciliation?: components["schemas"]["ReconciliationStatus"];
         };
@@ -1531,7 +1533,7 @@ export interface components {
             /** Format: int64 */
             generation: number;
             /** @enum {string} */
-            scheduling: "manual";
+            scheduling: "scheduled" | "deferred" | "partial" | "unreachable";
         };
         ScopeReceipt: {
             digest: string;

@@ -13,6 +13,9 @@ DEFINE FIELD IF NOT EXISTS typed_source_epoch ON repo TYPE option<int>
 DEFINE TABLE IF NOT EXISTS connection SCHEMALESS;
 DEFINE TABLE IF NOT EXISTS repo_connection SCHEMALESS;
 DEFINE INDEX IF NOT EXISTS repo_connection_pair ON repo_connection FIELDS connection, repo UNIQUE;
+-- Ownership lookups by repository (every scheduled transfer reads the claiming
+-- connections) must not scan the table as membership grows.
+DEFINE INDEX IF NOT EXISTS repo_connection_repo ON repo_connection FIELDS repo, connection;
 
 DEFINE TABLE IF NOT EXISTS connection_sync_job SCHEMALESS;
 DEFINE FIELD OVERWRITE status ON connection_sync_job TYPE string

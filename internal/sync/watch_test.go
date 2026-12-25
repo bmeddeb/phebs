@@ -17,15 +17,23 @@ import (
 
 type watchQueueStore struct {
 	store.Store
-	mu      stdsync.Mutex
-	pending bool
+	mu       stdsync.Mutex
+	pending  bool
+	enqueued int
 }
 
 func (s *watchQueueStore) EnqueuePending(_ context.Context, kind store.JobKind, target string, force bool) (*store.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = true
+	s.enqueued++
 	return &store.Job{Kind: kind, Target: target, Force: force, Status: store.StatusPending}, nil
+}
+
+func (s *watchQueueStore) enqueueCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.enqueued
 }
 
 func (s *watchQueueStore) ListJobs(_ context.Context, kind store.JobKind, status store.JobStatus) ([]store.Job, error) {
@@ -499,4 +507,78 @@ func TestWatcherReleasesReaderOnSkippedTicks(t *testing.T) {
 	if err := source.WaitIdle(waitCtx, published.Generation); err != nil {
 		t.Fatalf("WaitIdle() error = %v, want the skipped watcher ticks to release their readers", err)
 	}
+}
+
+// A configuration-only selector removal is not a source move: with an
+// established baseline the watcher must not queue a redundant connection sync,
+// while a retained ref or HEAD move still does.
+func TestWatcherIgnoresConfigOnlySelectorRemoval(t *testing.T) {
+	origin := t.TempDir()
+	gitc(t, origin, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(origin, "a.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "add", ".")
+	gitc(t, origin, "commit", "-m", "one")
+	gitc(t, origin, "branch", "release")
+	gitc(t, origin, "branch", "keep")
+	repoName, err := sync.RepoName(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &watchQueueStore{}
+	conn := config.Connection{Name: "w", Type: "git", URL: origin, Watch: true}
+	source := config.NewSnapshots(&config.Config{
+		Connections: []config.Connection{conn},
+		Revisions:   config.RevisionAllowlist{repoName: {"release": "refs/heads/release", "keep": "refs/heads/keep"}},
+	})
+	w := &sync.Watcher{Store: st, Interval: 10 * time.Millisecond, Source: source}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	waitFor := func(t *testing.T, want int, why string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) && st.enqueueCount() < want {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := st.enqueueCount(); got != want {
+			t.Fatalf("%s: enqueued %d syncs, want %d", why, got, want)
+		}
+	}
+	// Let the first tick record its baseline, then clear that one sync.
+	waitFor(t, 1, "initial baseline")
+	if _, err := st.CancelPendingJobs(ctx, store.JobSync, conn.Name); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remove the `keep` selector: HEAD and the retained ref did not move.
+	reload := source.BeginReload()
+	if _, err := reload.Publish(&config.Config{
+		Connections: []config.Connection{conn},
+		Revisions:   config.RevisionAllowlist{repoName: {"release": "refs/heads/release"}},
+	}); err != nil {
+		reload.End()
+		t.Fatal(err)
+	}
+	reload.End()
+	time.Sleep(200 * time.Millisecond) // many ticks with the new baseline
+	if got := st.enqueueCount(); got != 1 {
+		t.Fatalf("configuration-only removal queued a sync: %d enqueued", got)
+	}
+
+	// A retained ref moving is still a source change.
+	tree := gitc(t, origin, "rev-parse", "refs/heads/release^{tree}")
+	commit := gitc(t, origin, "commit-tree", tree, "-p", "refs/heads/release", "-m", "move release")
+	gitc(t, origin, "update-ref", "refs/heads/release", commit)
+	waitFor(t, 2, "retained ref move")
+
+	// HEAD moving is still a source change too.
+	if err := os.WriteFile(filepath.Join(origin, "b.txt"), []byte("y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "add", ".")
+	gitc(t, origin, "commit", "-m", "two")
+	waitFor(t, 3, "HEAD move")
 }

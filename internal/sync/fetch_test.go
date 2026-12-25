@@ -87,7 +87,9 @@ func TestFetchHandler(t *testing.T) {
 	}
 
 	// Membership survives removal from configuration. Reusing the name
-	// must not reuse the previous clone target, even before another sync.
+	// must not reuse the previous clone target, even before another sync:
+	// a connection whose URL no longer resolves to this repository is not a
+	// claimant at all.
 	source := config.NewSnapshots(cfg)
 	fetch := FetchHandler(source, st)
 	for _, connections := range [][]config.Connection{nil, {{Name: "c1", Type: "git", URL: t.TempDir()}}} {
@@ -98,9 +100,20 @@ func TestFetchHandler(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = fetch(ctx, store.Job{Target: name})
-		if err == nil || len(connections) > 0 && !strings.Contains(err.Error(), "stored clone target differs") {
+		if err == nil || len(connections) > 0 && !strings.Contains(err.Error(), "no configured connection claims") {
 			t.Fatalf("stale Git claim: %v", err)
 		}
+	}
+	// The same repository spelled with a scheme still names the connection's
+	// target, so the stored clone target guard decides.
+	reload := source.BeginReload()
+	_, err = reload.Publish(&config.Config{Server: cfg.Server, Connections: []config.Connection{{Name: "c1", Type: "git", URL: "file://" + origin}}})
+	reload.End()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fetch(ctx, store.Job{Target: name}); err == nil || !strings.Contains(err.Error(), "stored clone target differs") {
+		t.Fatalf("re-spelled Git source: %v", err)
 	}
 
 	// a repo removed after its job was queued is a terminal no-op
@@ -293,5 +306,71 @@ func TestResync(t *testing.T) {
 			t.Fatal("resync never enqueued a job")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// repointFetchStore serves one repository row and its claims, and records the
+// queue requests a fetch makes. It avoids a real store so the claim-time
+// resolution is exercised on every host.
+type repointFetchStore struct {
+	store.Store
+	repo     store.Repo
+	claims   []string
+	enqueued []string
+}
+
+func (s *repointFetchStore) GetRepo(context.Context, string) (*store.Repo, error) {
+	repo := s.repo
+	return &repo, nil
+}
+
+func (s *repointFetchStore) GetRepoConnections(context.Context, string) ([]string, error) {
+	return append([]string(nil), s.claims...), nil
+}
+
+func (s *repointFetchStore) EnqueuePending(_ context.Context, kind store.JobKind, target string, _ bool) (*store.Job, error) {
+	s.enqueued = append(s.enqueued, string(kind)+":"+target)
+	return &store.Job{Kind: kind, Target: target}, nil
+}
+
+// A single-repository Git connection repointed after a transfer was submitted
+// must not take the transfer to its new checkout: a fetch is addressed by
+// repository and resolves its claimant when a worker claims it, so the
+// connection that still targets the repository gets the work.
+func TestFetchResolvesClaimantRepointedAfterSubmission(t *testing.T) {
+	origin := t.TempDir()
+	gitc(t, origin, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(origin, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitc(t, origin, "add", ".")
+	gitc(t, origin, "commit", "-m", "one")
+	gitc(t, origin, "branch", "release")
+	name, err := RepoName(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	st := &repointFetchStore{
+		repo:   store.Repo{Name: name, CloneURL: origin},
+		claims: []string{"first", "second"},
+	}
+	repointed := t.TempDir()
+	cfg := &config.Config{
+		Server: config.Server{DataDir: dataDir},
+		Connections: []config.Connection{
+			{Name: "first", Type: "git", URL: repointed},
+			{Name: "second", Type: "git", URL: origin},
+		},
+	}
+	if err := FetchHandler(config.NewSnapshots(cfg), st)(t.Context(), store.Job{Target: name}); err != nil {
+		t.Fatalf("fetch after repoint: %v", err)
+	}
+	if !slices.Contains(st.enqueued, string(store.JobIndex)+":"+name) {
+		t.Fatalf("fetch did not chain indexing: %v", st.enqueued)
+	}
+	mirror := RepoDir(dataDir, name)
+	if _, err := runGit(t.Context(), mirror, "rev-parse", "refs/heads/release"); err != nil {
+		t.Fatalf("mirror lacks the branch from the claimant that still targets it: %v", err)
 	}
 }

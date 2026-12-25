@@ -23974,24 +23974,38 @@ failed retries followed by success.
   releases its transition. Keep one intent per repository across failed
   submissions and retry it on the signal loop's timer, so a comment-only
   follow-up reload cannot leave an edit unscheduled. Scheduling failures
-  never reject the reload; one log line counts submitted, fetched, synced,
+  never reject the reload; one log line counts submitted, fetched,
   indexed, skipped and pending work.
-- A ref the mirror cannot hold yet needs a transfer: a code-host repository
-  enqueues `JobFetch` for that one mirror, which chains its index, and a
-  single-repository Git connection enqueues `JobSync`. Compare ref values
-  rather than selectors, so a rename over the same ref and a removal only
-  enqueue `JobIndex`. The indexer already compares the complete selector set,
-  so a changed allowlist forces a rebuild and the rebuilt shard drops the
-  retired selector. Shard-level removal stays out of scope.
+- A ref the mirror cannot hold yet needs a transfer: every connection type
+  enqueues `JobFetch` for that one mirror, which chains its index. Compare
+  ref values rather than selectors, so a rename over the same ref and a
+  removal only enqueue `JobIndex`. The indexer already compares the
+  complete selector set, so a changed allowlist forces a rebuild and the
+  rebuilt shard drops the retired selector. Shard-level removal stays out
+  of scope. A connection-name `JobSync` was rejected for these transfers:
+  a worker resolves the connection from the current snapshot when it
+  claims the job, so a connection repointed after submission would take
+  the transfer to its new checkout. A repository-keyed fetch re-resolves
+  the claimant at claim time instead.
+- A pending intent keeps the fetch a later edit needs, in either order: a
+  transfer-requiring edit upgrades a pending no-transfer intent, and an
+  outstanding transfer survives a later same-ref rename.
 - Re-resolve the claiming connection from the current snapshot on every
-  attempt instead of storing a job kind, so a reused connection name cannot
-  route credentials to a previous source. A repository without a row is left
-  to discovery and one without a configured claim to retirement; both are
-  reported as skipped instead of retried forever.
-- `last_revision_change.scheduling` reports `scheduled`, `deferred` or
-  `unreachable` instead of `manual`, and `pending_revision_retries` reports
-  the queue backlog. Both stay process-local, lock-free and free of raw
-  errors.
+  attempt and compare a Git connection's canonical repository identity
+  with the repository: a reused or repointed connection name whose stale
+  claim discovery has not replaced yet is skipped for the next claimant,
+  both when scheduling and when a fetch resolves its credentials. A
+  repository without a row is left to discovery and one without a matching
+  configured claim to retirement; both are reported as skipped instead of
+  retried forever.
+- `last_revision_change.scheduling` reports `scheduled`, `deferred`,
+  `partial` or `unreachable` instead of `manual`, and
+  `pending_revision_retries` reports the global queue backlog. The last
+  edit's outcome is tracked separately from that backlog: every pass
+  (reload, comment-only reload or timer) folds its own intents into the
+  reported edit, an unrelated retry leaves it alone, and a mixed outcome is
+  reported as `partial`. Published status records are replaced under the
+  monitor lock, never edited in place.
 - Cover additions, retargets, removals and same-ref renames; a repository
   outside the server; a failed submission retried with the latest
   configuration; a shortened drain that still schedules; an index build
@@ -23999,6 +24013,15 @@ failed retries followed by success.
   unresolved selector that keeps the last good index searchable; and, with a
   real store and zoekt, a rename driven through reload and the queue with
   `rev:` search assertions.
+- **2026-12-25 — Review fixes on
+  [#264](https://github.com/bmeddeb/phebs/pull/264).** Preserve a needed
+  fetch across pending edits in both orders; keep the transfer after a
+  Git connection is repointed before the worker claims it; keep returned
+  status snapshots immutable under concurrent marshaling; track the last
+  edit separately with an explicit `partial`; compare watcher baselines by
+  HEAD and retained refs so a configuration-only selector removal does not
+  queue a redundant sync; add the `(repo, connection)` index for SurrealDB
+  ownership lookups and regenerate the TypeScript bindings.
 
 ### PHEBS-116 Large-repository freshness
 

@@ -1832,7 +1832,10 @@ Set `watch: true` on a local Git connection and reload to start polling,
 even if the server started with no watched checkouts. The first poll
 compares the checkout with its mirror and requests sync if the mirror
 is missing or behind. Disabling the last watch stops polling. Work
-already in progress can finish.
+already in progress can finish. A reload that only adds or removes
+revision selectors does not request a watcher sync: that tick compares
+HEAD and the refs present in both configurations, because revision
+reconciliation already schedules the edited repositories.
 
 In the community Kubernetes kit, the `copy-config` init container
 copies the ConfigMap into a private file at pod startup.
@@ -1852,16 +1855,17 @@ attempt. Look for these outcomes in the log.
   section, which the line names. Nothing was published and the running
   configuration is unchanged; fix the file and signal again.
 - `config reload ignored: configuration is not file-backed`.
-- `config revision reconciliation submitted=N fetch=N sync=N index=N skipped=N
+- `config revision reconciliation submitted=N fetch=N index=N skipped=N
   pending_retry=N` — the accepted revision edit reached the queue. `fetch`
-  counts code-host mirrors fetched for a new or retargeted ref, `sync` counts
-  single-repository Git connections refreshed for the same reason, and `index`
-  counts repositories reindexed in place for a removal or a same-ref rename.
+  counts mirrors fetched for a new or retargeted ref, whether a code host or
+  a single-repository Git connection supplies them, and `index` counts
+  repositories reindexed in place for a removal or a same-ref rename.
   `skipped` counts repositories this server cannot reach yet: no repository
-  row (discovery owns the first sync) or no configured connection claiming it
-  (retirement owns the removal). `pending_retry` counts repositories waiting
-  for the next attempt after a failed submission; the line reappears until it
-  reaches zero. Scheduling failures never reject the reload.
+  row (discovery owns the first sync), or no configured connection that still
+  targets the repository (a repointed Git connection's stale claim is ignored,
+  and retirement owns the removal). `pending_retry` counts repositories
+  waiting for the next attempt after a failed submission; the line reappears
+  until it reaches zero. Scheduling failures never reject the reload.
 
 `drain` reports whether readers of the previous generation finished
 within 30 seconds. A timeout leaves the new generation active and logs
@@ -1929,10 +1933,13 @@ A restart syncs all configured connections.
 
 Signed push webhooks still request a fetch for one known repository.
 Membership events and periodic resync use the current remote connections.
-A fetch uses the first configured claimant and checks the stored clone
-target before applying its credentials. If no configured connection
-claims the repository, the fetch fails without retrying. A temporary
-store failure during the ownership lookup can still retry.
+A fetch uses the first configured claimant that targets the repository
+and checks the stored clone target before applying its credentials. A
+single-repository Git connection whose URL was repointed to another
+checkout is skipped even while its stored claim still names this
+repository, so the next claimant receives the work. If no configured
+connection claims the repository, the fetch fails without retrying. A
+temporary store failure during the ownership lookup can still retry.
 
 The online backup digest covers the exact file bytes, including comments.
 A running backup delays activation. A waiting backup rechecks the
@@ -1959,7 +1966,8 @@ finds the name absent fails without retrying.
 After older readers finish, Phebs cancels late submissions and drops
 retired names from repository membership. A drain timeout delays this
 work. Other owners keep their claims and grants. A shared repository
-continues to use the first configured claimant for fetches.
+continues to use the first configured claimant that still targets it
+for fetches.
 
 - With the default `sync.cleanup_orphans: false`, unclaimed repositories
   remain searchable with their existing permissions. Check
@@ -1988,43 +1996,73 @@ On restart Phebs checks pending syncs and ownership against the startup file
 and repeats discovery before deleting unclaimed rows. With no configured
 sources, startup can finish cleanup immediately.
 
-#### Checking revision changes
+#### Checking revision changes#### Checking revision changes
 
-The optional `last_revision_change` records the most recent accepted edit
-to revision mappings in this process. Its `generation` and
+The optional `last_revision_change` records the outcome of the most recent
+accepted edit to revision mappings in this process. Its `generation` and
 `changed_repositories` survive unrelated reloads and rejected edits.
 A repository counts once even when several selectors change. A later
-revision edit replaces the report. It records a diff, so it cannot tell
-you which repositories have finished indexing.
+revision edit replaces the report. Every submission pass — the reload that
+accepted the edit, a later reload with no revision diff, or the retry
+timer — updates that edit's outcome; a pass that processed only another
+edit's or a connection's work leaves it alone. It records a diff, so it
+cannot tell you which repositories have finished indexing.
 
 `pending_revision_retries` counts repositories whose edit has not reached
 the job queue yet, for example because the store was briefly unavailable.
+It stays global across every pending edit, including older ones.
 
 The edit schedules work for the affected repositories only.
 
-- A new or retargeted ref fetches that one code-host mirror and indexes it,
-  or runs the ordinary sync for a single-repository Git connection. The
-  shared host discovery does not run again.
+- A new or retargeted ref fetches that one mirror and chains an index. The
+  fetch is addressed by repository, whether a code host or a single-repository
+  Git connection supplies it, so a worker resolves the claiming connection
+  when it claims the job: a connection repointed after the submission is
+  skipped and the next claimant gets the work. The shared host discovery does
+  not run again.
 - A removal or a rename over the same ref reindexes the repository in place.
   The indexer reuses a matching generation or rebuilds, and the rebuilt shard
   no longer publishes the retired selector because every build resolves the
   current allowlist from the active configuration.
 - `scheduling: scheduled` means every affected repository reached the queue,
-  `deferred` means at least one is waiting for a retry, and `unreachable`
-  means none is on this server yet, so discovery must create its repository
-  row first.
+  `deferred` means at least one is waiting for a retry, `partial` means some
+  reached the queue while others are skipped (no repository row yet, or no
+  configured connection that still targets the repository), and `unreachable`
+  means none of them is on this server yet, so discovery must create its
+  repository row first.
 
 A selector that cannot be resolved fails that repository's index job and
 leaves the last good index searchable, so an accepted reload with a typo
 does not remove content from search. Fix the file and signal again.
 
-Verify the result through search: query with the expected `rev:` selector,
-confirm the retired selectors return an error, and confirm unqualified search
-still returns the HEAD revision. An index build that was running when the
-edit landed is deferred and retried. Use **Reindex** on the Repos page only
-when the scheduled work was skipped or failed and [repository
-status](#checking-reconciliation-and-recovering-a-reload) shows no pending
-job.
+Verify the result through search, scoped to the edited repository: run the
+query with the new `rev:` selector and `repo:` atom and expect results, then
+run it with a retired selector and expect no files from that repository.
+Scope every check: another visible repository may still publish the same
+selector name, so an unscoped query can keep returning its results, and an
+unknown selector is reported as a query error only when no visible repository
+publishes it. Confirm that unqualified search still returns HEAD content. An
+index build that was running when the edit landed is deferred and retried.
+
+**Recovering a failed transfer.** A selector whose ref cannot be resolved in
+the mirror fails that repository's index job and leaves the last good index
+searchable. **Reindex** on the Repos page rebuilds the shard from the refs the
+mirror already holds; it cannot fetch a ref the mirror never received. After
+fixing the cause — a misspelled ref, an unreachable source, bad credentials —
+fetch the ref through the connection rather than reindexing:
+
+- Wait for `pending_revision_retries` to reach zero; the pending intent is
+  process-local and is not restored after a restart.
+- A remote connection fetches on its periodic resync or a push webhook, and a
+  restart syncs every configured connection. A local Git connection with
+  `watch: true` syncs on the next HEAD or ref move. Otherwise signal an
+  accepted edit that maps the repository to a ref the active configuration
+  did not reference (for example retarget the selector and restore it), so
+  revision reconciliation queues a fresh fetch.
+- Use **Reindex** only after the mirror holds the ref, when the scheduled
+  index work was skipped or failed and [repository
+  status](#checking-reconciliation-and-recovering-a-reload) shows no pending
+  job.
 
 ### Backup & restore
 

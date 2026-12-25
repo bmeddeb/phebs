@@ -134,6 +134,29 @@ func TestClaimingConnectionFollowsConfiguredOrder(t *testing.T) {
 	}
 }
 
+// A single-repository Git connection repointed to another checkout is skipped
+// even though its stored claim has not been replaced yet, so the next claimant
+// still serves the repository. With no matching claimant the refusal is
+// terminal instead of fetching from the wrong checkout.
+func TestClaimingConnectionSkipsRepointedGitClaimant(t *testing.T) {
+	name, err := RepoName("/tmp/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &claimingStore{claims: map[string][]string{name: {"first", "second"}}}
+	conns := []config.Connection{
+		{Name: "first", Type: "git", URL: "/tmp/repointed"},
+		{Name: "second", Type: "git", URL: "/tmp/repo"},
+	}
+	conn, err := claimingConnection(context.Background(), conns, st, name)
+	if err != nil || conn.Name != "second" {
+		t.Fatalf("claimingConnection() = %q, %v; want the next claimant %q", conn.Name, err, "second")
+	}
+	if _, err := claimingConnection(context.Background(), conns[:1], st, name); !store.IsTerminal(err) {
+		t.Fatalf("claimingConnection() with only a repointed claimant = %v, want a terminal refusal", err)
+	}
+}
+
 // resyncStore records the targets the resync loop enqueues.
 type resyncStore struct {
 	store.Store
