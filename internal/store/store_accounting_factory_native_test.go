@@ -208,7 +208,8 @@ func TestStoreAccountingNativeFullInitializationAndReopen(t *testing.T) {
 	// PHEBS-102 adds a field to the replayed service schema. Non-base schema
 	// and migration work contributes 294 rows on first open and 21 on reopen.
 	// Neither the number of transactions nor the 512-row ceiling changes.
-	startup := [...]struct{ transactions, rows uint64 }{{39, 739}, {8, 466}}
+	// The reverse ownership index in #264 adds one base row to both opens.
+	startup := [...]struct{ transactions, rows uint64 }{{39, 740}, {8, 467}}
 	for phase := uint32(1); phase <= 2; phase++ {
 		if phase == 1 {
 			current, err = openLocalRootWithOwner(ctx, runtime, owner)
