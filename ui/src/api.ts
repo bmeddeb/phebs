@@ -65,6 +65,7 @@ export interface AnalysisScopeProjection {
 export type RepoStatus = Schemas['RepoStatus']
 export type RepoRevisions = Schemas['RepoRevisions']
 export type RevisionMapping = Schemas['RevisionMapping']
+export type SavedRepoRevisions = Schemas['SavedRepoRevisions']
 
 export type ServiceStatus =
   | 'current'
@@ -1318,7 +1319,7 @@ async function revisionResponse(res: Response): Promise<unknown> {
     throw new RevisionError(res.status, 'Administrator access to this repository is required.')
   }
   if (res.status === 409) {
-    throw new RevisionError(409, 'The configuration changed. Reload the draft to start from the latest version.')
+    throw new RevisionError(409, 'The configuration changed. Copy any edits you want to keep before reloading the draft.')
   }
   if (res.status === 413) throw new RevisionError(413, 'The draft must be smaller than 64 KiB.')
   if (res.status === 422) {
@@ -1330,9 +1331,9 @@ async function revisionResponse(res: Response): Promise<unknown> {
   throw new RevisionError(res.status, `Revision request failed (HTTP ${res.status}). Try again.`)
 }
 
-export async function fetchRepoRevisions(repo: string, signal: AbortSignal): Promise<RepoRevisions> {
-  const result = await revisionResponse(await request(`/api/repo-revisions?${query({ repo })}`, { signal, cache: 'no-store' }))
+function revisionConfiguration(result: unknown, repo: string): RepoRevisions {
   if (!isRecord(result) || result.repo !== repo || !isSafeCount(result.version) || result.version < 1 ||
+      (result.edit_token !== undefined && (typeof result.edit_token !== 'string' || !result.edit_token.trim())) ||
       !Array.isArray(result.revisions) || result.revisions.length > MAX_EXTRA_REVISIONS ||
       !result.revisions.every(row => isRecord(row) && typeof row.selector === 'string' && row.selector !== 'HEAD' &&
         /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(row.selector) && typeof row.ref === 'string' && /^refs\/(heads|tags)\/.+$/.test(row.ref)) ||
@@ -1340,14 +1341,19 @@ export async function fetchRepoRevisions(repo: string, signal: AbortSignal): Pro
       new Set(result.revisions.map(row => row.ref)).size !== result.revisions.length) {
     throw new Error('Invalid revision configuration for this repository.')
   }
-  return { repo, version: result.version, revisions: result.revisions }
+  return { repo, version: result.version, revisions: result.revisions, edit_token: result.edit_token }
+}
+
+export async function fetchRepoRevisions(repo: string, signal: AbortSignal): Promise<RepoRevisions> {
+  const result = await revisionResponse(await request(`/api/repo-revisions?${query({ repo })}`, { signal, cache: 'no-store' }))
+  return revisionConfiguration(result, repo)
 }
 
 export async function previewRepoRevisions(draft: RepoRevisions, signal: AbortSignal): Promise<string> {
   const result = await revisionResponse(await request('/api/repo-revisions/preview', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
-    body: JSON.stringify(draft),
+    body: JSON.stringify({ repo: draft.repo, version: draft.version, revisions: draft.revisions }),
     signal,
   }))
   if (!isRecord(result) || result.repo !== draft.repo || result.version !== draft.version ||
@@ -1355,6 +1361,33 @@ export async function previewRepoRevisions(draft: RepoRevisions, signal: AbortSi
     throw new Error('Invalid preview for this repository or configuration version.')
   }
   return result.yaml
+}
+
+// A mapping is keyed by selector. The server returns a sorted list even when
+// a user added the selectors in another order.
+export function sameRevisionMappings(draft: RevisionMapping[], configured: RevisionMapping[]): boolean {
+  const refs = new Map(draft.map(row => [row.selector, row.ref]))
+  return refs.size === draft.length && draft.length === configured.length &&
+    configured.every(row => refs.get(row.selector) === row.ref)
+}
+
+export async function saveRepoRevisions(draft: Schemas['RevisionSaveRequest'], signal: AbortSignal): Promise<SavedRepoRevisions> {
+  const result = await revisionResponse(await request('/api/repo-revisions/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
+    body: JSON.stringify(draft),
+    signal,
+  }))
+  const config = revisionConfiguration(result, draft.repo)
+  if (!isRecord(result) || !config.edit_token || !sameRevisionMappings(draft.revisions, config.revisions) ||
+      typeof result.durability_uncertain !== 'boolean' ||
+      (result.scheduling !== 'scheduled' && result.scheduling !== 'deferred' &&
+       result.scheduling !== 'unreachable' && result.scheduling !== 'unchanged') ||
+      config.version !== draft.version + (result.scheduling === 'unchanged' ? 0 : 1) ||
+      (config.edit_token === draft.edit_token) !== (result.scheduling === 'unchanged')) {
+    throw new Error('Invalid save confirmation.')
+  }
+  return { ...config, edit_token: config.edit_token, scheduling: result.scheduling, durability_uncertain: result.durability_uncertain }
 }
 
 export const fetchServiceInventory = (

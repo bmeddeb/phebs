@@ -81,6 +81,16 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 		select {
 		case <-ctx.Done():
 			return
+		case edit := <-d.managed.requests:
+			// Serialize browser saves with signals and timer retries. Only a
+			// published edit runs a submission pass or changes the retry timer.
+			result, err := d.applyRevisionEdit(ctx, edit)
+			if err == nil && result.Generation != 0 {
+				d.reloadMonitor.saved(result)
+				report(result.syncs, result.revisions)
+			}
+			edit.respond(result, err)
+			continue
 		case <-retry:
 			retried := retryConnectionSync(ctx, d)
 			retriedRevisions, outcomes := retryRevisionSync(ctx, d)
@@ -149,6 +159,7 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 		result.reason = "invalid_config"
 		return result, err
 	}
+	d.managed.overlay(candidate)
 	changes := config.Diff(active, candidate)
 	if len(changes.Restart) > 0 {
 		result.reason = "restart_required"
@@ -187,10 +198,16 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 		result.reason = "publication_failed"
 		return result, fmt.Errorf("publish: %w", err)
 	}
+	return reconcilePublished(ctx, d, reload, active, published, changes, result), nil
+}
+
+// Both publication paths release backup exclusion before draining readers,
+// then hand off work while still owning the configuration transition.
+func reconcilePublished(ctx context.Context, d *serveDeps, reload *config.Reload, active *config.Config, published *config.Snapshot, changes config.Changes, result reloadResult) reloadResult {
 	waitCtx, cancel := context.WithTimeout(ctx, serveReloadDrainTimeout)
 	defer cancel()
 	started := time.Now()
-	err = reload.WaitIdle(waitCtx)
+	err := reload.WaitIdle(waitCtx)
 	result.Wait = time.Since(started)
 	switch {
 	case err == nil:
@@ -200,7 +217,7 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	case ctx.Err() != nil:
 		result.Drain = "interrupted"
 	default:
-		return result, fmt.Errorf("wait: %w", err)
+		result.Drain = "incomplete"
 	}
 	// Keep the transition until the queue handoff completes, even if
 	// older readers outlasted the advisory drain. Backup exclusion is
@@ -215,7 +232,7 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	result.revisions, result.revisionOutcomes = d.revisionSync.submit(ctx, d.st, published.Config)
 	result.Generation = published.Generation
 	result.Changes = changes
-	return result, nil
+	return result
 }
 
 // A typed decode alone accepts null as a zero Config and stops at the

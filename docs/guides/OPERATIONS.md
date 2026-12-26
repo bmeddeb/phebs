@@ -2014,14 +2014,54 @@ or after an indexing failure.
    the configuration or start a job. If the configuration changed, save
    your proposed edits separately before choosing **Reload draft**.
    Reloading or leaving the editor discards your draft.
-3. Choose **Copy YAML** or select the preview text. In the complete
-   server file, add or replace just this repository’s entry beneath
-   `revisions:`, matching the surrounding indentation. Preserve other
-   repositories. If you removed the last selector, delete the repository
-   key. Omit the whole `revisions` section if no entries remain.
-4. Follow [Reloading configuration](#reloading-configuration) to install
-   the file and signal the server. Check [revision scheduling](#checking-revision-changes),
-   then reload the draft to compare the accepted mappings with the index.
+3. If **Save revisions** is available, choose it to apply all rows for
+   this repository. Removing all rows keeps only `HEAD`. A save checks the
+   draft again and takes effect without a signal. A concurrent change or
+   server restart invalidates the draft. Keep a copy of your changes, reload
+   the draft and reconcile the differences before trying again.
+4. For a YAML-owned repository, choose **Copy YAML** or select the preview
+   text. In the complete server file, add or replace just this repository’s
+   entry beneath `revisions:`, matching the surrounding indentation. Preserve
+   other repositories. If you removed the last selector, delete the repository
+   key. Omit the whole `revisions` section if no entries remain. Follow
+   [Reloading configuration](#reloading-configuration) to apply the file.
+
+Check [revision scheduling](#checking-revision-changes) and compare
+**Configured** with **Indexed**. A queued job can still fail to fetch a
+ref. The previous index remains searchable until a replacement is published.
+If the browser loses the response, reload the draft to check what took
+effect before retrying. A disk durability warning means the edit is live
+but the directory sync failed. Verify storage and back up the current
+state before restarting.
+
+#### Enabling direct saves
+
+By default, the server file owns all revision mappings. To delegate one
+repository to administrators, use the exact name shown on **Repos** in
+the server YAML. An ordinary server started with `-config` supports this
+on both storage backends.
+
+```yaml
+managed_revisions:
+  - github.com/acme/api
+```
+
+Save a copy of the existing mappings first. Remove that name from
+`revisions` in the same change and restart. The server rejects overlapping
+ownership. Delegation never imports inline mappings. A newly delegated
+repository starts with only `HEAD` until you enter and save the extra
+selectors. Plan for this interval if users depend on existing selectors.
+
+Phebs keeps the mappings in a private `$DATA/managed-revisions.json` file
+with a 4 MiB limit across the installation. Leave this file under server
+control. Direct saves leave the operator YAML intact. A signal reload
+preserves managed entries. Changes to the delegation list require a restart.
+
+To return to YAML, preview and copy the current mappings, remove the name
+from `managed_revisions`, add the exported entry beneath `revisions` if
+there are extra selectors, then restart. The previous managed entry stays
+dormant and will take effect if you delegate the same name again. To
+prevent that, export first and save an empty draft before switching back.
 
 #### Checking revision changes
 
@@ -2100,6 +2140,13 @@ fetch the ref through the connection rather than reindexing:
 
 For PostgreSQL, follow [the paired recovery procedure](#postgresql-recovery).
 The v8 and v9 procedures below apply to supervised SurrealDB.
+
+When `managed-revisions.json` exists, SurrealDB v9 and PostgreSQL v10
+backups include it as a seventh, precious artifact, including dormant
+mappings. Backup serializes with direct saves. Restore verifies the file
+against its recorded size and SHA-256 digest and installs it privately.
+Keep the operator YAML separately to preserve the delegation list. Without
+the file, the six existing artifacts are sufficient.
 
 Manifest v9 omits managed typed-index requests, attempts, plan bindings, current
 pointers, active-attempt state and jobs, plus restartable generation schedules.
@@ -2225,8 +2272,8 @@ For the recognized SurrealDB 3.2.0 export subset on Unix, restore preflights the
 complete database artifact, then replays unchanged native definitions and
 literal records through the same supervised engine in explicit transactions
 of one definition or at most 512 records. Fresh namespace/database setup adds
-two real definition transactions. The backup format and six artifacts do not
-change. Native unquoted digit-leading alphanumeric record IDs retain their
+two real definition transactions. Replay leaves the backup artifacts
+unchanged. Native unquoted digit-leading alphanumeric record IDs retain their
 exact original bytes. Unsupported ordinary syntax, other engine versions and other platforms
 retain the existing native import path; cancellation, I/O or identity failure
 never selects fallback, and no fallback occurs after replay starts.
@@ -5565,7 +5612,8 @@ publication lock covers both phases. Index builds can continue but
 publication may wait. The command checks ownership again after copying.
 Table exports run until completion or cancellation without a fixed
 statement timeout. The v10 manifest binds the source installation,
-epoch, schema, configuration digest, binary and six file digests. Backup
+epoch, schema, configuration digest, binary and all file digests, including
+the optional [managed revision file](#backup--restore). Backup
 checks the archive readers before publishing the directory. Each artifact
 is limited to 1 TiB and a single database row to 128 MiB. No cluster roles,
 schema SQL, server configuration or connection credentials are exported.
@@ -5665,7 +5713,7 @@ dedicated target. Protect its parent directory and allow space beside
 the target for a cold copy of SurrealKV, another database export, five
 file archives and their extracted contents. Preflight, rehearsal and
 transfer check free bytes on the parent volume against the cold files
-and all six backup inventory sizes. This lower bound excludes extraction,
+and all backup inventory sizes. This lower bound excludes extraction,
 filesystem overhead and concurrent growth. Check those separately.
 Check the PostgreSQL host separately too. Budget for the complete
 PostgreSQL import, indexes and WAL in **one transaction**. Page limits

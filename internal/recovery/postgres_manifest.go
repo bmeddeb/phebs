@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/store/postgres"
 )
 
@@ -56,16 +57,19 @@ func postgresInventory(ctx context.Context, dir string, sealed bool) ([]Artifact
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	entries, err := root.ReadDir(count + 1)
+	entries, err := root.ReadDir(count + 2) // one optional artifact plus an overflow sentinel
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
-	}
-	if len(entries) != count {
-		return nil, errors.New("unexpected PostgreSQL backup inventory")
 	}
 	regular := make(map[string]bool, count)
 	for _, entry := range entries {
 		regular[entry.Name()] = entry.Type().IsRegular()
+	}
+	if regular[config.ManagedRevisionsFile] {
+		count++
+	}
+	if len(entries) != count {
+		return nil, errors.New("unexpected PostgreSQL backup inventory")
 	}
 	if sealed && !regular[ManifestName] {
 		return nil, errors.New("missing PostgreSQL backup manifest")
@@ -86,6 +90,13 @@ func postgresInventory(ctx context.Context, dir string, sealed bool) ([]Artifact
 			return nil, err
 		}
 		inventory = append(inventory, a)
+	}
+	if regular[config.ManagedRevisionsFile] {
+		data, err := config.ReadManagedRevisionBytes(dir)
+		if err != nil || data == nil {
+			return nil, errors.New("invalid managed revision artifact")
+		}
+		inventory = append(inventory, managedArtifact(data))
 	}
 	return inventory, nil
 }

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/bmeddeb/phebs/internal/callerpublication"
@@ -43,7 +44,10 @@ func capturePostgresFiles(ctx context.Context, dir, stage string, selectors []st
 	if _, err := observationpublication.CreateArchive(ctx, filepath.Join(dir, "observations"), filepath.Join(stage, ObservationPublicationName)); err != nil {
 		return err
 	}
-	_, err := relationshippublication.CreateArchiveWithSelections(ctx, dir, filepath.Join(stage, RelationshipPublicationName), relationships)
+	if _, err := relationshippublication.CreateArchiveWithSelections(ctx, dir, filepath.Join(stage, RelationshipPublicationName), relationships); err != nil {
+		return err
+	}
+	_, err := captureManagedRevisions(dir, stage)
 	return err
 }
 
@@ -133,7 +137,7 @@ func CreatePostgres(ctx context.Context, opts BackupOptions, cfg config.Storage)
 	return m, nil
 }
 
-func extractPostgresFiles(ctx context.Context, backup, stage string) error {
+func extractPostgresFiles(ctx context.Context, backup, stage string, managed []byte) error {
 	if err := observationpublication.RestoreArchive(ctx, filepath.Join(backup, ObservationPublicationName), filepath.Join(stage, "observations")); err != nil {
 		return err
 	}
@@ -146,7 +150,10 @@ func extractPostgresFiles(ctx context.Context, backup, stage string) error {
 	if err := callerpublication.RestoreArchiveContext(ctx, filepath.Join(backup, CallerPublicationName), filepath.Join(stage, "caller-leaves")); err != nil {
 		return err
 	}
-	return relationshippublication.RestoreArchive(ctx, filepath.Join(backup, RelationshipPublicationName), stage)
+	if err := relationshippublication.RestoreArchive(ctx, filepath.Join(backup, RelationshipPublicationName), stage); err != nil {
+		return err
+	}
+	return installManagedRevisions(stage, managed)
 }
 
 // An interruption can occur between the directory rename and the database
@@ -181,6 +188,19 @@ func compareRestoreTrees(ctx context.Context, stage, target string) error {
 			}
 			if !d.Type().IsRegular() {
 				return mismatch
+			}
+			if rel == config.ManagedRevisionsFile {
+				// The resumed target must retain both the exact bytes and
+				// private file permissions of the verified staging copy.
+				a, err := config.ReadManagedRevisionBytes(dir)
+				if err != nil || a == nil {
+					return mismatch
+				}
+				b, err := config.ReadManagedRevisionBytes(other)
+				if err != nil || !slices.Equal(a, b) {
+					return mismatch
+				}
+				return nil
 			}
 			a, err := digestFile(ctx, path, maxArtifactBytes)
 			if err != nil {
@@ -242,6 +262,25 @@ func publishTransferFiles(ctx context.Context, stage, target string, resume bool
 	return syncDirectory(filepath.Dir(target))
 }
 
+// PostgreSQL restore and offline transfer share the publication archives.
+// Transfer checks the stopped SurrealDB source separately. Keep the bounded
+// revision file in memory so a later substitution cannot reach the target.
+func stagePostgresInputs(ctx context.Context, backup, dir string, inventory []Artifact) ([]byte, error) {
+	managed, err := verifiedManagedRevisions(backup, inventory)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range inventory {
+		if a.Path == DatabaseName || a.Path == config.ManagedRevisionsFile {
+			continue
+		}
+		if err := stagePostgresInput(ctx, backup, dir, a); err != nil {
+			return nil, err
+		}
+	}
+	return managed, nil
+}
+
 // Subsequent reads must use exactly the bytes we verified. In particular,
 // a replaced input must never supply a page that a later resume will skip.
 func stagePostgresInput(ctx context.Context, backup, dir string, a Artifact) error {
@@ -295,10 +334,9 @@ func RestorePostgres(ctx context.Context, opts RestoreOptions, cfg config.Storag
 		return zero, err
 	}
 	defer func() { _ = os.RemoveAll(input) }()
-	for _, a := range m.Inventory {
-		if err := stagePostgresInput(ctx, backup, input, a); err != nil {
-			return zero, err
-		}
+	managed, err := stagePostgresInputs(ctx, backup, input, m.Inventory)
+	if err != nil {
+		return zero, err
 	}
 	if err := verifyPostgresFiles(ctx, input, m); err != nil {
 		return zero, err
@@ -308,7 +346,7 @@ func RestorePostgres(ctx context.Context, opts RestoreOptions, cfg config.Storag
 		return zero, err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	if err := extractPostgresFiles(ctx, input, stage); err != nil {
+	if err := extractPostgresFiles(ctx, input, stage, managed); err != nil {
 		return zero, err
 	}
 	f, err := openRecoveryRegular(filepath.Join(input, postgresDataName))

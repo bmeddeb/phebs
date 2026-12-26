@@ -127,8 +127,11 @@ func checkScratchBytes(ctx context.Context, source string, m Manifest, available
 // lock. Compare a fresh export before opening the clone through the store,
 // which applies schema migrations. Never return child output or credentials.
 func WithTransferSource(ctx context.Context, source, target string, m Manifest, visit func(*store.Surreal) error) (retErr error) {
-	if m.Schema != ManifestSchema || len(m.Inventory) != 6 || m.Inventory[0].Path != DatabaseName {
+	if m.Schema != ManifestSchema || !validManagedInventory(m) || m.Inventory[0].Path != DatabaseName {
 		return errOfflineCopy
+	}
+	if _, err := verifiedManagedRevisions(source, m.Inventory); err != nil {
+		return errors.New("stopped managed revisions differ from backup, take a fresh backup after quiescing writes")
 	}
 	dir, err := os.MkdirTemp(filepath.Dir(target), ".phebs-transfer-")
 	if err != nil {
@@ -190,12 +193,11 @@ func TransferPostgres(ctx context.Context, source, backup, target string, m Mani
 	if err := os.Mkdir(stage, 0700); err != nil {
 		return nil, errOfflineCopy
 	}
-	for _, a := range m.Inventory[1:] {
-		if err := stagePostgresInput(ctx, backup, scratch, a); err != nil {
-			return nil, errors.Join(ctx.Err(), errOfflineCopy)
-		}
+	managed, err := stagePostgresInputs(ctx, backup, scratch, m.Inventory)
+	if err != nil {
+		return nil, errors.Join(ctx.Err(), errOfflineCopy)
 	}
-	if err := extractPostgresFiles(ctx, scratch, stage); err != nil {
+	if err := extractPostgresFiles(ctx, scratch, stage, managed); err != nil {
 		return nil, errors.Join(ctx.Err(), errors.New("transfer artifact extraction failed"))
 	}
 	err = WithTransferSource(ctx, source, target, m, func(db *store.Surreal) error {

@@ -397,6 +397,8 @@ func newServeAPIOptions(d *serveDeps) (api.Options, error) {
 			st, retentionStatus, nil,
 		),
 		ReloadStatusSource: d.reloadStatusSnapshot,
+		RevisionEditToken:  d.managed.editToken,
+		SaveRepoRevisions:  d.saveRepoRevisions,
 		RepoRevisionsSource: func(repo string) (uint64, map[string]string) {
 			snap, release := d.snapshots.Acquire()
 			defer release()

@@ -26,12 +26,11 @@ unchanged. A failed ref resolution must keep the last good index searchable.
 
 ### Repository administration
 
-- [PHEBS-119](https://kite.meddeb.me/phebs/browse/PHEBS-119/) starts with
-  an administrator-only [revision editor](guides/OPERATIONS.md#drafting-revisions-on-the-repos-page).
-  Compare configured and indexed selectors, validate drafts with the
-  configuration loader’s rules and export one YAML entry. Direct saves
-  remain open. Require operator opt-in, exclusive ownership per repository,
-  durable state, version checks, authorization, audit and recovery tests.
+- [PHEBS-119](https://kite.meddeb.me/phebs/browse/PHEBS-119/) gives
+  administrators a [revision editor](guides/OPERATIONS.md#drafting-revisions-on-the-repos-page).
+  Compare configured and indexed selectors, validate drafts and export one
+  YAML entry. An operator can delegate individual repositories for direct
+  saves. These edits share the reload queue and survive restart and restore.
 - [PHEBS-120](https://kite.meddeb.me/phebs/browse/PHEBS-120/) covers adding,
   editing and removing connections after operator-approved hosts, local
   roots and credential aliases are defined.

@@ -220,6 +220,12 @@ contexts:
 # `rev:<selector>` scope and maps to one full branch/tag ref. At most seven
 # entries are allowed per repo (eight total with HEAD); wildcards and short or
 # ambiguous refs are rejected.
+# Opt in by exact repository name to let administrators save directly on
+# Repos. Restart after changing ownership. A managed name cannot also have
+# an entry under revisions. The default leaves every mapping in YAML.
+managed_revisions: []
+# managed_revisions:
+#   - github.com/acme/widgets
 revisions: {}
 # revisions:
 #   github.com/acme/api:

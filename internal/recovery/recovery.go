@@ -1,5 +1,5 @@
 // Package recovery implements the version-bound live backup and fail-closed
-// restore path. It operates only on the precious SurrealDB state; normal phebs
+// restore path. It preserves database and managed revision state. Normal phebs
 // startup remains responsible for rebuilding mirrors, indexes, and extraction.
 package recovery
 
@@ -22,6 +22,7 @@ import (
 
 	"github.com/bmeddeb/phebs/internal/archiveevidence"
 	"github.com/bmeddeb/phebs/internal/callerpublication"
+	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/custodybytes"
 	"github.com/bmeddeb/phebs/internal/dispatchadmission"
 	"github.com/bmeddeb/phebs/internal/focusedindex"
@@ -695,6 +696,13 @@ func Create(ctx context.Context, opts BackupOptions) (_ Manifest, retErr error) 
 		},
 		DerivedExclusions: slices.Clone(derivedExclusions),
 	}
+	managed, err := captureManagedRevisions(dataDir, stage)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("back up managed revisions: %w", err)
+	}
+	if managed.Path != "" {
+		manifest.Inventory = append(manifest.Inventory, managed)
+	}
 	manifest.ManifestSHA256, err = manifestDigest(manifest)
 	if err != nil {
 		return Manifest{}, err
@@ -756,6 +764,10 @@ func Restore(ctx context.Context, opts RestoreOptions) (_ Manifest, retErr error
 	if err != nil {
 		return Manifest{}, err
 	}
+	managed, err := verifiedManagedRevisions(backup, manifest.Inventory)
+	if err != nil {
+		return Manifest{}, err
+	}
 	// The native response/normalized-export subset is proven for this exact
 	// engine version. Other versions and unsupported ordinary exports retain
 	// the native CLI path. All recognized input is preflighted before target
@@ -789,6 +801,9 @@ func Restore(ctx context.Context, opts RestoreOptions) (_ Manifest, retErr error
 		filepath.Join(target, "observations"), target+".observation-restore",
 	); err != nil {
 		return Manifest{}, fmt.Errorf("restore observation publications: %w", err)
+	}
+	if err := installManagedRevisions(target, managed); err != nil {
+		return Manifest{}, fmt.Errorf("restore managed revisions: %w", err)
 	}
 	var runtime store.LocalRuntime
 	var stop func()
@@ -1024,11 +1039,13 @@ func VerifyContext(
 		}
 		names = append(names, entry.Name())
 	}
-	slices.Sort(names)
-	if !slices.Equal(names, []string{
-		CallerPublicationName, DatabaseName, FocusedIndexName, ManifestName,
-		ObservationPublicationName, RelationshipPublicationName, ResolverCatalogName,
-	}) {
+	expected := []string{DatabaseName, ManifestName, FocusedIndexName, ResolverCatalogName,
+		CallerPublicationName, ObservationPublicationName, RelationshipPublicationName}
+	if slices.Contains(names, config.ManagedRevisionsFile) {
+		expected = append(expected, config.ManagedRevisionsFile)
+	}
+	slices.Sort(expected)
+	if !slices.Equal(names, expected) {
 		return Manifest{}, fmt.Errorf("backup inventory is incomplete or contains undeclared files: %v", names)
 	}
 	manifest, err := readManifest(filepath.Join(backup, ManifestName))
@@ -1037,6 +1054,9 @@ func VerifyContext(
 	}
 	if err := validateManifest(manifest); err != nil {
 		return Manifest{}, err
+	}
+	if len(names) != len(manifest.Inventory)+1 {
+		return Manifest{}, errors.New("backup inventory is missing or has undeclared managed revisions")
 	}
 	wantDigest, err := manifestDigest(manifest)
 	if err != nil {
@@ -1047,6 +1067,9 @@ func VerifyContext(
 	}
 	if manifest.ConfigSHA256 != ConfigDigest(opts.Config) {
 		return Manifest{}, errors.New("backup config digest differs from the supplied config")
+	}
+	if _, err := verifiedManagedRevisions(backup, manifest.Inventory); err != nil {
+		return Manifest{}, err
 	}
 	phebs, err := inspectPhebs(ctx, opts.PhebsBinary, opts.PhebsVersion)
 	if err != nil {
@@ -1207,7 +1230,7 @@ func validateManifest(manifest Manifest) error {
 		manifest.Surreal.Version == "" || manifest.Surreal.SHA256 == "" || manifest.ManifestSHA256 == "" {
 		return errors.New("backup manifest identity is incomplete")
 	}
-	if len(manifest.Inventory) != 6 || manifest.Inventory[0].Path != DatabaseName ||
+	if !validManagedInventory(manifest) || manifest.Inventory[0].Path != DatabaseName ||
 		manifest.Inventory[0].Classification != "precious" ||
 		manifest.Inventory[0].MediaType != "application/surrealql" || manifest.Inventory[0].Size <= 0 {
 		return errors.New("backup manifest inventory is invalid")

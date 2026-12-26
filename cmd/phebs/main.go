@@ -678,7 +678,9 @@ func serve(ctx context.Context, args []string) (retErr error) {
 	if d.cfg.Storage.Backend == "postgresql" && (d.exactReports || d.exactReads || d.semanticLaunch != nil) {
 		return errors.New("postgresql does not support exact accounting")
 	}
-	d.snapshots = config.NewSnapshots(d.cfg)
+	if len(d.cfg.ManagedRevisions) > 0 && (d.semanticLaunch != nil || d.exactReads || d.exactReports || d.flags.configPath == "") {
+		return errors.New("managed revisions require an ordinary file-backed server")
+	}
 	if err := newServeExtractionRegistries(d); err != nil {
 		return err
 	}
@@ -691,6 +693,11 @@ func serve(ctx context.Context, args []string) (retErr error) {
 	if err := openServeStore(d); err != nil {
 		return err
 	}
+	// Read the managed file only after taking ownership of the installation.
+	if err := d.loadManagedRevisions(); err != nil {
+		return err
+	}
+	d.snapshots = config.NewSnapshots(d.cfg)
 	newServeBackground(d)
 	d.watchStore()
 	if err := wireServeLifecycle(d); err != nil {

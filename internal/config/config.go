@@ -54,6 +54,9 @@ type Config struct {
 	// branches/tags. HEAD remains implicit; each inner map is the selector
 	// accepted by `rev:<selector>` to a full refs/heads/* or refs/tags/* ref.
 	Revisions RevisionAllowlist `yaml:"revisions"`
+	// ManagedRevisions delegates only these exact repository names to the
+	// administrator editor. Ownership is fixed for the life of the server.
+	ManagedRevisions []string `yaml:"managed_revisions,omitempty"`
 	// AnalysisUnits names at most one exact semantic service scope per
 	// repository. T30.2 commits its identity with index state; T30.3 makes the
 	// physical zoekt corpus honor the selected paths.
@@ -868,6 +871,19 @@ func (c *Config) validate(lines []int) error {
 		}
 	}
 
+	managed := make(map[string]bool, len(c.ManagedRevisions))
+	for _, repo := range c.ManagedRevisions {
+		if err := reponame.Validate(repo); err != nil {
+			errs = append(errs, fmt.Errorf("managed_revisions: repository %q: %w", repo, err))
+		}
+		if managed[repo] {
+			errs = append(errs, fmt.Errorf("managed_revisions: duplicate repository %q", repo))
+		}
+		if _, inline := c.Revisions[repo]; inline {
+			errs = append(errs, fmt.Errorf("managed_revisions: repository %q also has inline revisions", repo))
+		}
+		managed[repo] = true
+	}
 	revisionRepos := make([]string, 0, len(c.Revisions))
 	for repo := range c.Revisions {
 		revisionRepos = append(revisionRepos, repo)

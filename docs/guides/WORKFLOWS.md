@@ -840,8 +840,11 @@ than leaving a requested reverse transition permanently pending.
 ### Revision scopes
 
 Administrators can [draft revisions on the Repos page](OPERATIONS.md#drafting-revisions-on-the-repos-page)
-and export the YAML for a single repository. An operator applies the
-change using the server configuration file.
+and export the YAML for a single repository. By default an operator applies
+the change through the server configuration file. If the operator has
+enabled direct saves for this repository, choose **Save revisions**.
+Wait for **Indexed** to show the expected selector and commit before
+searching with the new selector.
 
 HEAD remains implicit and is the revision searched when a query has no `rev:`
 atom. Additional revisions are admitted explicitly by full Git ref while the

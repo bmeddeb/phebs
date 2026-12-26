@@ -381,6 +381,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repo-revisions/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["save-repo-revisions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repo-status": {
         parameters: {
             query?: never;
@@ -1439,6 +1455,8 @@ export interface components {
              * @example https://example.com/schemas/RepoRevisions.json
              */
             readonly $schema?: string;
+            /** @description Present only for repositories with managed revisions. */
+            edit_token?: string;
             repo: string;
             revisions: components["schemas"]["RevisionMapping"][];
             /** Format: int64 */
@@ -1596,6 +1614,35 @@ export interface components {
             version: number;
             /** @description One repository entry indented under revisions. Empty means remove this entry. */
             yaml: string;
+        };
+        RevisionSaveRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RevisionSaveRequest.json
+             */
+            readonly $schema?: string;
+            edit_token: string;
+            repo: string;
+            revisions: components["schemas"]["RevisionMapping"][];
+            /** Format: int64 */
+            version: number;
+        };
+        SavedRepoRevisions: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SavedRepoRevisions.json
+             */
+            readonly $schema?: string;
+            durability_uncertain: boolean;
+            edit_token: string;
+            repo: string;
+            revisions: components["schemas"]["RevisionMapping"][];
+            /** @enum {string} */
+            scheduling: "scheduled" | "deferred" | "unreachable" | "unchanged";
+            /** Format: int64 */
+            version: number;
         };
         ScopeReceipt: {
             digest: string;
@@ -2667,6 +2714,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionPreview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "save-repo-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedRepoRevisions"];
                 };
             };
             /** @description Error */

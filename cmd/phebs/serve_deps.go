@@ -57,6 +57,7 @@ type serveDeps struct {
 	// for restart-bound reads, which the PR 1 config diff rejects under a
 	// reload.
 	snapshots      *config.Snapshots
+	managed        managedRevisions
 	connectionSync connectionSyncQueue
 	revisionSync   revisionSyncQueue
 	reloadMonitor  reloadMonitor

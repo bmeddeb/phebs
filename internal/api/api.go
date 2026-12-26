@@ -82,6 +82,10 @@ type Options struct {
 	// RepoRevisionsSource reads a single repo's configured selectors and the
 	// process-local generation together, without exposing the rest of the config.
 	RepoRevisionsSource func(string) (generation uint64, refs map[string]string)
+	// RevisionEditToken returns an empty string for operator-owned repositories.
+	// Saves must recheck both the token and version inside the reload transition.
+	RevisionEditToken func(repo string, version uint64) string
+	SaveRepoRevisions func(ctx context.Context, repo string, version uint64, token string, refs map[string]string) (RevisionSaveResult, error)
 	// LifecycleStatusSource supplies T35.4's fixed, source-free in-memory
 	// maintenance snapshot. The handler authorizes before invoking it.
 	LifecycleStatusSource func(context.Context) lifecycle.Status
@@ -572,7 +576,7 @@ func requireReadableRepo(ctx context.Context, opts Options, name string) error {
 	if err != nil {
 		return err
 	}
-	if repo.Deleting {
+	if repo == nil || repo.Name != name || repo.Deleting {
 		return fmt.Errorf("repo %q: %w", name, store.ErrNotFound)
 	}
 	if allow != nil && !allow(*repo) {

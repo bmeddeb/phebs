@@ -1178,6 +1178,11 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	apiHandler := api.New(api.Options{
 		Version: "test", Store: st, DataDir: t.TempDir(), WebhookSecret: "hook-secret",
 		RepoRevisionsSource: func(string) (uint64, map[string]string) { return 1, nil },
+		RevisionEditToken:   func(string, uint64) string { return "edit-1" },
+		SaveRepoRevisions: func(context.Context, string, uint64, string, map[string]string) (api.RevisionSaveResult, error) {
+			return api.RevisionSaveResult{Version: 1, Scheduling: "unchanged"}, nil
+		},
+		AuditRecord: auth.AuditRecorder(st),
 		IsAdmin: func(ctx context.Context) bool {
 			principal, ok := auth.PrincipalFromContext(ctx)
 			return ok && principal.IsAdmin
@@ -1330,6 +1335,11 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	assertStatus(t, client, http.MethodPost, previewURL, previewBody,
 		http.Header{"Content-Type": {"application/json"}}, http.StatusForbidden, "CSRF")
 	assertStatus(t, client, http.MethodPost, previewURL, previewBody, keyHeaders, http.StatusNotFound, "repository not found")
+	saveURL := server.URL + api.RepoRevisionsPath + "/save"
+	saveBody := `{"repo":"github.com/no/repo","version":1,"edit_token":"edit-1","revisions":[]}`
+	assertStatus(t, client, http.MethodPost, saveURL, saveBody,
+		http.Header{"Content-Type": {"application/json"}}, http.StatusForbidden, "CSRF")
+	assertStatus(t, client, http.MethodPost, saveURL, saveBody, keyHeaders, http.StatusNotFound, "repository not found")
 	created := assertStatus(t, client, http.MethodPost, server.URL+"/api/auth/keys", `{"name":"integration"}`,
 		keyHeaders, http.StatusCreated, `"token":"phebs_`)
 	var keyResult struct {
@@ -1362,6 +1372,18 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	assertStatus(t, client, http.MethodPost, server.URL+"/api/auth/keys",
 		`{"name":"retired investigation agent","capabilities":["investigation:write"]}`,
 		keyHeaders, http.StatusBadRequest, "API key capabilities are retired")
+
+	const repo = "github.com/managed/repo"
+	if err := st.UpsertRepo(ctx, store.Repo{Name: repo, CloneURL: "https://github.com/managed/repo.git"}); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, client, http.MethodPost, saveURL, strings.Replace(saveBody, "github.com/no/repo", repo, 1),
+		keyHeaders, http.StatusOK, `"scheduling":"unchanged"`)
+	events, err := st.ListAuditEvents(ctx, 0, 1)
+	if err != nil || len(events) != 1 || events[0].Action != "save-repo-revisions" || events[0].Target != repo ||
+		events[0].ActorID == "" || events[0].ActorEmail != "admin@example.com" || events[0].Status != http.StatusOK {
+		t.Fatalf("revision save audit = %+v, err %v", events, err)
+	}
 }
 
 func assertNoWorkbenchTools(t *testing.T, names map[string]bool) {

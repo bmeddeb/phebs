@@ -24146,3 +24146,26 @@ failed retries followed by success.
   seven draft selectors, with one audit event through the existing middleware.
   There are no new background polls, store migrations, Git operations,
   index jobs or changes to startup, search, sync or reload scheduling.
+
+- **2026-12-26 — Delegate revision saves by exact repository name.**
+  Keep the draft and export workflow as the default. An ordinary
+  file-backed server accepts a restart-only `managed_revisions` list.
+  Reject overlapping inline ownership. Apply stored rules only to names
+  still delegated. Retain dormant rules across unrelated edits. The
+  operator can export a fragment to resume YAML ownership. Browser writes
+  never modify the operator file or its digest.
+- Accept `POST /api/repo-revisions/save` through the same administrator,
+  repository visibility, CSRF, audit and validation paths as preview.
+  Recheck the generation and a process- and repository-bound edit token
+  inside the reload loop. Serialize with SIGHUP and retries. Under the
+  publication lock, check the existing document and repository, sync a
+  private temporary file and rename at snapshot publication. A failed
+  directory sync after rename is a durability warning. Report queue
+  acceptance separately from indexing and reuse the revision retry path.
+- Read the private document once at startup when delegated. A save reads
+  and validates at most 4 MiB, copies the outer maps and one changed
+  repository, computes the configuration diff and rewrites the bounded
+  document only on change. No extra poller or database migration. Exclude
+  saves during backup and bind this optional precious artifact to the v9
+  SurrealDB or v10 PostgreSQL inventory. Validate and preserve it across
+  restore and transfer. The six-artifact layout still applies when absent.

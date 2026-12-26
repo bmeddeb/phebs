@@ -26,6 +26,18 @@ func revisionRequest(t *testing.T, h http.Handler, repo, body string, want int) 
 		req = httptest.NewRequest(http.MethodPost, api.RepoRevisionsPath+"/preview", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 	}
+	return checkRevisionResponse(t, h, req, want)
+}
+
+func saveRevisions(t *testing.T, h http.Handler, body string, want int) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, api.RepoRevisionsPath+"/save", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	return checkRevisionResponse(t, h, req, want)
+}
+
+func checkRevisionResponse(t *testing.T, h http.Handler, req *http.Request, want int) *httptest.ResponseRecorder {
+	t.Helper()
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != want {
@@ -42,8 +54,8 @@ type revisionStore struct {
 	repo store.Repo
 }
 
-func (s *revisionStore) GetRepo(_ context.Context, name string) (*store.Repo, error) {
-	if s.repo.Name != name {
+func (s *revisionStore) GetRepo(context.Context, string) (*store.Repo, error) {
+	if s.repo.Name == "" {
 		return nil, store.ErrNotFound
 	}
 	return &s.repo, nil
@@ -62,6 +74,7 @@ func TestRepoRevisionsGuards(t *testing.T) {
 		{"non-admin", func(context.Context) bool { return false }, &fakeStore{}, false, 403},
 		{"hidden", admin, &fakeStore{}, true, 404},
 		{"missing", admin, &revisionStore{}, false, 404},
+		{"different identity", admin, &revisionStore{repo: store.Repo{Name: "github.com/other/bar"}}, false, 404},
 		{"deleting", admin, &revisionStore{repo: store.Repo{Name: revisionRepo, Deleting: true}}, false, 404},
 		{"store failed", admin, &faultSearchStore{}, false, 503},
 	} {
@@ -76,6 +89,7 @@ func TestRepoRevisionsGuards(t *testing.T) {
 			})
 			revisionRequest(t, h, revisionRepo, "", tc.want)
 			revisionRequest(t, h, revisionRepo, `{"repo":"github.com/foo/bar","version":1,"revisions":[]}`, tc.want)
+			saveRevisions(t, h, `{"repo":"github.com/foo/bar","version":1,"edit_token":"one","revisions":[]}`, tc.want)
 		})
 	}
 	h := api.New(api.Options{Store: &fakeStore{}, IsAdmin: admin})
@@ -142,10 +156,15 @@ func TestRepoRevisionsPreview(t *testing.T) {
 	revisionRequest(t, h, revisionRepo, body, 403)
 }
 
-func TestRepoRevisionsPreviewValidation(t *testing.T) {
+func TestRepoRevisionsDraftValidation(t *testing.T) {
 	h := api.New(api.Options{
 		Store: &fakeStore{}, IsAdmin: func(context.Context) bool { return true },
 		RepoRevisionsSource: func(string) (uint64, map[string]string) { return 3, nil },
+		RevisionEditToken:   func(string, uint64) string { return "current" },
+		SaveRepoRevisions: func(context.Context, string, uint64, string, map[string]string) (api.RevisionSaveResult, error) {
+			t.Fatal("invalid draft reached the writer")
+			return api.RevisionSaveResult{}, nil
+		},
 	})
 	const prefix = `{"repo":"github.com/foo/bar","version":3,"revisions":`
 	const first = `{"selector":"a","ref":"refs/tags/v1"}`
@@ -172,9 +191,105 @@ func TestRepoRevisionsPreviewValidation(t *testing.T) {
 			if !strings.Contains(w.Body.String(), tc.detail) {
 				t.Fatalf("want %q in %s", tc.detail, w.Body)
 			}
+			saveBody := strings.Replace(tc.body, "{", `{"edit_token":"current",`, 1)
+			w = saveRevisions(t, h, saveBody, tc.want)
+			if !strings.Contains(w.Body.String(), tc.detail) {
+				t.Fatalf("want %q in %s", tc.detail, w.Body)
+			}
 		})
 	}
 	revisionRequest(t, h, "../foo", "", 400)
+	saveRevisions(t, h, prefix+`[]}`, 422)
+	saveRevisions(t, h, prefix+`[],"edit_token":""}`, 422)
+	saveRevisions(t, h, prefix+`[],"edit_token":"other-server"}`, 409)
+}
+
+func TestRepoRevisionsSave(t *testing.T) {
+	const draft = `{"repo":"github.com/foo/bar","version":1,"edit_token":"edit-1","revisions":[{"selector":"z","ref":"refs/heads/release"},{"selector":"a","ref":"refs/tags/v1"}]}`
+	const remove = `{"repo":"github.com/foo/bar","version":2,"edit_token":"edit-2","revisions":[]}`
+	var audit []store.AuditEvent
+	var active map[string]string
+	generation := uint64(1)
+	managed, admin := false, true
+	h := api.New(api.Options{
+		Store: &fakeStore{}, IsAdmin: func(context.Context) bool { return admin },
+		RepoRevisionsSource: func(string) (uint64, map[string]string) { return generation, active },
+		RevisionEditToken: func(repo string, version uint64) string {
+			if !managed || repo != revisionRepo {
+				return ""
+			}
+			return fmt.Sprintf("edit-%d", version)
+		},
+		SaveRepoRevisions: func(_ context.Context, repo string, version uint64, token string, refs map[string]string) (api.RevisionSaveResult, error) {
+			if !admin || !managed || repo != revisionRepo || version != generation || token != fmt.Sprintf("edit-%d", version) {
+				t.Fatal("unexpected revision save")
+			}
+			active = refs
+			generation++
+			return api.RevisionSaveResult{Version: generation, Scheduling: "deferred", DurabilityUncertain: true}, nil
+		},
+		AuditRecord: func(_ context.Context, event store.AuditEvent) { audit = append(audit, event) },
+	})
+	read := func() *httptest.ResponseRecorder { return revisionRequest(t, h, revisionRepo, "", 200) }
+	if strings.Contains(read().Body.String(), "edit_token") {
+		t.Fatal("YAML-only repository advertised an edit token")
+	}
+	saveRevisions(t, h, draft, 403)
+	managed = true
+	if !strings.Contains(read().Body.String(), `"edit_token":"edit-1"`) {
+		t.Fatal("missing edit token")
+	}
+	admin = false
+	saveRevisions(t, h, draft, 403)
+	admin = true
+	var saved api.SavedRepoRevisions
+	w := saveRevisions(t, h, draft, 200)
+	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	want := []api.RevisionMapping{{Selector: "a", Ref: "refs/tags/v1"}, {Selector: "z", Ref: "refs/heads/release"}}
+	if saved.Repo != revisionRepo || saved.Version != 2 || saved.EditToken != "edit-2" || saved.Scheduling != "deferred" ||
+		!saved.DurabilityUncertain || !slices.Equal(saved.Revisions, want) {
+		t.Fatalf("wrong save result: %+v", saved)
+	}
+	if len(audit) != 3 || audit[2].Target != revisionRepo || audit[2].Action != "save-repo-revisions" || audit[2].Status != 200 {
+		t.Fatalf("unexpected audit events: %+v", audit)
+	}
+	saveRevisions(t, h, draft, 409)
+	w = saveRevisions(t, h, remove, 200)
+	if len(active) > 0 || generation != 3 || !strings.Contains(w.Body.String(), `"revisions":[]`) {
+		t.Fatalf("failed to restore HEAD-only configuration: %s", w.Body)
+	}
+}
+
+func TestRepoRevisionsSaveRefusals(t *testing.T) {
+	const body = `{"repo":"github.com/foo/bar","version":1,"edit_token":"current","revisions":[]}`
+	var refusal error
+	opts := api.Options{
+		Store: &fakeStore{}, IsAdmin: func(context.Context) bool { return true },
+		RepoRevisionsSource: func(string) (uint64, map[string]string) { return 1, nil },
+		RevisionEditToken:   func(string, uint64) string { return "current" },
+	}
+	saveRevisions(t, api.New(opts), body, 403)
+	opts.SaveRepoRevisions = func(context.Context, string, uint64, string, map[string]string) (api.RevisionSaveResult, error) {
+		return api.RevisionSaveResult{}, fmt.Errorf("private path: %w", refusal)
+	}
+	h := api.New(opts)
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{api.ErrRevisionConflict, 409},
+		{api.ErrRevisionForbidden, 403},
+		{api.ErrRevisionCapacity, 422},
+		{context.DeadlineExceeded, 503},
+	} {
+		refusal = tc.err
+		w := saveRevisions(t, h, body, tc.want)
+		if strings.Contains(w.Body.String(), "private path") {
+			t.Fatal("save error exposed private information")
+		}
+	}
 }
 
 func TestRepoRevisionsYAMLKeysAndLimit(t *testing.T) {

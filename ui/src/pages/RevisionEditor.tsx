@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStyletron } from 'baseui'
 import {
-  fetchRepoRevisions, MAX_EXTRA_REVISIONS, previewRepoRevisions, RevisionError, validRevisionIndex,
-  type RepoRevisions, type RepoStatus, type RevisionMapping,
+  fetchRepoRevisions, MAX_EXTRA_REVISIONS, previewRepoRevisions, RevisionError,
+  sameRevisionMappings, saveRepoRevisions, validRevisionIndex,
+  type RepoRevisions, type RepoStatus, type RevisionMapping, type SavedRepoRevisions,
 } from '../api'
-import { ErrorNotice, LoadingBlock } from '../components/kit'
+import { ErrorNotice, LoadingBlock, StateNotice } from '../components/kit'
 import { FONTS, TYPE, focusRing, usePhebsTokens } from '../theme'
 import { useCopy } from '../useCopy'
 
@@ -73,7 +74,7 @@ export default function RevisionEditor({ repo }: { repo: RepoStatus }) {
           display: 'grid', gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 1fr)', gap: '16px', alignItems: 'start',
           '@media screen and (max-width: 1000px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
         })}>
-          <Draft config={config} reload={reload} onDenied={message => { setConfig(undefined); setError(message) }} />
+          <Draft config={config} reload={reload} onSaved={setConfig} onDenied={message => { setConfig(undefined); setError(message) }} />
           <Comparison repo={repo} config={config} />
         </div>}
     </section>
@@ -119,9 +120,22 @@ function Comparison({ repo, config }: { repo: RepoStatus; config: RepoRevisions 
           })}
         </tbody>
       </table>
+      <IndexStatus repo={repo} />
       <div className={css(TYPE.small)}>Indexed revisions refresh automatically. Reload the draft to read the latest configuration.</div>
     </section>
   )
+}
+
+function IndexStatus({ repo }: { repo: RepoStatus }) {
+  if (repo.last_index_job_state === 'unavailable') return <div role="status">Index job status is unavailable.</div>
+  const status = repo.last_index_job?.status
+  if (status === 'failed') {
+    return <ErrorNotice>The latest index job failed. Check the branch or tag names and the job details on Repos.</ErrorNotice>
+  }
+  if (status === 'pending' || status === 'claimed' || status === 'running' || status === 'canceled') {
+    return <div role="status">The latest index job is {status}.</div>
+  }
+  return null
 }
 
 function displayRef(ref?: string) {
@@ -132,9 +146,10 @@ function displayRef(ref?: string) {
 
 type DraftRow = RevisionMapping & { id: number }
 
-function Draft({ config, reload, onDenied }: {
+function Draft({ config, reload, onSaved, onDenied }: {
   config: RepoRevisions
   reload: () => void
+  onSaved: (saved: RepoRevisions) => void
   onDenied: (message: string) => void
 }) {
   const { css, tok, panel, actions, button, primary, heading, label, input } = useEditorStyles()
@@ -144,13 +159,20 @@ function Draft({ config, reload, onDenied }: {
   const addButton = useRef<HTMLButtonElement>(null)
   const [yaml, setYAML] = useState<string>()
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<'save' | 'preview'>()
+  const [saved, setSaved] = useState<SavedRepoRevisions>()
+  const saving = busy === 'save'
+  const managed = !!config.edit_token
+  const dirty = !sameRevisionMappings(rows, config.revisions)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
 
   function edit(next: DraftRow[]) {
+    if (saving) return
     pending.current?.abort()
-    setBusy(false)
+    pending.current = null
+    setBusy(undefined)
+    setSaved(undefined)
     setYAML(undefined)
     setError('')
     setRows(next)
@@ -160,36 +182,56 @@ function Draft({ config, reload, onDenied }: {
     edit(rows.map(row => row.id === id ? { ...row, ...patch } : row))
   }
 
-  async function preview() {
-    pending.current?.abort()
+  async function submit(action: 'save' | 'preview') {
+    if (pending.current) return
+    const { repo, version, edit_token } = config
     const controller = new AbortController()
     pending.current = controller
-    setBusy(true)
+    setBusy(action)
     setYAML(undefined)
     setError('')
     try {
       const revisions = rows.map(({ selector, ref }) => ({ selector, ref }))
-      const fragment = await previewRepoRevisions({ ...config, revisions }, controller.signal)
-      if (!controller.signal.aborted) setYAML(fragment)
+      if (action === 'save') {
+        if (!edit_token || !dirty) return
+        const result = await saveRepoRevisions({ repo, version, revisions, edit_token }, controller.signal)
+        if (!controller.signal.aborted) {
+          onSaved(result)
+          setSaved(result)
+        }
+      } else {
+        const fragment = await previewRepoRevisions({ repo, version, revisions }, controller.signal)
+        if (!controller.signal.aborted) setYAML(fragment)
+      }
     } catch (cause) {
       if (controller.signal.aborted) return
-      if (cause instanceof RevisionError && [401, 403, 404].includes(cause.status)) onDenied(cause.message)
-      else setError(cause instanceof Error ? cause.message : 'Could not check this draft.')
+      if (cause instanceof RevisionError && [401, 403, 404].includes(cause.status)) {
+        onDenied(action === 'save' && cause.status === 403
+          ? 'Saving requires administrator access and managed revisions for this repository.'
+          : cause.message)
+      } else if (action === 'save' && (!(cause instanceof RevisionError) || cause.status >= 500)) {
+        setError('The save could not be confirmed. Keep a copy of your draft and reload to check the configuration.')
+      } else setError(cause instanceof Error ? cause.message : 'Could not check this draft.')
     } finally {
-      if (!controller.signal.aborted) setBusy(false)
+      if (!controller.signal.aborted) {
+        pending.current = null
+        setBusy(undefined)
+      }
     }
   }
 
   return (
-    <form className={panel} onSubmit={event => { event.preventDefault(); void preview() }}>
+    <form className={panel} onSubmit={event => { event.preventDefault(); void submit('preview') }}>
       <div className={actions}>
         <h2 className={heading}>Revision draft</h2>
         <span className={css({ ...TYPE.small, marginLeft: 'auto' })}>{rows.length} of {MAX_EXTRA_REVISIONS} additional revisions</span>
       </div>
       <div>
         Choose a selector for each branch or tag, then search with <code>rev:selector</code>.
-        {' '}<code>HEAD</code> is always included. Previewing YAML leaves the configuration unchanged.
+        {' '}<code>HEAD</code> is always included.{' '}
+        {managed ? 'Saving applies these revisions to the running server.' : 'An operator applies changes through the YAML file.'}
       </div>
+      {managed && dirty && rows.length === 0 && <div role="status">Saving will remove all additional revisions and keep only <code>HEAD</code>.</div>}
       {rows.map(({ id, selector, ref }, index) => {
         const tag = ref.startsWith(tagPrefix)
         const prefix = tag ? tagPrefix : branchPrefix
@@ -203,10 +245,10 @@ function Draft({ config, reload, onDenied }: {
             <label className={label}>Selector
               <input aria-label={`Selector ${index + 1}`} className={input} value={selector} placeholder="stable"
                 ref={node => { if (node && focusNew.current === id) { node.focus(); focusNew.current = null } }}
-                required spellCheck={false} autoComplete="off" onChange={e => change(id, { selector: e.target.value })} />
+                required disabled={saving} spellCheck={false} autoComplete="off" onChange={e => change(id, { selector: e.target.value })} />
             </label>
             <label className={label}>Type
-              <select aria-label={`Type ${index + 1}`} className={input} value={tag ? 'tag' : 'branch'}
+              <select aria-label={`Type ${index + 1}`} className={input} value={tag ? 'tag' : 'branch'} disabled={saving}
                 onChange={e => change(id, { ref: (e.target.value === 'tag' ? tagPrefix : branchPrefix) + name })}>
                 <option value="branch">Branch</option>
                 <option value="tag">Tag</option>
@@ -214,9 +256,9 @@ function Draft({ config, reload, onDenied }: {
             </label>
             <label className={label}>Name
               <input aria-label={`Name ${index + 1}`} className={input} value={name} placeholder={tag ? 'v1.0' : 'release/1'}
-                required spellCheck={false} autoComplete="off" onChange={e => change(id, { ref: prefix + e.target.value })} />
+                required disabled={saving} spellCheck={false} autoComplete="off" onChange={e => change(id, { ref: prefix + e.target.value })} />
             </label>
-            <button type="button" aria-label={`Remove revision ${index + 1}`} className={button}
+            <button type="button" aria-label={`Remove revision ${index + 1}`} className={button} disabled={saving}
               onClick={() => {
                 edit(rows.filter(row => row.id !== id))
                 const adjacent = rows[index + 1] ?? rows[index - 1]
@@ -227,24 +269,50 @@ function Draft({ config, reload, onDenied }: {
         )
       })}
       <div className={actions}>
-        <button type="button" className={button} ref={addButton} disabled={rows.length >= MAX_EXTRA_REVISIONS}
+        <button type="button" className={button} ref={addButton} disabled={saving || rows.length >= MAX_EXTRA_REVISIONS}
           onClick={() => {
             const id = nextID.current++
             focusNew.current = id
             edit([...rows, { selector: '', ref: branchPrefix, id }])
           }}>Add revision</button>
-        <button type="button" className={button} onClick={reload}>Reload draft</button>
-        <button type="submit" className={primary} disabled={busy || (!rows.length && !config.revisions.length)}>
-          {busy ? 'Checking…' : 'Preview YAML'}
+        <button type="button" className={button} disabled={saving} onClick={reload}>Reload draft</button>
+        <button type="submit" className={managed ? button : primary} disabled={!!busy || (!rows.length && !config.revisions.length)}>
+          {busy === 'preview' ? 'Checking…' : 'Preview YAML'}
         </button>
+        {managed && (
+          <button type="button" className={primary} disabled={!!busy || !dirty}
+            onClick={e => { if (e.currentTarget.form?.reportValidity()) void submit('save') }}>
+            {saving ? 'Saving…' : 'Save revisions'}
+          </button>
+        )}
       </div>
       {error && <ErrorNotice>{error}</ErrorNotice>}
-      {yaml !== undefined && <Preview yaml={yaml} />}
+      {saved && <SaveStatus result={saved} />}
+      {yaml !== undefined && <Preview yaml={yaml} managed={managed} />}
     </form>
   )
 }
 
-function Preview({ yaml }: { yaml: string }) {
+function SaveStatus({ result }: { result: SavedRepoRevisions }) {
+  const outcome = {
+    scheduled: { tone: 'green', message: 'The update entered the queue. Check Indexed for the published revisions.' },
+    deferred: { tone: 'amber', message: 'Scheduling was deferred. The server will retry automatically.' },
+    unreachable: { tone: 'red', message: 'The update could not be queued. Check the repository connection.' },
+    unchanged: { tone: 'neutral', message: 'The revision mappings were already current.' },
+  } as const
+  const { tone, message } = outcome[result.scheduling]
+  return (
+    <div role="status">
+      <StateNotice tone={result.durability_uncertain && tone !== 'red' ? 'amber' : tone}
+        title={result.durability_uncertain ? `Configuration v${result.version} is active.` : `Saved configuration v${result.version}.`}>
+        {message}
+      </StateNotice>
+      {result.durability_uncertain && <ErrorNotice>Disk durability is uncertain. Verify the managed revisions before restarting.</ErrorNotice>}
+    </div>
+  )
+}
+
+function Preview({ yaml, managed }: { yaml: string; managed: boolean }) {
   const { css, tok, heading, actions, button } = useEditorStyles()
   const [state, copy] = useCopy(yaml)
   return (
@@ -254,13 +322,16 @@ function Preview({ yaml }: { yaml: string }) {
           <h3 className={heading}>YAML preview</h3>
           <button type="button" className={button} onClick={() => void copy(yaml)}>{state === 'done' ? 'Copied' : 'Copy YAML'}</button>
         </div>
-        <div>Add or replace only this repository’s entry under <code>revisions:</code>. Match the file’s indentation.</div>
+        {managed
+          ? <div>Use this export to return to YAML ownership. Remove the repository from <code>managed_revisions</code> before adding its entry under <code>revisions:</code> and restarting.</div>
+          : <div>Add or replace only this repository’s entry under <code>revisions:</code>. Match the file’s indentation.</div>}
         <pre className={css({ ...TYPE.small, fontFamily: FONTS.MONO, whiteSpace: 'pre-wrap', margin: 0, padding: '12px', backgroundColor: tok.fill, color: tok.textPrimary })}>{yaml}</pre>
         {state === 'failed' && <ErrorNotice>Clipboard unavailable. Select and copy the YAML above.</ErrorNotice>}
-      </> : <div>Remove this repository’s entry under <code>revisions:</code> to keep only <code>HEAD</code>.</div>}
-      <div>For a reloadable <code>-config</code> file, send <code>SIGHUP</code> and check <a className={css({ color: tok.selectedText })} href="/api/reload-status" target="_blank" rel="noopener noreferrer">reload status</a>.
+      </> : managed ? <div>Only <code>HEAD</code> will remain. There is no YAML entry to export.</div>
+        : <div>Remove this repository’s entry under <code>revisions:</code> to keep only <code>HEAD</code>.</div>}
+      {!managed && <div>For a reloadable <code>-config</code> file, send <code>SIGHUP</code> and check <a className={css({ color: tok.selectedText })} href="/api/reload-status" target="_blank" rel="noopener noreferrer">reload status</a>.
         {' '}Preview checks the mapping syntax. Indexing checks whether the refs resolve.
-      </div>
+      </div>}
     </section>
   )
 }

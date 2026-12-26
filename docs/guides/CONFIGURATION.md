@@ -24,6 +24,9 @@ Administrators can check `GET /api/reload-status` for the accepted
 generation, discovery, cleanup retries and revision edits. Use
 [Edit revisions](OPERATIONS.md#drafting-revisions-on-the-repos-page)
 on **Repos** to validate and export a single repository’s mappings.
+For direct browser saves, list the exact repository name under
+`managed_revisions`, remove any inline `revisions` entry for that repository
+and restart. Existing inline mappings are never imported automatically.
 An accepted revision change schedules work for the affected repositories.
 For reload and backup details see
 [OPERATIONS.md](OPERATIONS.md) under *Reloading configuration*.
@@ -129,6 +132,7 @@ service_catalogs:
 | `permissions`                               | *(none)*         | presence enables permission-aware search (see [Permission-aware search](./OPERATIONS.md#permission-aware-search)); omit to keep every authenticated user seeing everything       |
 | `connections[].url`                         | *(required by type)* | generic Git accepts remote clone URLs, absolute local paths, `file://`, or a quoted exact `~/...` path; local wildcards are never expanded                      |
 | `revisions`                                 | `{}`             | repo name → `rev:` selector → full `refs/heads/*` or `refs/tags/*`; at most 7 additional refs per repo (8 including implicit HEAD)                              |
+| `managed_revisions`                         | `[]`             | Exact repository names whose revision mappings administrators can save from Repos. Requires a restart and a file-backed server. |
 | `analysis_units`                            | `{}`             | repo name → one strict service scope; omitted repositories keep whole-repository behavior; restart after changing it                                           |
 | `service_catalogs`                          | `{}`             | repo name → one explicit normalized `committed` or `operator` catalog file; exact replacement is reconciled at startup and after indexing; see [Service catalogs](#service-catalogs) |
 | `release_selection`                         | *(package default)* | directory of signed `PackRelease` records (empty: the release package's own `packs/`, see T48.6) plus their ed25519 trust anchor, the artifact directory they reference, and operator revocations; the only path into the ordinary/released admission set, read once at startup; see [Signed pack-release selection](#signed-pack-release-selection-t482-t484) |

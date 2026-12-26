@@ -35,6 +35,19 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	port, err := strconv.ParseUint(os.Getenv("PHEBS_TEST_PORT"), 10, 16)
 	requireACL(t, err)
 	fixture, repo := profileFixture(t)
+	// Keep the managed mapping separate from the live indexing fixture.
+	const managedRepo = "example.com/team/managed"
+	fixture.ManagedRevisions = []string{managedRepo}
+	managed, err := config.EncodeManagedRevisions(config.RevisionAllowlist{managedRepo: {"stable": "refs/heads/release/1"}})
+	requireACL(t, err)
+	checkManaged := func(dir string) {
+		t.Helper()
+		got, err := config.ReadManagedRevisionBytes(dir)
+		requireACL(t, err)
+		if !bytes.Equal(got, managed) {
+			t.Fatal("managed revisions missing or changed")
+		}
+	}
 	configured := func(db string) config.Config {
 		cfg := fixture
 		cfg.Server.DataDir = t.TempDir()
@@ -56,6 +69,7 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 		return conn
 	}
 	source := configured("phebs_export")
+	requireACL(t, os.WriteFile(filepath.Join(source.Server.DataDir, config.ManagedRevisionsFile), managed, 0600))
 	server := startProfile(t, source)
 	proof := checkProfile(t, server, repo, "postgresql")
 	browser, key, _ := loginWithKey(t, server.base, profileEmail)
@@ -109,7 +123,8 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	requireACL(t, save(server.configPath))
 	_, err = src.Exec(ctx, "SELECT pg_advisory_unlock(94001)")
 	requireACL(t, err)
-	t.Log("published live six-artifact backup during forced reindex")
+	checkManaged(out)
+	t.Log("published live backup including managed revisions during forced reindex")
 	server.stop(t, false)
 	cfg := configured("phebs_interrupted")
 	dest := configFile(cfg)
@@ -152,6 +167,7 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	uninterrupted := configured("phebs_restore")
 	cleanPath := configFile(uninterrupted)
 	requireACL(t, load(cleanPath, false))
+	checkManaged(uninterrupted.Server.DataDir)
 	if err := load(cleanPath, true); !errors.Is(err, postgres.ErrAlreadyRestored) {
 		t.Fatalf("expected completed restore diagnostic: %v", err)
 	}
@@ -214,7 +230,15 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	t.Log("post-rename rollback stayed quarantined and refused changed files")
 	err = os.Remove(extra)
 	requireACL(t, err)
+	sidecar := filepath.Join(cfg.Server.DataDir, config.ManagedRevisionsFile)
+	checkManaged(cfg.Server.DataDir)
+	requireACL(t, os.WriteFile(sidecar, bytes.ReplaceAll(managed, []byte("release/1"), []byte("release/2")), 0600))
+	if err := load(dest, true); err == nil {
+		t.Fatal("resumed with changed managed revisions")
+	}
+	requireACL(t, os.WriteFile(sidecar, managed, 0600))
 	requireACL(t, load(dest, true))
+	checkManaged(cfg.Server.DataDir)
 	if err := load(dest, true); !errors.Is(err, postgres.ErrAlreadyRestored) {
 		t.Fatalf("completion after resume: %v", err)
 	}

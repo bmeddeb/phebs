@@ -18,6 +18,12 @@ import (
 
 const RepoRevisionsPath = "/api/repo-revisions"
 
+var (
+	ErrRevisionConflict  = errors.New("configuration changed")
+	ErrRevisionForbidden = errors.New("repository revisions are not managed")
+	ErrRevisionCapacity  = errors.New("managed revisions exceed the storage limit")
+)
+
 type RevisionMapping struct {
 	Selector string `json:"selector"`
 	Ref      string `json:"ref"`
@@ -29,12 +35,49 @@ type RepoRevisions struct {
 	Repo      string            `json:"repo"`
 	Version   uint64            `json:"version" minimum:"1"`
 	Revisions []RevisionMapping `json:"revisions" nullable:"false" maxItems:"7"`
+	EditToken string            `json:"edit_token,omitempty" doc:"Present only for repositories with managed revisions."`
 }
 
 type RevisionPreview struct {
 	Repo    string `json:"repo"`
 	Version uint64 `json:"version"`
 	YAML    string `json:"yaml" doc:"One repository entry indented under revisions. Empty means remove this entry."`
+}
+
+type RevisionSaveRequest struct {
+	Repo      string            `json:"repo"`
+	Version   uint64            `json:"version" minimum:"1"`
+	Revisions []RevisionMapping `json:"revisions" nullable:"false" maxItems:"7"`
+	EditToken string            `json:"edit_token" minLength:"1"`
+}
+
+// RevisionSaveResult describes the accepted configuration and queue handoff.
+// Publication can succeed even if indexing is deferred or unavailable.
+type RevisionSaveResult struct {
+	Version             uint64
+	Scheduling          string
+	DurabilityUncertain bool
+}
+
+type SavedRepoRevisions struct {
+	RevisionSaveRequest
+	Scheduling          string `json:"scheduling" enum:"scheduled,deferred,unreachable,unchanged"`
+	DurabilityUncertain bool   `json:"durability_uncertain"`
+}
+
+func revisionRows(refs map[string]string) []RevisionMapping {
+	rows := make([]RevisionMapping, 0, len(refs))
+	for _, selector := range slices.Sorted(maps.Keys(refs)) {
+		rows = append(rows, RevisionMapping{Selector: selector, Ref: refs[selector]})
+	}
+	return rows
+}
+
+func revisionEditToken(opts Options, repo string, version uint64) string {
+	if opts.RevisionEditToken == nil || opts.SaveRepoRevisions == nil {
+		return ""
+	}
+	return opts.RevisionEditToken(repo, version)
 }
 
 func registerRepoRevisions(api huma.API, opts Options) {
@@ -50,11 +93,10 @@ func registerRepoRevisions(api huma.API, opts Options) {
 		if err != nil {
 			return nil, err
 		}
-		rows := make([]RevisionMapping, 0, len(refs))
-		for _, selector := range slices.Sorted(maps.Keys(refs)) {
-			rows = append(rows, RevisionMapping{Selector: selector, Ref: refs[selector]})
-		}
-		return &readOut{CacheControl: "no-store", Body: RepoRevisions{Repo: in.Repo, Version: version, Revisions: rows}}, nil
+		return &readOut{CacheControl: "no-store", Body: RepoRevisions{
+			Repo: in.Repo, Version: version, Revisions: revisionRows(refs),
+			EditToken: revisionEditToken(opts, in.Repo, version),
+		}}, nil
 	})
 
 	type previewIn struct{ Body RepoRevisions }
@@ -74,11 +116,61 @@ func registerRepoRevisions(api huma.API, opts Options) {
 		if draft.Version != version {
 			return nil, huma.Error409Conflict("configuration changed, reload revisions before previewing")
 		}
-		fragment, err := revisionFragment(draft)
+		refs, err := revisionRefs(draft.Repo, draft.Revisions)
+		if err != nil {
+			return nil, err
+		}
+		fragment, err := revisionFragment(draft.Repo, refs)
 		if err != nil {
 			return nil, err
 		}
 		return &previewOut{CacheControl: "no-store", Body: RevisionPreview{Repo: draft.Repo, Version: version, YAML: fragment}}, nil
+	})
+
+	type saveIn struct{ Body RevisionSaveRequest }
+	type saveOut struct {
+		CacheControl string `header:"Cache-Control"`
+		Body         SavedRepoRevisions
+	}
+	huma.Register(api, huma.Operation{
+		OperationID: "save-repo-revisions", Method: http.MethodPost,
+		Path: RepoRevisionsPath + "/save", MaxBodyBytes: 64 << 10,
+	}, func(ctx context.Context, in *saveIn) (*saveOut, error) {
+		draft := in.Body
+		version, _, err := readRepoRevisions(ctx, opts, draft.Repo)
+		if err != nil {
+			return nil, err
+		}
+		token := revisionEditToken(opts, draft.Repo, version)
+		if token == "" {
+			return nil, huma.Error403Forbidden(ErrRevisionForbidden.Error())
+		}
+		if draft.Version != version || draft.EditToken != token {
+			return nil, huma.Error409Conflict(ErrRevisionConflict.Error())
+		}
+		refs, err := revisionRefs(draft.Repo, draft.Revisions)
+		if err != nil {
+			return nil, err
+		}
+		result, err := opts.SaveRepoRevisions(ctx, draft.Repo, version, token, refs)
+		switch {
+		case errors.Is(err, ErrRevisionConflict):
+			return nil, huma.Error409Conflict(ErrRevisionConflict.Error())
+		case errors.Is(err, ErrRevisionForbidden):
+			return nil, huma.Error403Forbidden(ErrRevisionForbidden.Error())
+		case errors.Is(err, ErrRevisionCapacity):
+			return nil, huma.Error422UnprocessableEntity(ErrRevisionCapacity.Error())
+		case err != nil:
+			return nil, huma.Error503ServiceUnavailable("could not save repository revisions")
+		}
+		// Echo the accepted generation even if a concurrent edit has since won.
+		return &saveOut{CacheControl: "no-store", Body: SavedRepoRevisions{
+			RevisionSaveRequest: RevisionSaveRequest{
+				Repo: draft.Repo, Version: result.Version, Revisions: revisionRows(refs),
+				EditToken: revisionEditToken(opts, draft.Repo, result.Version),
+			},
+			Scheduling: result.Scheduling, DurabilityUncertain: result.DurabilityUncertain,
+		}}, nil
 	})
 }
 
@@ -103,19 +195,25 @@ func readRepoRevisions(ctx context.Context, opts Options, repo string) (uint64, 
 	return version, refs, nil
 }
 
-func revisionFragment(draft RepoRevisions) (string, error) {
-	if len(draft.Revisions) == 0 {
-		return "", nil
-	}
-	refs := make(map[string]string, len(draft.Revisions))
-	for _, row := range draft.Revisions {
+func revisionRefs(repo string, revisions []RevisionMapping) (map[string]string, error) {
+	refs := make(map[string]string, len(revisions))
+	for _, row := range revisions {
 		if _, exists := refs[row.Selector]; exists {
-			return "", huma.Error422UnprocessableEntity("each revision selector must be unique")
+			return nil, huma.Error422UnprocessableEntity("each revision selector must be unique")
 		}
 		refs[row.Selector] = row.Ref
 	}
-	if err := config.ValidateRevisionMappings(draft.Repo, refs); err != nil {
-		return "", huma.Error422UnprocessableEntity(err.Error())
+	if len(refs) != 0 {
+		if err := config.ValidateRevisionMappings(repo, refs); err != nil {
+			return nil, huma.Error422UnprocessableEntity(err.Error())
+		}
+	}
+	return refs, nil
+}
+
+func revisionFragment(repo string, refs map[string]string) (string, error) {
+	if len(refs) == 0 {
+		return "", nil
 	}
 
 	// Force string keys even for names like "<<", which YAML can interpret
@@ -127,7 +225,7 @@ func revisionFragment(draft RepoRevisions) (string, error) {
 	for _, selector := range slices.Sorted(maps.Keys(refs)) {
 		values.Content = append(values.Content, quoted(selector), quoted(refs[selector]))
 	}
-	entry := yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{quoted(draft.Repo), values}}
+	entry := yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{quoted(repo), values}}
 	var buf strings.Builder
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)

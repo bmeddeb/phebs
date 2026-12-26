@@ -8,7 +8,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/api"
 )
 
-// The signal loop is the only writer. No monitor lock spans file loading,
+// The reload loop is the only writer. No monitor lock spans file loading,
 // waiting for readers, queue operations or a store call. Published attempts
 // and revision reports are immutable: an update builds a new record and
 // replaces the pointer under the lock, so a status response that already left
@@ -68,15 +68,26 @@ func (m *reloadMonitor) finish(result reloadResult, err error) {
 		attempt.Generation = result.Generation
 		attempt.Drain = result.Drain
 		attempt.BackupDurabilityUncertain = result.DigestErr != nil
-		m.status.PendingSyncRetries = result.syncs.remaining
-		if n := len(result.Changes.Revisions); n > 0 {
-			m.edit = revisionEdit{generation: result.Generation, changed: n}
-			m.publishRevisionStatus()
-		}
-		m.applyRevisionOutcomes(result.revisionOutcomes, result.revisions.remaining)
+		m.published(result)
 	}
 	m.status.LastAttempt = attempt
 	m.status.InProgress = false
+}
+
+// A browser save updates queue progress without replacing the last SIGHUP.
+func (m *reloadMonitor) saved(result reloadResult) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.published(result)
+}
+
+func (m *reloadMonitor) published(result reloadResult) {
+	m.status.PendingSyncRetries = result.syncs.remaining
+	if n := len(result.Changes.Revisions); n > 0 {
+		m.edit = revisionEdit{generation: result.Generation, changed: n}
+		m.publishRevisionStatus()
+	}
+	m.applyRevisionOutcomes(result.revisionOutcomes, result.revisions.remaining)
 }
 
 // applyRevisionOutcomes folds one submission pass into the last edit's
