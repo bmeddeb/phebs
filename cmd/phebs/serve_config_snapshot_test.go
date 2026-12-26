@@ -73,3 +73,37 @@ func TestServeAPIOptionsResyncConnectionsFollowSnapshot(t *testing.T) {
 		t.Fatalf("ResyncConnections() after reload = %v, want the reloaded connection", names)
 	}
 }
+
+func TestServeRepoRevisionsFollowSnapshot(t *testing.T) {
+	t.Setenv("PHEBS_CONTRACT_ATLAS_FIXTURE", "")
+	cfg := &config.Config{}
+	d := &serveDeps{ctx: t.Context(), cfg: cfg, snapshots: config.NewSnapshots(cfg), st: discoveryStore{}}
+	if err := bindServeCallerReader(d); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := newServeAPIOptions(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const repo = "example.org/team/project"
+	if generation, refs := opts.RepoRevisionsSource(repo); generation != 1 || len(refs) != 0 {
+		t.Fatalf("initial generation=%d refs=%v", generation, refs)
+	}
+	reload := d.snapshots.BeginReload()
+	defer reload.End()
+	snap, err := reload.Publish(&config.Config{Revisions: config.RevisionAllowlist{
+		repo:           {"stable": "refs/tags/v1"},
+		"another/repo": {"private": "refs/heads/secret"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation, refs := opts.RepoRevisionsSource(repo)
+	if generation != snap.Generation || len(refs) != 1 || refs["stable"] != "refs/tags/v1" {
+		t.Fatalf("reloaded generation=%d refs=%v", generation, refs)
+	}
+	delete(refs, "stable")
+	if snap.Config.Revisions[repo]["stable"] != "refs/tags/v1" {
+		t.Fatal("API received a mutable alias of the running configuration")
+	}
+}

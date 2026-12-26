@@ -874,36 +874,8 @@ func (c *Config) validate(lines []int) error {
 	}
 	sort.Strings(revisionRepos)
 	for _, repo := range revisionRepos {
-		refs := c.Revisions[repo]
-		if err := validateRevisionRepoName(repo); err != nil {
-			errs = append(errs, fmt.Errorf("revisions: repository %q: %v", repo, err))
-		}
-		if len(refs) == 0 {
-			errs = append(errs, fmt.Errorf("revisions: repository %q has no additional revisions", repo))
-		}
-		if len(refs)+1 > MaxIndexedRevisions {
-			errs = append(errs, fmt.Errorf("revisions: repository %q has %d additional revisions; at most %d are allowed (%d including HEAD)",
-				repo, len(refs), MaxIndexedRevisions-1, MaxIndexedRevisions))
-		}
-		selectors := make([]string, 0, len(refs))
-		for selector := range refs {
-			selectors = append(selectors, selector)
-		}
-		sort.Strings(selectors)
-		seenRefs := make(map[string]string, len(refs))
-		for _, selector := range selectors {
-			ref := refs[selector]
-			if err := validateRevisionSelector(selector); err != nil {
-				errs = append(errs, fmt.Errorf("revisions[%s]: selector %q: %v", repo, selector, err))
-			}
-			if err := validateRevisionRef(ref); err != nil {
-				errs = append(errs, fmt.Errorf("revisions[%s][%s]: %v", repo, selector, err))
-			}
-			if prior, ok := seenRefs[ref]; ok {
-				errs = append(errs, fmt.Errorf("revisions[%s]: selectors %q and %q name the same ref %q", repo, prior, selector, ref))
-			} else {
-				seenRefs[ref] = selector
-			}
+		if err := ValidateRevisionMappings(repo, c.Revisions[repo]); err != nil {
+			errs = append(errs, err)
 		}
 	}
 
@@ -1216,6 +1188,44 @@ func (c *Config) AnalysisUnitScopes() map[string]analysisunit.Scope {
 		scopes[repository] = unit.Scope(repository)
 	}
 	return scopes
+}
+
+// ValidateRevisionMappings checks one repository entry using the same rules
+// for configuration loads and administrator previews. To keep only HEAD, omit
+// the repository entry entirely.
+func ValidateRevisionMappings(repo string, refs map[string]string) error {
+	var errs []error
+	if err := validateRevisionRepoName(repo); err != nil {
+		errs = append(errs, fmt.Errorf("revisions: repository %q: %v", repo, err))
+	}
+	if len(refs) == 0 {
+		errs = append(errs, fmt.Errorf("revisions: repository %q has no additional revisions", repo))
+	}
+	if len(refs)+1 > MaxIndexedRevisions {
+		errs = append(errs, fmt.Errorf("revisions: repository %q has %d additional revisions; at most %d are allowed (%d including HEAD)",
+			repo, len(refs), MaxIndexedRevisions-1, MaxIndexedRevisions))
+	}
+	selectors := make([]string, 0, len(refs))
+	for selector := range refs {
+		selectors = append(selectors, selector)
+	}
+	sort.Strings(selectors)
+	seenRefs := make(map[string]string, len(refs))
+	for _, selector := range selectors {
+		ref := refs[selector]
+		if err := validateRevisionSelector(selector); err != nil {
+			errs = append(errs, fmt.Errorf("revisions[%s]: selector %q: %v", repo, selector, err))
+		}
+		if err := validateRevisionRef(ref); err != nil {
+			errs = append(errs, fmt.Errorf("revisions[%s][%s]: %v", repo, selector, err))
+		}
+		if prior, ok := seenRefs[ref]; ok {
+			errs = append(errs, fmt.Errorf("revisions[%s]: selectors %q and %q name the same ref %q", repo, prior, selector, ref))
+		} else {
+			seenRefs[ref] = selector
+		}
+	}
+	return errors.Join(errs...)
 }
 
 var revisionSelectorRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)

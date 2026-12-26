@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -396,6 +397,11 @@ func newServeAPIOptions(d *serveDeps) (api.Options, error) {
 			st, retentionStatus, nil,
 		),
 		ReloadStatusSource: d.reloadStatusSnapshot,
+		RepoRevisionsSource: func(repo string) (uint64, map[string]string) {
+			snap, release := d.snapshots.Acquire()
+			defer release()
+			return snap.Generation, maps.Clone(snap.Config.Revisions[repo])
+		},
 		LifecycleStatusSource: func(context.Context) lifecycle.Status {
 			return d.lifecycleStatus.Snapshot()
 		},

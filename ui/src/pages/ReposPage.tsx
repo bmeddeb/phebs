@@ -5,7 +5,8 @@ import { Spinner } from 'baseui/spinner'
 import { ErrorNotice } from '../components/kit'
 import { fetchRepoStatus, postReindex } from '../api'
 import type { RepoStatus } from '../api'
-import { usePhebsTokens, FONTS, MOTION, animated } from '../theme'
+import { usePhebsTokens, FONTS, MOTION, animated, focusRing } from '../theme'
+import RevisionEditor from './RevisionEditor'
 import { href, navigate } from '../router'
 import { SearchIcon, CopyIcon, CheckIcon } from '../icons'
 import { isAbortError, relTime, repoFilter } from '../util'
@@ -14,7 +15,11 @@ import { isAbortError, relTime, repoFilter } from '../util'
 // transitions and the reindex buttons' effects show up within one cycle.
 const POLL_MS = 3000
 
-export default function ReposPage({ isAdmin = false, serviceDirectoryAvailable = false }: { isAdmin?: boolean; serviceDirectoryAvailable?: boolean }) {
+export default function ReposPage({ isAdmin = false, serviceDirectoryAvailable = false, revisionRepo }: {
+  isAdmin?: boolean
+  serviceDirectoryAvailable?: boolean
+  revisionRepo?: string | null
+}) {
   const [css] = useStyletron()
   const tok = usePhebsTokens()
   const [repos, setRepos] = useState<RepoStatus[] | null>(null)
@@ -85,6 +90,19 @@ export default function ReposPage({ isAdmin = false, serviceDirectoryAvailable =
   if (repos === null) {
     if (error) return <ErrorNotice>Repository status poll failed: {error}. Polling continues.</ErrorNotice>
     return <Spinner $size="small" />
+  }
+
+  if (isAdmin && revisionRepo) {
+    const selected = repos.find(repo => repo.name === revisionRepo)
+    return (
+      <>
+        <a href={href('/repos')} className={css({ color: tok.selectedText, fontSize: '13px', ':focus-visible': focusRing(tok) })}>← Repositories</a>
+        {error && <ErrorNotice>Repository status failed to refresh. Indexed revisions show the last successful reading.</ErrorNotice>}
+        {selected
+          ? <RevisionEditor key={selected.name} repo={selected} />
+          : <ErrorNotice onRetry={() => void refresh()}>This repository is unavailable or no longer visible.</ErrorNotice>}
+      </>
+    )
   }
 
   const indexed = repos.filter((r) => r.indexed_commit_hash).length
@@ -189,6 +207,12 @@ function Row({ repo, canReindex, canBrowseServices, onReindex }: { repo: RepoSta
       <td className={cell}>
         <div className={css({ display: 'flex', alignItems: 'center', gap: '8px' })}>
           <span className={css({ fontWeight: 500, color: tok.textPrimary })}>{repo.name}</span>
+          {canReindex && (
+            <a href={href('/repos', { revisions: repo.name })} aria-label={`Edit revisions for ${repo.name}`}
+              className={css({ fontSize: '12px', color: tok.selectedText, textUnderlineOffset: '3px', ':focus-visible': focusRing(tok) })}>
+              Edit revisions
+            </a>
+          )}
           {repo.orphaned && <Pill text="orphaned" bg={tok.deletedLineBg} fg={tok.status.conflict.text} />}
           {(repo.indexed_revisions?.length ?? 0) > 1 && (
             <Pill text={`${repo.indexed_revisions?.length} revs`} bg={tok.fill} fg={tok.textSecondary} />

@@ -24,6 +24,18 @@ default branch changes. Both storage profiles must carry additions, renames
 and offline removals through reload, queue and search with the HEAD commit
 unchanged. A failed ref resolution must keep the last good index searchable.
 
+### Repository administration
+
+- [PHEBS-119](https://kite.meddeb.me/phebs/browse/PHEBS-119/) starts with
+  an administrator-only [revision editor](guides/OPERATIONS.md#drafting-revisions-on-the-repos-page).
+  Compare configured and indexed selectors, validate drafts with the
+  configuration loader’s rules and export one YAML entry. Direct saves
+  remain open. Require operator opt-in, exclusive ownership per repository,
+  durable state, version checks, authorization, audit and recovery tests.
+- [PHEBS-120](https://kite.meddeb.me/phebs/browse/PHEBS-120/) covers adding,
+  editing and removing connections after operator-approved hosts, local
+  roots and credential aliases are defined.
+
 ## Large-repository freshness
 
 [PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/) recorded

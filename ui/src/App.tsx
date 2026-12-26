@@ -162,7 +162,7 @@ export default function App() {
   else if (path.startsWith('/history')) page = <HistoryPage params={params} />
   else if (path.startsWith('/blame')) page = <BlamePage params={params} />
   else if (path.startsWith('/commit')) page = <CommitPage params={params} />
-  else if (path.startsWith('/repos')) page = <ReposPage isAdmin={status.user?.is_admin === true} serviceDirectoryAvailable={servicesAvailable} />
+  else if (path.startsWith('/repos')) page = <ReposPage isAdmin={status.user?.is_admin === true} serviceDirectoryAvailable={servicesAvailable} revisionRepo={params.get('revisions')} />
   else if (path.startsWith('/services')) page = gate(servicesAvailable, 'The service directory', () => <ServiceDirectoryPage params={params} relationshipsAvailable={serviceRelationshipsAvailable} />)
   else if (path.startsWith('/relationships')) page = gate(serviceRelationshipsAvailable, 'The relationship explorer', () => <RelationshipExplorerPage params={params} />)
   else if (path.startsWith('/audit')) page = <AuditPage isAdmin={status.user?.is_admin === true} />

@@ -1997,6 +1997,32 @@ On restart Phebs checks pending syncs and ownership against the startup file
 and repeats discovery before deleting unclaimed rows. With no configured
 sources, startup can finish cleanup immediately.
 
+#### Drafting revisions on the Repos page
+
+As an administrator, open **Repos** and choose **Edit revisions** beside
+the repository name. **Configured** shows the active mappings when you
+opened the draft. **Indexed** refreshes with repository status and shows
+the last published refs and commits. The two can differ during a rebuild
+or after an indexing failure.
+
+1. Choose **Add revision**, enter a search selector such as `stable`,
+   choose **Branch** or **Tag** and enter a name such as `release/1` or
+   `v1.0`. Omit the Git prefix. You can edit or remove existing rows.
+   The default `HEAD` remains implicit alongside up to seven extra refs.
+2. Choose **Preview YAML** to validate the draft. Preview checks syntax
+   and the running configuration version. It does not contact Git, write
+   the configuration or start a job. If the configuration changed, save
+   your proposed edits separately before choosing **Reload draft**.
+   Reloading or leaving the editor discards your draft.
+3. Choose **Copy YAML** or select the preview text. In the complete
+   server file, add or replace just this repository’s entry beneath
+   `revisions:`, matching the surrounding indentation. Preserve other
+   repositories. If you removed the last selector, delete the repository
+   key. Omit the whole `revisions` section if no entries remain.
+4. Follow [Reloading configuration](#reloading-configuration) to install
+   the file and signal the server. Check [revision scheduling](#checking-revision-changes),
+   then reload the draft to compare the accepted mappings with the index.
+
 #### Checking revision changes
 
 The optional `last_revision_change` records the outcome of the most recent

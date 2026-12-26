@@ -1177,6 +1177,7 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	}
 	apiHandler := api.New(api.Options{
 		Version: "test", Store: st, DataDir: t.TempDir(), WebhookSecret: "hook-secret",
+		RepoRevisionsSource: func(string) (uint64, map[string]string) { return 1, nil },
 		IsAdmin: func(ctx context.Context) bool {
 			principal, ok := auth.PrincipalFromContext(ctx)
 			return ok && principal.IsAdmin
@@ -1229,6 +1230,8 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	assertStatus(t, client, http.MethodGet, server.URL+"/metrics", "", bearer, http.StatusOK, "metrics")
 	assertStatus(t, client, http.MethodGet, server.URL+"/", "", nil, http.StatusOK, "ui")
 	assertStatus(t, client, http.MethodGet, server.URL+"/api/repos", "", nil, http.StatusUnauthorized, "authentication required")
+	assertStatus(t, client, http.MethodGet, server.URL+api.RepoRevisionsPath+"?repo=github.com/no/repo", "", nil,
+		http.StatusUnauthorized, "authentication required")
 	assertRetentionStatusWithWarningHeader(
 		t,
 		client,
@@ -1322,6 +1325,11 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 		http.StatusNotFound, "")
 
 	keyHeaders := http.Header{"Content-Type": []string{"application/json"}, "X-Csrf-Token": []string{loginResult.CSRFToken}}
+	previewURL := server.URL + api.RepoRevisionsPath + "/preview"
+	previewBody := `{"repo":"github.com/no/repo","version":1,"revisions":[]}`
+	assertStatus(t, client, http.MethodPost, previewURL, previewBody,
+		http.Header{"Content-Type": {"application/json"}}, http.StatusForbidden, "CSRF")
+	assertStatus(t, client, http.MethodPost, previewURL, previewBody, keyHeaders, http.StatusNotFound, "repository not found")
 	created := assertStatus(t, client, http.MethodPost, server.URL+"/api/auth/keys", `{"name":"integration"}`,
 		keyHeaders, http.StatusCreated, `"token":"phebs_`)
 	var keyResult struct {

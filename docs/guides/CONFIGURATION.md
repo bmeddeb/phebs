@@ -21,8 +21,10 @@ can reload `connections` and `revisions` on `SIGHUP`. Use one complete YAML
 mapping. To remove all configured connections, write `connections: []`
 explicitly. Restart for changes to any other section, including `storage`.
 Administrators can check `GET /api/reload-status` for the accepted
-generation, discovery, cleanup retries and revision edits. Existing
-indexes can require a manual reindex after a revision change.
+generation, discovery, cleanup retries and revision edits. Use
+[Edit revisions](OPERATIONS.md#drafting-revisions-on-the-repos-page)
+on **Repos** to validate and export a single repository’s mappings.
+An accepted revision change schedules work for the affected repositories.
 For reload and backup details see
 [OPERATIONS.md](OPERATIONS.md) under *Reloading configuration*.
 

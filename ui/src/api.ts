@@ -63,6 +63,8 @@ export interface AnalysisScopeProjection {
 }
 
 export type RepoStatus = Schemas['RepoStatus']
+export type RepoRevisions = Schemas['RepoRevisions']
+export type RevisionMapping = Schemas['RevisionMapping']
 
 export type ServiceStatus =
   | 'current'
@@ -1286,6 +1288,74 @@ const query = (values: Record<string, string | number | boolean | undefined>) =>
 
 export const fetchRepoStatus = (signal?: AbortSignal) =>
   getJSON<RepoStatus[]>('/api/repo-status', signal)
+
+export const MAX_EXTRA_REVISIONS = 7
+
+// The status poll can include a legacy HEAD-only row without an explicit
+// revision list. Never display a partial or contradictory index alongside a draft.
+export function validRevisionIndex(repo: RepoStatus): boolean {
+  const rows = repo.indexed_revisions ?? []
+  if (!Array.isArray(rows) || rows.length > MAX_EXTRA_REVISIONS + 1) return false
+  if (!rows.length) return !repo.indexed_commit_hash || isGitRevision(repo.indexed_commit_hash)
+  return rows.every(row => row && typeof row.selector === 'string' && row.selector.length > 0 &&
+    typeof row.branch === 'string' && isGitRevision(row.commit) &&
+    (row.selector === 'HEAD' ? row.branch === 'HEAD' && row.commit === repo.indexed_commit_hash
+      : /^refs\/(heads|tags)\/.+$/.test(row.branch))) &&
+    rows.some(row => row.selector === 'HEAD') && new Set(rows.map(row => row.selector)).size === rows.length
+}
+
+export class RevisionError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function revisionResponse(res: Response): Promise<unknown> {
+  if (res.ok) return res.json()
+  if ([401, 403, 404].includes(res.status)) {
+    throw new RevisionError(res.status, 'Administrator access to this repository is required.')
+  }
+  if (res.status === 409) {
+    throw new RevisionError(409, 'The configuration changed. Reload the draft to start from the latest version.')
+  }
+  if (res.status === 413) throw new RevisionError(413, 'The draft must be smaller than 64 KiB.')
+  if (res.status === 422) {
+    const problem: unknown = await res.json().catch(() => null)
+    if (isRecord(problem) && typeof problem.detail === 'string') {
+      throw new RevisionError(422, problem.detail.slice(0, 500))
+    }
+  }
+  throw new RevisionError(res.status, `Revision request failed (HTTP ${res.status}). Try again.`)
+}
+
+export async function fetchRepoRevisions(repo: string, signal: AbortSignal): Promise<RepoRevisions> {
+  const result = await revisionResponse(await request(`/api/repo-revisions?${query({ repo })}`, { signal, cache: 'no-store' }))
+  if (!isRecord(result) || result.repo !== repo || !isSafeCount(result.version) || result.version < 1 ||
+      !Array.isArray(result.revisions) || result.revisions.length > MAX_EXTRA_REVISIONS ||
+      !result.revisions.every(row => isRecord(row) && typeof row.selector === 'string' && row.selector !== 'HEAD' &&
+        /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(row.selector) && typeof row.ref === 'string' && /^refs\/(heads|tags)\/.+$/.test(row.ref)) ||
+      new Set(result.revisions.map(row => row.selector)).size !== result.revisions.length ||
+      new Set(result.revisions.map(row => row.ref)).size !== result.revisions.length) {
+    throw new Error('Invalid revision configuration for this repository.')
+  }
+  return { repo, version: result.version, revisions: result.revisions }
+}
+
+export async function previewRepoRevisions(draft: RepoRevisions, signal: AbortSignal): Promise<string> {
+  const result = await revisionResponse(await request('/api/repo-revisions/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
+    body: JSON.stringify(draft),
+    signal,
+  }))
+  if (!isRecord(result) || result.repo !== draft.repo || result.version !== draft.version ||
+      typeof result.yaml !== 'string' || (draft.revisions.length ? !result.yaml.trim() : result.yaml !== '')) {
+    throw new Error('Invalid preview for this repository or configuration version.')
+  }
+  return result.yaml
+}
 
 export const fetchServiceInventory = (
   values: {

@@ -79,6 +79,9 @@ type Options struct {
 	RetentionStatusSource RetentionStatusSource
 	// ReloadStatusSource reads the running server’s in-memory reload monitor.
 	ReloadStatusSource func() ReloadStatus
+	// RepoRevisionsSource reads a single repo's configured selectors and the
+	// process-local generation together, without exposing the rest of the config.
+	RepoRevisionsSource func(string) (generation uint64, refs map[string]string)
 	// LifecycleStatusSource supplies T35.4's fixed, source-free in-memory
 	// maintenance snapshot. The handler authorizes before invoking it.
 	LifecycleStatusSource func(context.Context) lifecycle.Status
@@ -540,6 +543,7 @@ func New(opts Options) http.Handler {
 	registerRetentionStatus(api, opts)
 	registerLifecycleStatus(api, opts)
 	registerReloadStatus(api, opts)
+	registerRepoRevisions(api, opts)
 	registerEvidence(api, opts)
 	registerContractCatalogAPI(api, opts)
 	registerCallerMapAPI(api, opts)

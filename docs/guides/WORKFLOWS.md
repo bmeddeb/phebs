@@ -839,6 +839,10 @@ than leaving a requested reverse transition permanently pending.
 
 ### Revision scopes
 
+Administrators can [draft revisions on the Repos page](OPERATIONS.md#drafting-revisions-on-the-repos-page)
+and export the YAML for a single repository. An operator applies the
+change using the server configuration file.
+
 HEAD remains implicit and is the revision searched when a query has no `rev:`
 atom. Additional revisions are admitted explicitly by full Git ref while the
 left-hand key provides the query-facing selector:

@@ -348,6 +348,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/repo-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get API repo revisions */
+        get: operations["get-api-repo-revisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/repo-revisions/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview-repo-revisions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repo-status": {
         parameters: {
             query?: never;
@@ -1399,6 +1432,18 @@ export interface components {
             count: number;
             name: string;
         };
+        RepoRevisions: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RepoRevisions.json
+             */
+            readonly $schema?: string;
+            repo: string;
+            revisions: components["schemas"]["RevisionMapping"][];
+            /** Format: int64 */
+            version: number;
+        };
         RepoStatus: {
             analysis_unit?: components["schemas"]["State"];
             clone_url: string;
@@ -1534,6 +1579,23 @@ export interface components {
             generation: number;
             /** @enum {string} */
             scheduling: "scheduled" | "deferred" | "partial" | "unreachable";
+        };
+        RevisionMapping: {
+            ref: string;
+            selector: string;
+        };
+        RevisionPreview: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/RevisionPreview.json
+             */
+            readonly $schema?: string;
+            repo: string;
+            /** Format: int64 */
+            version: number;
+            /** @description One repository entry indented under revisions. Empty means remove this entry. */
+            yaml: string;
         };
         ScopeReceipt: {
             digest: string;
@@ -2539,6 +2601,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReloadStatus"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-api-repo-revisions": {
+        parameters: {
+            query: {
+                repo: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoRevisions"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-repo-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepoRevisions"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionPreview"];
                 };
             };
             /** @description Error */

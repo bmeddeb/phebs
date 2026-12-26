@@ -24125,3 +24125,24 @@ failed retries followed by success.
   a verified descriptor per shard. Preserve authorization, replacement,
   mutation, cancellation, source, metadata and final generation checks.
   Keep the numerical target open for a separate decision.
+
+### PHEBS-119 Repository revision drafts
+
+- **2026-12-26 — Keep YAML authoritative while editing.** The Repos page
+  reads an administrator’s selected repository through
+  `GET /api/repo-revisions?repo=…`. Clone only its mappings from one active
+  snapshot and return the process-local generation. Keep drafts in the
+  editor. The existing repository status poll refreshes only the index
+  comparison. A repository or principal change discards the draft.
+- `POST /api/repo-revisions/preview` accepts a draft smaller than 64 KiB.
+  Both routes check administrator access and repository visibility. Preview
+  uses the browser CSRF and audit paths, rejects stale generations in the
+  running process and shares the configuration validator. Return one quoted
+  YAML entry or an empty fragment to signal removal. An operator retains
+  control over installation and reload. Generation checks do not span
+  restarts or protect a file from concurrent edits.
+- Each request checks one repository and copies at most seven configured
+  mappings. Release the snapshot before formatting. Preview sorts at most
+  seven draft selectors, with one audit event through the existing middleware.
+  There are no new background polls, store migrations, Git operations,
+  index jobs or changes to startup, search, sync or reload scheduling.

@@ -27,8 +27,12 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   [maintainer follow-up](https://github.com/bmeddeb/phebs/issues/265)
   covers local mirror freshness and retries. The same integration test
   checks additions, renames and offline removals through the queue and search
-  on both stores with the HEAD commit unchanged. A Repos page revision editor
-  is a later proposal.
+  on both stores with the HEAD commit unchanged.
+- **Repository administration.** [PHEBS-119](https://kite.meddeb.me/phebs/browse/PHEBS-119/)
+  starts with [drafting revisions on Repos](./guides/OPERATIONS.md#drafting-revisions-on-the-repos-page).
+  The server file remains authoritative. Opt-in managed saves and
+  [connection administration](https://kite.meddeb.me/phebs/browse/PHEBS-120/)
+  are follow-up work.
 - **Large-repository freshness.** [PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/)
   found a [search outage during reader loading](./BACKLOG.md#search-outage-after-publication)
   on Dave with v0.3.30 and SurrealDB. After the one-file update,
