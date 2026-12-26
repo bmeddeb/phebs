@@ -18,8 +18,11 @@ retries failed submissions on the signal timer and preserves the last good
 index when a ref does not resolve.
 [PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/) therefore closes
 the [seven-part plan](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7707035846).
-Remaining acceptance work is verifying additions, renames and removals with
-an unchanged HEAD through reload, queue and search on both storage profiles.
+The [maintainer follow-up](https://github.com/bmeddeb/phebs/issues/265)
+covers newly watched refs, canceled additions, shared Git checkouts and
+default branch changes. Both storage profiles must carry additions, renames
+and offline removals through reload, queue and search with the HEAD commit
+unchanged. A failed ref resolution must keep the last good index searchable.
 
 ## Large-repository freshness
 

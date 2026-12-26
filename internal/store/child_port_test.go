@@ -10,8 +10,11 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestStartOwnedEngineRejectsForeignListenerOnPickedPort reproduces the gate
@@ -151,15 +154,27 @@ func TestStartOwnedEngineRetriesPortHeldBySilentListener(t *testing.T) {
 // PHEBS-46 docs-gate flake: the child died with "Address already in use", but
 // the holder had released the port before attribution, so the exit carried no
 // proof of loss and startup failed at once. An early exit is retried on a
-// fresh port within the same bound. A port the child cannot bind (a
-// privileged port for an unprivileged child) exits it the same way.
+// fresh port within the same bound.
 func TestStartOwnedEngineRetriesChildThatExitsBeforeHealth(t *testing.T) {
 	if _, err := findSurrealBinary(true); err != nil {
 		t.Fatal("required real SurrealDB fixture:", err)
 	}
-	if os.Geteuid() == 0 {
-		t.Skip("a privileged port is bindable as root")
+	// Hold a port without listening. The real child cannot bind it, but
+	// listener attribution sees no owner. Low ports may be bindable even
+	// as an unprivileged user in a container.
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	if err := unix.Bind(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	addr, err := unix.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := net.JoinHostPort("127.0.0.1", strconv.Itoa(addr.(*unix.SockaddrInet4).Port))
 	original := pickLoopbackAddr
 	t.Cleanup(func() { pickLoopbackAddr = original })
 	for _, test := range []struct {
@@ -176,7 +191,7 @@ func TestStartOwnedEngineRetriesChildThatExitsBeforeHealth(t *testing.T) {
 			pickLoopbackAddr = func() (string, error) {
 				picks++
 				if picks <= test.bad {
-					return "127.0.0.1:1", nil
+					return held, nil
 				}
 				return original()
 			}

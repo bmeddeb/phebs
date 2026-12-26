@@ -22,11 +22,13 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   revision mappings changed](./guides/OPERATIONS.md#checking-revision-changes).
   On the published v0.3.30 package, PostgreSQL configuration changes still
   require a restart.
-- **Remaining acceptance work.** [PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/)
-  lands [PR 4 of #220](https://github.com/bmeddeb/phebs/issues/220#issuecomment-7901000677)
-  on main. Verify additions, renames and removals with unchanged HEAD through
-  reload, queue and search on both stores before closing #220. A Repos page
-  revision editor is a later proposal.
+- **Revision reload acceptance.** [PHEBS-115](https://kite.meddeb.me/phebs/browse/PHEBS-115/)
+  landed in [#264](https://github.com/bmeddeb/phebs/pull/264). The
+  [maintainer follow-up](https://github.com/bmeddeb/phebs/issues/265)
+  covers local mirror freshness and retries. The same integration test
+  checks additions, renames and offline removals through the queue and search
+  on both stores with the HEAD commit unchanged. A Repos page revision editor
+  is a later proposal.
 - **Large-repository freshness.** [PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/)
   found a [search outage during reader loading](./BACKLOG.md#search-outage-after-publication)
   on Dave with v0.3.30 and SurrealDB. After the one-file update,

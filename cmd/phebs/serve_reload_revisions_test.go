@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/bmeddeb/phebs/internal/recovery"
 	"github.com/bmeddeb/phebs/internal/search"
 	"github.com/bmeddeb/phebs/internal/store"
+	"github.com/bmeddeb/phebs/internal/store/postgres"
 	reposync "github.com/bmeddeb/phebs/internal/sync"
 	"gopkg.in/yaml.v3"
 )
@@ -24,15 +26,24 @@ import (
 // handler derives from the clone URL.
 func reloadRevisionFixture(t *testing.T, origin string) (*serveDeps, string, string) {
 	t.Helper()
-	cfg := config.Config{}
+	return openRevisionFixture(t, origin, config.Config{})
+}
+
+func openRevisionFixture(t *testing.T, origin string, cfg config.Config) (*serveDeps, string, string) {
+	t.Helper()
 	cfg.Server.DataDir = t.TempDir()
-	cfg.Connections = []config.Connection{{Name: "source", Type: "git", URL: "file://" + origin}}
+	cfg.Connections = append(cfg.Connections, config.Connection{Name: "source", Type: "git", URL: "file://" + origin})
 	header, err := yaml.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	d, path := newReloadDeps(t, string(header))
-	d.st, err = store.OpenLocalWithConfig(t.Context(), cfg.Server.DataDir, recovery.ConfigDigest(header))
+	digest := recovery.ConfigDigest(header)
+	if cfg.Storage.Postgres != nil {
+		d.st, err = postgres.OpenServer(t.Context(), cfg.Storage, cfg.Server.DataDir, digest)
+	} else {
+		d.st, err = store.OpenLocalWithConfig(t.Context(), cfg.Server.DataDir, digest)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +97,7 @@ func revisionReload(t *testing.T, d *serveDeps, path string, revise func(*config
 	revise(&candidate)
 	candidate.Connections = append([]config.Connection(nil), current.Connections...)
 	candidate.Server = current.Server
+	candidate.Storage = current.Storage
 	raw, err := yaml.Marshal(candidate)
 	if err != nil {
 		t.Fatal(err)
@@ -152,6 +164,29 @@ func TestReloadSchedulesRevisionReconciliation(t *testing.T) {
 	if _, err := exec.LookPath("surreal"); err != nil {
 		t.Skip("surreal binary not installed")
 	}
+	checkRevisionReconciliation(t, config.Storage{})
+}
+
+// Drop just the fetch submission while still publishing the configuration
+// digest through the backend that owns the installation.
+type failedRevisionSubmission struct{ serveStore }
+
+func (s failedRevisionSubmission) UpdateServerConfigDigest(ctx context.Context, digest string) error {
+	if server, ok := s.serveStore.(serverDigestPublisher); ok {
+		return server.UpdateServerConfigDigest(ctx, digest)
+	}
+	return s.serveStore.(localDigestPublisher).UpdateLocalConfigDigest(digest)
+}
+
+func (s failedRevisionSubmission) EnqueuePending(ctx context.Context, kind store.JobKind, target string, force bool) (*store.Job, error) {
+	if kind == store.JobFetch {
+		return nil, errors.New("interrupted fetch submission")
+	}
+	return s.serveStore.EnqueuePending(ctx, kind, target, force)
+}
+
+func checkRevisionReconciliation(t *testing.T, storage config.Storage) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses the staging permission check")
 	}
@@ -162,20 +197,27 @@ func TestReloadSchedulesRevisionReconciliation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
 	origin := revisionOrigin(t)
-	d, path, repoName := reloadRevisionFixture(t, origin)
+	// Both connections discover the same repository. The second sync stores
+	// its file URL, so the first claimant is unsuitable for the fetch.
+	cfg := config.Config{Storage: storage, Connections: []config.Connection{{Name: "path", Type: "git", URL: origin}}}
+	d, path, repoName := openRevisionFixture(t, origin, cfg)
 	st := d.st
 	ix := &indexer.Indexer{Snapshots: d.snapshots, Store: st, DataDir: d.snapshots.Current().Config.Server.DataDir, Bin: bin}
 
-	// Discover the repository and publish its HEAD-only index.
-	if err := store.EnqueuePending(ctx, st, store.JobSync, "source", false); err != nil {
-		t.Fatal(err)
-	}
-	if failures := revisionDrain(t, ctx, st, ix, d); len(failures) != 0 {
-		t.Fatalf("initial sync and index failed: %v", failures)
+	for _, owner := range []string{"path", "source"} {
+		if err := store.EnqueuePending(ctx, st, store.JobSync, owner, false); err != nil {
+			t.Fatal(err)
+		}
+		if failures := revisionDrain(t, ctx, st, ix, d); len(failures) != 0 {
+			t.Fatalf("initial sync and index for %s failed: %v", owner, failures)
+		}
 	}
 	repo, err := st.GetRepo(ctx, repoName)
-	if err != nil || len(repo.IndexedRevisions) != 1 {
+	if err != nil || len(repo.IndexedRevisions) != 1 || repo.DefaultBranch != "main" || repo.CloneURL != "file://"+origin {
 		t.Fatalf("initial publication = %+v, %v", repo, err)
+	}
+	if owners, err := st.GetRepoConnections(ctx, repoName); err != nil || len(owners) != 2 {
+		t.Fatalf("initial claims = %v, %v", owners, err)
 	}
 	headCommit := repo.IndexedCommitHash
 	searcher, err := search.Open(filepath.Join(d.snapshots.Current().Config.Server.DataDir, "index"), st)
@@ -200,8 +242,11 @@ func TestReloadSchedulesRevisionReconciliation(t *testing.T) {
 	}
 	assertRevision("releaseOnlyNeedle", headCommit, false)
 
-	// Adding a branch needs a transfer: a single-repository Git connection runs
-	// its ordinary sync, which chains the index for the new allowlist.
+	// Keep the HEAD commit fixed while renaming its branch. The targeted
+	// fetch for the new selector must refresh the mirror and repository row.
+	if out, err := exec.CommandContext(ctx, "git", "-C", origin, "branch", "-m", "renamed").CombinedOutput(); err != nil {
+		t.Fatalf("rename default branch: %v, %s", err, out)
+	}
 	result := revisionReload(t, d, path, func(cfg *config.Config) {
 		cfg.Revisions = config.RevisionAllowlist{repoName: {"release": "refs/heads/release/1"}}
 	})
@@ -217,6 +262,10 @@ func TestReloadSchedulesRevisionReconciliation(t *testing.T) {
 	repo, err = st.GetRepo(ctx, repoName)
 	if err != nil || len(repo.IndexedRevisions) != 2 || repo.IndexedRevisions[1].Selector != "release" {
 		t.Fatalf("branch publication = %+v, %v", repo, err)
+	}
+	branch, err := reposync.DefaultBranch(ctx, reposync.RepoDir(ix.DataDir, repoName))
+	if err != nil || branch != "renamed" || repo.DefaultBranch != branch || repo.IndexedCommitHash != headCommit {
+		t.Fatalf("default after fetch: mirror=%q, repo=%+v, err=%v", branch, repo, err)
 	}
 	releaseCommit := repo.IndexedRevisions[1].Commit
 	assertRevision("releaseOnlyNeedle rev:release", releaseCommit, true)
@@ -241,9 +290,14 @@ func TestReloadSchedulesRevisionReconciliation(t *testing.T) {
 	}
 	assertRevision("releaseOnlyNeedle rev:stable", releaseCommit, true)
 	assertRevision("defaultOnlyNeedle", headCommit, true)
-	if _, err := searcher.Search(ctx, "releaseOnlyNeedle rev:release", search.Options{}); err == nil {
-		t.Fatal("retired selector remained searchable")
+	assertRetired := func(selector string) {
+		t.Helper()
+		_, err := searcher.Search(ctx, "releaseOnlyNeedle rev:"+selector, search.Options{})
+		if err == nil || !strings.Contains(err.Error(), `revision "`+selector+`" is not indexed`) {
+			t.Fatalf("expected retired selector %q, got %v", selector, err)
+		}
 	}
+	assertRetired("release")
 
 	// A selector that cannot be resolved publishes nothing and keeps the last
 	// good index searchable.
@@ -260,6 +314,34 @@ func TestReloadSchedulesRevisionReconciliation(t *testing.T) {
 		t.Fatalf("last good index was replaced: %+v, %v", kept, err)
 	}
 	assertRevision("releaseOnlyNeedle rev:stable", releaseCommit, true)
+
+	// A later addition misses the queue. Remove all selectors before the
+	// retry and take the source offline. The previous publication can still
+	// be retired by rebuilding the index from the local mirror alone.
+	d.st = failedRevisionSubmission{st}
+	result = revisionReload(t, d, path, func(cfg *config.Config) {
+		cfg.Revisions = config.RevisionAllowlist{repoName: {"stable": "refs/heads/release/1", "next": "refs/heads/next"}}
+	})
+	d.st = st
+	if result.revisions != (revisionSchedule{remaining: 1}) {
+		t.Fatalf("deferred addition schedule %+v", result.revisions)
+	}
+	if err := os.Rename(filepath.Join(origin, ".git"), filepath.Join(origin, ".offline")); err != nil {
+		t.Fatal(err)
+	}
+	result = revisionReload(t, d, path, func(*config.Config) {})
+	if result.revisions != (revisionSchedule{submitted: 1, index: 1}) {
+		t.Fatalf("offline removal schedule %+v", result.revisions)
+	}
+	if failures := revisionDrain(t, ctx, st, ix, d); len(failures) != 0 {
+		t.Fatalf("offline removal failed: %v", failures)
+	}
+	repo, err = st.GetRepo(ctx, repoName)
+	if err != nil || len(repo.IndexedRevisions) != 1 || repo.IndexedCommitHash != headCommit {
+		t.Fatalf("offline removal publication = %+v, %v", repo, err)
+	}
+	assertRevision("defaultOnlyNeedle", headCommit, true)
+	assertRetired("stable")
 }
 
 // TestReloadRevisionSchedulingSurvivesPausedBuild pauses an index build across

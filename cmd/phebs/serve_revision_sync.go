@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/store"
@@ -12,24 +14,20 @@ import (
 // Keep only repositories whose reload intent has not reached the durable
 // queue. Reload rejects every restart-bound edit, so an accepted file keeps
 // the intent across failed submissions and the signal loop retries it on the
-// connection timer. The queue holds repository names, never selectors: the
-// indexer resolves the allowlist from the snapshot it acquires.
+// connection timer. The indexer resolves selectors from its own snapshot.
 type revisionSyncQueue []revisionIntent
 
-// revisionIntent is one repository whose revision mapping differs from the
-// active configuration. fetch records that an edit maps it to a ref the active
-// configuration did not reference, so the mirror cannot hold that ref yet.
-// generation is the accepted reload that last queued the repository, so one
-// pass can report the outcome per edit instead of only in aggregate.
+// revisionIntent retains only refs selected continuously since the first
+// unsubmitted edit. A removed ref can move unnoticed before it is restored.
 type revisionIntent struct {
-	repo       string
-	fetch      bool
-	generation uint64
+	repo         string
+	retainedRefs []string
+	generation   uint64
 }
 
 // revisionSchedule counts one bounded submission pass for the reload log. No
 // repository is dropped silently: skipped ones are outside this reload's reach
-// (no repository row, no configured claim that still points at it) and belong
+// (no live repository row or no compatible claim for a fetch) and belong
 // to discovery and retirement, which report them themselves.
 type revisionSchedule struct {
 	submitted int
@@ -53,12 +51,8 @@ type revisionOutcome struct {
 // queued, so an unrelated pass cannot rewrite the last edit's outcome.
 type revisionOutcomes map[uint64]revisionOutcome
 
-// merge queues the repositories of one accepted diff. A retry re-reads the
-// latest configuration, so a later reload can queue the same repository again;
-// the name set keeps one intent per repository. A later edit that needs a
-// transfer upgrades a pending no-transfer intent, and an outstanding transfer
-// survives a later rename, so neither edit can drop the fetch the other needs.
-func (q *revisionSyncQueue) merge(changes []config.RevisionChange, active, candidate *config.Config, generation uint64) {
+// merge keeps one pending intent per repository across accepted reloads.
+func (q *revisionSyncQueue) merge(changes []config.RevisionChange, active *config.Config, generation uint64) {
 	if len(changes) == 0 {
 		return
 	}
@@ -67,29 +61,30 @@ func (q *revisionSyncQueue) merge(changes []config.RevisionChange, active, candi
 		queued[intent.repo] = i
 	}
 	for _, change := range changes {
-		fetch := needsRefFetch(active, candidate, change.Repo)
+		refs := slices.Collect(maps.Values(active.Revisions[change.Repo]))
 		if i, ok := queued[change.Repo]; ok {
-			(*q)[i].fetch = (*q)[i].fetch || fetch
-			(*q)[i].generation = generation
+			intent := &(*q)[i]
+			intent.retainedRefs = slices.DeleteFunc(intent.retainedRefs, func(ref string) bool {
+				return !slices.Contains(refs, ref)
+			})
+			intent.generation = generation
 			continue
 		}
 		queued[change.Repo] = len(*q)
-		*q = append(*q, revisionIntent{repo: change.Repo, fetch: fetch, generation: generation})
+		*q = append(*q, revisionIntent{
+			repo:         change.Repo,
+			retainedRefs: refs,
+			generation:   generation,
+		})
 	}
 }
 
-// needsRefFetch reports whether the candidate maps the repository to a ref the
-// active configuration did not reference. A removal, a selector rename over
-// the same ref, and a new selector over an already referenced ref need no
-// transfer: the mirror already holds those refs and only the published
-// allowlist changes.
-func needsRefFetch(active, candidate *config.Config, repo string) bool {
-	known := make(map[string]bool, len(active.Revisions[repo]))
-	for _, ref := range active.Revisions[repo] {
-		known[ref] = true
-	}
-	for _, ref := range candidate.Revisions[repo] {
-		if !known[ref] {
+// Compare the latest desired refs with the baseline on every attempt. A
+// pending addition still needs a transfer after a rename, but canceling the
+// addition must let the remaining edits reindex from an offline mirror.
+func (intent revisionIntent) needsRefFetch(cfg *config.Config) bool {
+	for _, ref := range cfg.Revisions[intent.repo] {
+		if !slices.Contains(intent.retainedRefs, ref) {
 			return true
 		}
 	}
@@ -117,6 +112,7 @@ func (q *revisionSyncQueue) submit(ctx context.Context, st store.Store, cfg *con
 	}
 	for len(*q) > 0 && work.Err() == nil {
 		intent := (*q)[0]
+		(*q)[0] = revisionIntent{}
 		*q = (*q)[1:]
 		kind, target, err := revisionJob(work, st, cfg, intent)
 		switch {
@@ -156,10 +152,8 @@ func (q *revisionSyncQueue) submit(ctx context.Context, st store.Store, cfg *con
 	return result, outcomes
 }
 
-// errRevisionUnreachable marks a repository that no retry of this pass can
-// schedule: the store holds no row for it (discovery owns the first sync) or no
-// configured connection still claims it as its own target (retirement owns the
-// removal).
+// errRevisionUnreachable leaves discovery and retirement to reconcile missing
+// or retiring rows and transfers without an eligible claimant.
 var errRevisionUnreachable = errors.New("repository outside revision reconciliation")
 
 // revisionJob picks the queue work for one affected repository. A ref the
@@ -174,20 +168,25 @@ var errRevisionUnreachable = errors.New("repository outside revision reconciliat
 // index run reads the configured allowlist for a repository that discovery
 // already created.
 func revisionJob(ctx context.Context, st store.Store, cfg *config.Config, intent revisionIntent) (store.JobKind, string, error) {
-	if _, err := st.GetRepo(ctx, intent.repo); err != nil {
+	repo, err := st.GetRepo(ctx, intent.repo)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return "", "", errRevisionUnreachable
 		}
 		return "", "", err
 	}
-	if !intent.fetch {
+	// Both workers skip retiring rows and reject a mismatched repository.
+	if repo.Deleting || repo.Name != intent.repo {
+		return "", "", errRevisionUnreachable
+	}
+	if !intent.needsRefFetch(cfg) {
 		return store.JobIndex, intent.repo, nil
 	}
 	claims, err := st.GetRepoConnections(ctx, intent.repo)
 	if err != nil {
 		return "", "", err
 	}
-	if !phebssync.ConnectionClaimsRepo(cfg.Connections, claims, intent.repo) {
+	if !phebssync.ConnectionClaimsRepo(cfg.Connections, claims, repo) {
 		return "", "", errRevisionUnreachable
 	}
 	return store.JobFetch, intent.repo, nil

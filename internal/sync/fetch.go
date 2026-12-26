@@ -58,7 +58,7 @@ func cloneAuth(ctx context.Context, conn config.Connection) ([]string, error) {
 	}
 }
 
-// FetchHandler adapts webhook-driven single-repo fetches to the store.Runner
+// FetchHandler adapts single-repo webhook and reload fetches to the store.Runner
 // (T7.4): the job target is a repo name; the mirror is fetched with the
 // claiming connection's credentials and indexing is chained. Unlike a
 // connection sync this never lists the host — one push, one fetch. Each job
@@ -90,16 +90,12 @@ func FetchHandler(source config.Source, st store.Store) func(context.Context, st
 		if repo.Deleting {
 			return nil
 		}
-		conn, err := claimingConnection(ctx, cfg.Connections, st, job.Target)
+		if repo.Name != job.Target {
+			return fmt.Errorf("fetch %s: stored repository name mismatch", job.Target)
+		}
+		conn, err := claimingConnection(ctx, cfg.Connections, st, repo)
 		if err != nil {
 			return err
-		}
-		// the stored CloneURL is server-supplied data: re-check it against
-		// the claiming connection before sending its credentials anywhere
-		// (also fails closed when the connection was repurposed since the
-		// row was written)
-		if err := checkCloneURL(conn, repo.CloneURL); err != nil {
-			return fmt.Errorf("fetch %s: %w", job.Target, err)
 		}
 		gitCfg, err := cloneAuth(ctx, conn)
 		if err != nil {
@@ -118,52 +114,69 @@ func FetchHandler(source config.Source, st store.Store) func(context.Context, st
 		if err != nil {
 			return fmt.Errorf("fetch %s: reload repo: %w", job.Target, err)
 		}
+		if current.Name != job.Target || current.CloneURL != repo.CloneURL || current.TypedIncarnation != repo.TypedIncarnation {
+			return fmt.Errorf("fetch %s: repository changed during fetch", job.Target)
+		}
+		if conn.Type == "git" && config.IsLocalURL(conn.URL) {
+			// A local checkout can switch or rename branches at the same
+			// commit. Follow its symbolic HEAD as syncGeneric does. Keep the
+			// latest row's other metadata and leave membership to discovery.
+			followSourceHead(ctx, LocalPath(current.CloneURL), dir)
+			branch, err := DefaultBranch(ctx, dir)
+			if err != nil {
+				return fmt.Errorf("fetch %s: default branch: %w", job.Target, err)
+			}
+			if branch != current.DefaultBranch {
+				updated := *current
+				updated.DefaultBranch = branch
+				if err := st.UpsertRepo(ctx, updated); err != nil {
+					return fmt.Errorf("fetch %s: update default branch: %w", job.Target, err)
+				}
+			}
+		}
 		return store.EnqueueUnlessInFlight(ctx, st, store.JobIndex, job.Target)
 	}
 }
 
-// claimingConnection resolves the configured connection that owns a repo, so
-// a fetch can reuse its credentials. conns is the connection list of the
-// snapshot the caller acquired: order decides which credentials win when
-// several connections claim the repository. A single-repository Git
-// connection whose URL no longer targets the repository (a reused or
-// repointed name keeps its stored claim until discovery replaces it) is
-// skipped, so the next claimant still gets the work.
-func claimingConnection(ctx context.Context, conns []config.Connection, st store.Store, repoName string) (config.Connection, error) {
-	claims, err := st.GetRepoConnections(ctx, repoName)
+// Recheck ownership when the job runs. A queued fetch may outlive a
+// connection replacement, and discovery may have updated the clone URL.
+func claimingConnection(ctx context.Context, conns []config.Connection, st store.Store, repo *store.Repo) (config.Connection, error) {
+	claims, err := st.GetRepoConnections(ctx, repo.Name)
 	if err != nil {
 		return config.Connection{}, err
 	}
-	for _, c := range conns {
-		if slices.Contains(claims, c.Name) && connectionTargetsRepo(c, repoName) {
-			return c, nil
-		}
-	}
-	// A future owner gets fresh discovery work. Only a definitive absence
-	// of configured claims is terminal. Store failures above still retry.
-	return config.Connection{}, store.WithTerminal(fmt.Errorf("fetch %s: no configured connection claims it", repoName))
+	return selectFetchConnection(conns, claims, repo)
 }
 
-// ConnectionClaimsRepo reports whether a configured connection claims the
-// repository and still targets it. Scheduling a transfer needs the same
-// answer a claiming fetch would get: a connection whose name was reused for
-// another repository must not be handed this repository's work.
-func ConnectionClaimsRepo(conns []config.Connection, claims []string, repoName string) bool {
-	for _, c := range conns {
-		if slices.Contains(claims, c.Name) && connectionTargetsRepo(c, repoName) {
-			return true
-		}
-	}
-	return false
+// ConnectionClaimsRepo applies the worker's eligibility check at submission.
+func ConnectionClaimsRepo(conns []config.Connection, claims []string, repo *store.Repo) bool {
+	_, err := selectFetchConnection(conns, claims, repo)
+	return err == nil
 }
 
-// connectionTargetsRepo checks the connection's configured target against the
-// repository's canonical identity. Code-host connections claim by host, while
-// a single-repository Git connection must resolve to exactly this repository.
-func connectionTargetsRepo(conn config.Connection, repoName string) bool {
-	if conn.Type != "git" {
-		return true
+// Use the first configured claimant compatible with the stored clone URL.
+// Check each candidate before choosing credentials: a stale claim or a second
+// spelling of the same Git repository must not mask a valid later claimant.
+func selectFetchConnection(conns []config.Connection, claims []string, repo *store.Repo) (config.Connection, error) {
+	var mismatch error
+	for _, c := range conns {
+		if !slices.Contains(claims, c.Name) {
+			continue
+		}
+		if c.Type == "git" {
+			source, err := resolveGenericGitSource(c.URL)
+			if err != nil || source.repoName != repo.Name {
+				continue
+			}
+		}
+		if err := checkCloneURL(c, repo.CloneURL); err != nil {
+			mismatch = err
+			continue
+		}
+		return c, nil
 	}
-	source, err := resolveGenericGitSource(conn.URL)
-	return err == nil && source.repoName == repoName
+	if mismatch != nil {
+		return config.Connection{}, fmt.Errorf("fetch %s: %w", repo.Name, mismatch)
+	}
+	return config.Connection{}, store.WithTerminal(fmt.Errorf("fetch %s: no configured connection claims it", repo.Name))
 }

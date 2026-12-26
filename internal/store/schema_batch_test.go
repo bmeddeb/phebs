@@ -17,7 +17,7 @@ import (
 
 // Keep an independent count so adding a schema definition requires
 // reviewing both the native result shape and the accounting totals.
-const expectedBaseSchemaDefinitions = 445
+const expectedBaseSchemaDefinitions = 446
 
 func TestSchemaBatchTrustedRecipes(t *testing.T) {
 	for _, test := range []struct {

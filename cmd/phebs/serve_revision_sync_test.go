@@ -6,7 +6,6 @@ import (
 	"errors"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,7 +23,7 @@ const revisionReloadConnections = `connections:
 func scheduleRevisions(t *testing.T, st *reloadStore, active, candidate *config.Config) revisionSchedule {
 	t.Helper()
 	var q revisionSyncQueue
-	q.merge(config.Diff(active, candidate).Revisions, active, candidate, 1)
+	q.merge(config.Diff(active, candidate).Revisions, active, 1)
 	got, _ := q.submit(t.Context(), st, candidate)
 	return got
 }
@@ -57,7 +56,9 @@ func TestNeedsRefFetch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			active := &config.Config{Revisions: config.RevisionAllowlist{"example.com/team/api": tc.active}}
 			candidate := &config.Config{Revisions: config.RevisionAllowlist{"example.com/team/api": tc.candidate}}
-			if got := needsRefFetch(active, candidate, "example.com/team/api"); got != tc.want {
+			var q revisionSyncQueue
+			q.merge([]config.RevisionChange{{Repo: "example.com/team/api"}}, active, 1)
+			if got := q[0].needsRefFetch(candidate); got != tc.want {
 				t.Fatalf("needsRefFetch() = %v, want %v", got, tc.want)
 			}
 		})
@@ -75,6 +76,7 @@ func TestRevisionSchedulingPicksQueueWork(t *testing.T) {
 	cases := []struct {
 		name        string
 		claims      map[string][]string
+		deleting    bool
 		connections []config.Connection
 		active      map[string]string
 		candidate   map[string]string
@@ -116,6 +118,30 @@ func TestRevisionSchedulingPicksQueueWork(t *testing.T) {
 			wantSkipped: 1,
 		},
 		{
+			name:        "matching Git repo name with a different stored clone URL is skipped",
+			claims:      map[string][]string{known: {"git"}},
+			connections: []config.Connection{{Name: "git", Type: "git", URL: "https://github.com/acme/api.git"}},
+			candidate:   map[string]string{"next": "refs/heads/next"},
+			wantSkipped: 1,
+		},
+		{
+			name:   "a later claimant matching the stored clone URL makes the fetch reachable",
+			claims: map[string][]string{known: {"first", "second"}},
+			connections: []config.Connection{
+				{Name: "first", Type: "git", URL: "https://github.com/acme/api.git"},
+				{Name: "second", Type: "git", URL: "https://github.com/acme/api"},
+			},
+			candidate:   map[string]string{"next": "refs/heads/next"},
+			wantFetches: []string{known},
+		},
+		{
+			name:        "code-host claim outside the stored clone origin is skipped",
+			claims:      map[string][]string{known: {"gl"}},
+			connections: []config.Connection{{Name: "gl", Type: "gitlab", URL: "https://gitlab.example.com"}},
+			candidate:   map[string]string{"next": "refs/heads/next"},
+			wantSkipped: 1,
+		},
+		{
 			name:        "rename over the same ref reindexes",
 			claims:      map[string][]string{known: {"gh"}},
 			active:      map[string]string{"release": "refs/heads/release/1"},
@@ -141,6 +167,20 @@ func TestRevisionSchedulingPicksQueueWork(t *testing.T) {
 			wantSkipped: 1,
 		},
 		{
+			name:        "a retiring repository cannot fetch a new ref",
+			claims:      map[string][]string{known: {"gh"}},
+			deleting:    true,
+			candidate:   map[string]string{"next": "refs/heads/next"},
+			wantSkipped: 1,
+		},
+		{
+			name:        "a retiring repository cannot reindex a removal",
+			claims:      map[string][]string{known: {"gh"}},
+			deleting:    true,
+			active:      map[string]string{"release": "refs/heads/release/1"},
+			wantSkipped: 1,
+		},
+		{
 			name:        "new ref without a configured claim is left to retirement",
 			claims:      map[string][]string{known: {"retired"}},
 			active:      map[string]string{"release": "refs/heads/release/1"},
@@ -150,7 +190,7 @@ func TestRevisionSchedulingPicksQueueWork(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			st := &reloadStore{claims: tc.claims}
+			st := &reloadStore{claims: tc.claims, deleting: tc.deleting}
 			conns := tc.connections
 			if conns == nil {
 				conns = repoConns
@@ -186,7 +226,7 @@ func TestRevisionSchedulingRetriesFailedRepositories(t *testing.T) {
 	active := &config.Config{Connections: conns, Revisions: config.RevisionAllowlist{"a": {"main": "refs/heads/main"}, "b": {"main": "refs/heads/main"}}}
 	candidate := &config.Config{Connections: conns, Revisions: config.RevisionAllowlist{"a": {"stable": "refs/heads/main"}, "b": {"stable": "refs/heads/main"}}}
 	var q revisionSyncQueue
-	q.merge(config.Diff(active, candidate).Revisions, active, candidate, 1)
+	q.merge(config.Diff(active, candidate).Revisions, active, 1)
 	first, _ := q.submit(t.Context(), st, candidate)
 	if first != (revisionSchedule{submitted: 1, index: 1, remaining: 1}) {
 		t.Fatalf("first pass %+v", first)
@@ -299,15 +339,16 @@ func TestReloadStoreRepoFailureKeepsIntent(t *testing.T) {
 }
 
 func TestRevisionSchedulingCoalescesRepeatedEdits(t *testing.T) {
-	st := &reloadStore{claims: map[string][]string{"a": {"gh"}}}
+	const repo = "github.com/acme/api"
+	st := &reloadStore{claims: map[string][]string{repo: {"gh"}}}
 	conns := []config.Connection{{Name: "gh", Type: "github"}}
-	active := &config.Config{Connections: conns, Revisions: config.RevisionAllowlist{"a": {"main": "refs/heads/main"}}}
-	candidate := &config.Config{Connections: conns, Revisions: config.RevisionAllowlist{"a": {"stable": "refs/heads/main", "v2": "refs/tags/v2"}}}
+	active := &config.Config{Connections: conns, Revisions: config.RevisionAllowlist{repo: {"main": "refs/heads/main"}}}
+	candidate := &config.Config{Connections: conns, Revisions: config.RevisionAllowlist{repo: {"stable": "refs/heads/main", "v2": "refs/tags/v2"}}}
 	var q revisionSyncQueue
 	// Two accepted edits before one submission pass keep one intent.
-	q.merge(config.Diff(active, candidate).Revisions, active, candidate, 1)
-	q.merge(config.Diff(active, candidate).Revisions, active, candidate, 2)
-	if len(q) != 1 || !q[0].fetch || q[0].generation != 2 {
+	q.merge(config.Diff(active, candidate).Revisions, active, 1)
+	q.merge(config.Diff(active, candidate).Revisions, active, 2)
+	if len(q) != 1 || q[0].generation != 2 {
 		t.Fatalf("queue %+v", q)
 	}
 	if got, _ := q.submit(t.Context(), st, candidate); got != (revisionSchedule{submitted: 1, fetch: 1}) {
@@ -316,22 +357,61 @@ func TestRevisionSchedulingCoalescesRepeatedEdits(t *testing.T) {
 }
 
 func TestRevisionSchedulingUsesLatestConfigurationOnRetry(t *testing.T) {
-	// A retried intent re-reads the queue entry, not the diff, so a later
-	// removal of the same repository still reaches the indexer.
-	st := &reloadStore{claims: map[string][]string{"a": {"gh"}}}
-	var q revisionSyncQueue
-	q.merge([]config.RevisionChange{{Repo: "a", Kind: config.ChangeRemoved}}, &config.Config{}, &config.Config{}, 1)
-	latest := &config.Config{
-		Connections: []config.Connection{{Name: "gh", Type: "github"}},
-	}
-	if got, _ := q.submit(t.Context(), st, latest); got != (revisionSchedule{submitted: 1, index: 1}) || !strings.HasPrefix(st.indexes[0], "a") {
-		t.Fatalf("schedule %+v %v", got, st.indexes)
+	const repo = "local/tmp/project"
+	const connections = "connections:\n  - {name: src, type: git, url: /tmp/project}\n"
+	const revisions = connections + "revisions:\n  " + repo + ":\n"
+	const existing = revisions + "    release: refs/heads/release\n"
+	const added = existing + "    next: refs/heads/next\n    v2: refs/tags/v2\n"
+	for _, tc := range []struct {
+		name        string
+		latest      string
+		wantIndexes []string
+		wantFetches []string
+	}{
+		{
+			name:        "removing every selector cancels the transfer",
+			latest:      connections,
+			wantIndexes: []string{repo},
+		},
+		{
+			name:        "renaming only the original ref cancels the transfer",
+			latest:      revisions + "    stable: refs/heads/release\n",
+			wantIndexes: []string{repo},
+		},
+		{
+			name:        "one pending ref under a new selector still needs the transfer",
+			latest:      revisions + "    preview: refs/heads/next\n",
+			wantFetches: []string{repo},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, path := newReloadDeps(t, existing)
+			st := reloadStoreOf(d)
+			st.claims = map[string][]string{repo: {"src"}}
+			st.submit = func(context.Context, string) error { return errors.New("queue unavailable") }
+			rewriteReloadConfig(t, path, added)
+			first, err := reloadOnce(t, d)
+			if err != nil || first.revisions != (revisionSchedule{remaining: 1}) || !slices.Equal(st.fetches, []string{repo}) {
+				t.Fatalf("first attempt %+v fetch=%v err=%v", first.revisions, st.fetches, err)
+			}
+
+			// A new accepted edit retries the pending submission immediately.
+			st.submit, st.fetches = nil, nil
+			rewriteReloadConfig(t, path, tc.latest)
+			second, err := reloadOnce(t, d)
+			want := revisionSchedule{submitted: 1, index: len(tc.wantIndexes), fetch: len(tc.wantFetches)}
+			if err != nil || second.revisions != want || !slices.Equal(st.indexes, tc.wantIndexes) || !slices.Equal(st.fetches, tc.wantFetches) {
+				t.Fatalf("retry %+v index=%v fetch=%v err=%v", second.revisions, st.indexes, st.fetches, err)
+			}
+			if got := second.revisionOutcomes; len(got) != 1 || got[second.Generation] != (revisionOutcome{submitted: 1}) {
+				t.Fatalf("retry did not resolve the latest edit: %+v", got)
+			}
+		})
 	}
 }
 
-// A pending intent must keep the transfer a later edit needs, whichever order
-// the edits arrive in: a same-ref rename whose submission failed followed by a
-// new ref, or a new ref followed by a rename.
+// A transfer is needed for any ref that was absent during the pending
+// edits. Even an original ref can move while it is no longer watched.
 func TestRevisionQueueKeepsNeededTransferAcrossEdits(t *testing.T) {
 	const repo = "github.com/acme/api"
 	conns := []config.Connection{{Name: "gh", Type: "github"}}
@@ -342,6 +422,14 @@ func TestRevisionQueueKeepsNeededTransferAcrossEdits(t *testing.T) {
 		name  string
 		edits []*config.Config
 	}{
+		{
+			name: "remove then restore before retry",
+			edits: []*config.Config{
+				cfg(map[string]string{"release": "refs/heads/release/1"}),
+				cfg(nil),
+				cfg(map[string]string{"release": "refs/heads/release/1"}),
+			},
+		},
 		{
 			name: "rename then new ref",
 			edits: []*config.Config{
@@ -367,10 +455,10 @@ func TestRevisionQueueKeepsNeededTransferAcrossEdits(t *testing.T) {
 				active, candidate := tc.edits[i-1], tc.edits[i]
 				// Both edits are accepted before the queue submission runs,
 				// like a failed submission followed by a later reload.
-				q.merge(config.Diff(active, candidate).Revisions, active, candidate, uint64(i))
+				q.merge(config.Diff(active, candidate).Revisions, active, uint64(i))
 			}
 			last := uint64(len(tc.edits) - 1)
-			if len(q) != 1 || !q[0].fetch || q[0].generation != last {
+			if len(q) != 1 || q[0].generation != last {
 				t.Fatalf("pending intent %+v", q)
 			}
 			got, outcomes := q.submit(t.Context(), st, tc.edits[len(tc.edits)-1])

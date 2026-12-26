@@ -109,12 +109,13 @@ func (s *claimingStore) GetRepoConnections(_ context.Context, repo string) ([]st
 // config diff reports as ConnectionOrder: the first configured connection
 // that claims a repository supplies the credentials.
 func TestClaimingConnectionFollowsConfiguredOrder(t *testing.T) {
-	st := &claimingStore{claims: map[string][]string{"github.com/acme/api": {"secondary", "primary"}}}
+	repo := &store.Repo{Name: "github.com/acme/api", CloneURL: "https://github.com/acme/api.git"}
+	st := &claimingStore{claims: map[string][]string{repo.Name: {"secondary", "primary"}}}
 	conns := []config.Connection{
 		{Name: "primary", Type: "github", Token: "primary-token"},
 		{Name: "secondary", Type: "github", Token: "secondary-token"},
 	}
-	conn, err := claimingConnection(context.Background(), conns, st, "github.com/acme/api")
+	conn, err := claimingConnection(context.Background(), conns, st, repo)
 	if err != nil {
 		t.Fatalf("claimingConnection() error = %v", err)
 	}
@@ -122,14 +123,14 @@ func TestClaimingConnectionFollowsConfiguredOrder(t *testing.T) {
 		t.Fatalf("claimingConnection() = %q, want the first configured claimer %q", conn.Name, "primary")
 	}
 	reversed := []config.Connection{conns[1], conns[0]}
-	conn, err = claimingConnection(context.Background(), reversed, st, "github.com/acme/api")
+	conn, err = claimingConnection(context.Background(), reversed, st, repo)
 	if err != nil {
 		t.Fatalf("claimingConnection() error = %v", err)
 	}
 	if conn.Name != "secondary" {
 		t.Fatalf("claimingConnection() = %q, want the swapped winner %q", conn.Name, "secondary")
 	}
-	if _, err := claimingConnection(context.Background(), nil, st, "github.com/acme/api"); err == nil {
+	if _, err := claimingConnection(context.Background(), nil, st, repo); err == nil {
 		t.Fatal("claimingConnection() with no configured connections = nil error")
 	}
 }
@@ -143,16 +144,17 @@ func TestClaimingConnectionSkipsRepointedGitClaimant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	repo := &store.Repo{Name: name, CloneURL: "/tmp/repo"}
 	st := &claimingStore{claims: map[string][]string{name: {"first", "second"}}}
 	conns := []config.Connection{
 		{Name: "first", Type: "git", URL: "/tmp/repointed"},
 		{Name: "second", Type: "git", URL: "/tmp/repo"},
 	}
-	conn, err := claimingConnection(context.Background(), conns, st, name)
+	conn, err := claimingConnection(context.Background(), conns, st, repo)
 	if err != nil || conn.Name != "second" {
 		t.Fatalf("claimingConnection() = %q, %v; want the next claimant %q", conn.Name, err, "second")
 	}
-	if _, err := claimingConnection(context.Background(), conns[:1], st, name); !store.IsTerminal(err) {
+	if _, err := claimingConnection(context.Background(), conns[:1], st, repo); !store.IsTerminal(err) {
 		t.Fatalf("claimingConnection() with only a repointed claimant = %v, want a terminal refusal", err)
 	}
 }
@@ -232,12 +234,14 @@ func TestClaimingConnectionRejectsUnknownAndEmptyClaims(t *testing.T) {
 		"github.com/acme/empty": nil,
 	}}
 	for _, name := range []string{"github.com/acme/api", "github.com/acme/empty", "github.com/acme/unlisted"} {
-		if _, err := claimingConnection(t.Context(), conns, st, name); !store.IsTerminal(err) {
+		repo := &store.Repo{Name: name, CloneURL: "https://" + name + ".git"}
+		if _, err := claimingConnection(t.Context(), conns, st, repo); !store.IsTerminal(err) {
 			t.Fatalf("unclaimed fetch %q should be terminal: %v", name, err)
 		}
 	}
 	st.lookupErr = errors.New("transient store failure")
-	if _, err := claimingConnection(t.Context(), conns, st, "github.com/acme/api"); !errors.Is(err, st.lookupErr) || store.IsTerminal(err) {
+	repo := &store.Repo{Name: "github.com/acme/api", CloneURL: "https://github.com/acme/api.git"}
+	if _, err := claimingConnection(t.Context(), conns, st, repo); !errors.Is(err, st.lookupErr) || store.IsTerminal(err) {
 		t.Fatalf("claim lookup must remain retryable: %v", err)
 	}
 }
