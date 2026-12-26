@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -315,12 +316,24 @@ func TestResync(t *testing.T) {
 type repointFetchStore struct {
 	store.Store
 	repo     store.Repo
+	next     *store.Repo // optional replacement between the worker's two reads
 	claims   []string
 	enqueued []string
+	upserts  int
+}
+
+func (s *repointFetchStore) UpsertRepo(_ context.Context, r store.Repo) error {
+	s.repo = r
+	s.upserts++
+	return nil
 }
 
 func (s *repointFetchStore) GetRepo(context.Context, string) (*store.Repo, error) {
 	repo := s.repo
+	if s.next != nil {
+		s.repo = *s.next
+		s.next = nil
+	}
 	return &repo, nil
 }
 
@@ -372,5 +385,110 @@ func TestFetchResolvesClaimantRepointedAfterSubmission(t *testing.T) {
 	mirror := RepoDir(dataDir, name)
 	if _, err := runGit(t.Context(), mirror, "rev-parse", "refs/heads/release"); err != nil {
 		t.Fatalf("mirror lacks the branch from the claimant that still targets it: %v", err)
+	}
+}
+
+func TestFetchChoosesCompatibleClaimant(t *testing.T) {
+	for _, tc := range []struct {
+		kind, name, cloneURL, first, second string
+	}{
+		{"git", "local/tmp/repo", "file:///tmp/repo", "/tmp/repo", "file:///tmp/repo"},
+		{"git", "git.example/org/repo", "https://git.example/org/repo.git", "https://git.example/org/repo", "https://git.example/org/repo.git"},
+		{"gitea", "git.example/org/repo", "https://git.example/org/repo.git", "https://old.example", "https://git.example"},
+	} {
+		t.Run(tc.kind+"/"+tc.name, func(t *testing.T) {
+			st := &repointFetchStore{
+				repo:   store.Repo{Name: tc.name, CloneURL: tc.cloneURL},
+				claims: []string{"first", "second"},
+			}
+			conns := []config.Connection{
+				{Name: "first", Type: tc.kind, URL: tc.first},
+				{Name: "second", Type: tc.kind, URL: tc.second},
+			}
+			if ConnectionClaimsRepo(conns[:1], st.claims, &st.repo) || !ConnectionClaimsRepo(conns, st.claims, &st.repo) {
+				t.Fatal("submission must require a claimant compatible with the stored clone URL")
+			}
+			conn, err := claimingConnection(t.Context(), conns, st, &st.repo)
+			if err != nil || conn.Name != "second" {
+				t.Fatalf("claimingConnection = %q, %v, want second", conn.Name, err)
+			}
+		})
+	}
+}
+
+func TestFetchFollowsLocalBranch(t *testing.T) {
+	ctx := t.Context()
+	origin := t.TempDir()
+	gitc(t, origin, "init", "-b", "main")
+	gitc(t, origin, "commit", "--allow-empty", "-m", "one")
+	name, err := RepoName(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "file://" + origin
+	cfg := &config.Config{
+		Server: config.Server{DataDir: t.TempDir()},
+		Connections: []config.Connection{
+			{Name: "path", Type: "git", URL: origin},
+			{Name: "url", Type: "git", URL: url},
+		},
+	}
+	dir := RepoDir(cfg.Server.DataDir, name)
+	if err := Mirror(ctx, url, dir); err != nil {
+		t.Fatal(err)
+	}
+	commit := strings.TrimSpace(gitc(t, origin, "rev-parse", "HEAD"))
+	st := &repointFetchStore{
+		repo: store.Repo{
+			Name: name, CloneURL: url, DefaultBranch: "main", TypedIncarnation: "one",
+			IndexedCommitHash: commit, Metadata: map[string]any{"key": "value"},
+		},
+		claims: []string{"path", "url"},
+	}
+	fetch := FetchHandler(config.NewSnapshots(cfg), st)
+	want := st.repo
+	want.DisplayName = "latest metadata"
+	st.next = &want
+	check := func(branch string, upserts int) {
+		t.Helper()
+		st.enqueued = nil
+		if err := fetch(ctx, store.Job{Target: name}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := DefaultBranch(ctx, dir); err != nil || got != branch {
+			t.Fatalf("mirror branch = %q, %v, want %q", got, err, branch)
+		}
+		if got, err := Head(ctx, dir); err != nil || got != commit {
+			t.Fatalf("mirror HEAD = %q, %v, want %q", got, err, commit)
+		}
+		want.DefaultBranch = branch
+		if !reflect.DeepEqual(st.repo, want) || st.upserts != upserts {
+			t.Fatalf("repo = %+v, writes = %d, want %+v and %d", st.repo, st.upserts, want, upserts)
+		}
+		if !slices.Equal(st.enqueued, []string{string(store.JobIndex) + ":" + name}) {
+			t.Fatalf("unexpected jobs %v", st.enqueued)
+		}
+	}
+
+	// Both transitions keep the commit fixed. The first prunes the mirror's
+	// old HEAD target and the second leaves it resolvable but out of date.
+	gitc(t, origin, "branch", "-m", "renamed")
+	check("renamed", 1)
+	gitc(t, origin, "checkout", "-b", "feature")
+	check("feature", 2)
+	gitc(t, origin, "checkout", "--detach")
+	check("feature", 2)
+
+	// Respect a retirement that started during fetch, even with new refs.
+	gitc(t, origin, "checkout", "renamed")
+	retiring := st.repo
+	retiring.Deleting = true
+	st.next = &retiring
+	st.enqueued = nil
+	if err := fetch(ctx, store.Job{Target: name}); err != nil {
+		t.Fatal(err)
+	}
+	if st.upserts != 2 || !st.repo.Deleting || len(st.enqueued) != 0 {
+		t.Fatalf("retiring repo changed or queued: %+v, %v", st.repo, st.enqueued)
 	}
 }

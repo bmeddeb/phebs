@@ -38,12 +38,10 @@ type ReconciliationStatus struct {
 	RetryAt          *time.Time `json:"retry_at,omitempty"`
 }
 
-// RevisionChangeStatus retains the latest mapping edit even after an// RevisionChangeStatus retains the outcome of the latest accepted mapping
-// edit even after an unrelated reload. Scheduling reports what happened to
-// that edit's repositories: every one reached the queue (scheduled), at least
-// one is still waiting for a retry (deferred), some reached the queue while
-// others are outside this server's reach (partial), or none of them is
-// reachable until discovery creates their rows (unreachable).// retry, or none of them is reachable until discovery creates their rows.
+// RevisionChangeStatus retains the latest accepted mapping edit across
+// unrelated reloads. Scheduling is deferred while any submission needs a
+// retry. Otherwise it reports whether all (scheduled), some (partial) or
+// none (unreachable) of the affected repositories reached the queue.
 type RevisionChangeStatus struct {
 	Generation          uint64 `json:"generation"`
 	ChangedRepositories int    `json:"changed_repositories"`

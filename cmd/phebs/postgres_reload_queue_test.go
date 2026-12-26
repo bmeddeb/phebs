@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +17,10 @@ import (
 	reposync "github.com/bmeddeb/phebs/internal/sync"
 	"gopkg.in/yaml.v3"
 )
+
+func TestPostgresReloadRevisionReconciliation(t *testing.T) {
+	checkRevisionReconciliation(t, reloadPostgresStorage(t, "phebs_reload_revisions"))
+}
 
 // Hold the sync after it has acquired its generation, before taking the
 // repository lock. An index of the same checkout can then be in progress.
@@ -137,7 +140,7 @@ func checkReloadQueue(t *testing.T, backend string) {
 	// The old claim still exists. It cannot authorize the new source's
 	// credentials for the old checkout, even before the next sync runs.
 	fetch := reposync.FetchHandler(d.snapshots, d.st)
-	if err := fetch(ctx, store.Job{Target: index.Target}); err == nil || !strings.Contains(err.Error(), "stored clone target differs") {
+	if err := fetch(ctx, store.Job{Target: index.Target}); !store.IsTerminal(err) {
 		t.Fatalf("reused name did not fence old clone: %v", err)
 	}
 	successor := claim(store.JobSync)

@@ -30,6 +30,7 @@ type reloadStore struct {
 	fetches   []string
 	removals  []string
 	claims    map[string][]string // repository -> claiming connection names
+	deleting  bool
 	repoErr   error
 	removeErr error
 	submit    func(context.Context, string) error
@@ -49,7 +50,12 @@ func (s *reloadStore) GetRepo(_ context.Context, name string) (*store.Repo, erro
 	if _, known := s.claims[name]; !known {
 		return nil, store.ErrNotFound
 	}
-	return &store.Repo{Name: name}, nil
+	// Match the plain local paths and HTTPS clone URLs in the fixtures.
+	cloneURL := "https://" + name
+	if strings.HasPrefix(name, "local/") {
+		cloneURL = strings.TrimPrefix(name, "local")
+	}
+	return &store.Repo{Name: name, CloneURL: cloneURL, Deleting: s.deleting}, nil
 }
 
 func (s *reloadStore) GetRepoConnections(_ context.Context, repo string) ([]string, error) {

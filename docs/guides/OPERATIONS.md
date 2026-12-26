@@ -1832,10 +1832,11 @@ Set `watch: true` on a local Git connection and reload to start polling,
 even if the server started with no watched checkouts. The first poll
 compares the checkout with its mirror and requests sync if the mirror
 is missing or behind. Disabling the last watch stops polling. Work
-already in progress can finish. A reload that only adds or removes
-revision selectors does not request a watcher sync: that tick compares
-HEAD and the refs present in both configurations, because revision
-reconciliation already schedules the edited repositories.
+already in progress can finish. On the first poll after you add a ref,
+the watcher checks it against the mirror. If the source moved after the
+reload fetch, the watcher requests a sync even when HEAD stayed at the
+same commit. A matching mirror or a selector removal alone needs no
+extra sync.
 
 In the community Kubernetes kit, the `copy-config` init container
 copies the ConfigMap into a private file at pod startup.
@@ -1996,7 +1997,7 @@ On restart Phebs checks pending syncs and ownership against the startup file
 and repeats discovery before deleting unclaimed rows. With no configured
 sources, startup can finish cleanup immediately.
 
-#### Checking revision changes#### Checking revision changes
+#### Checking revision changes
 
 The optional `last_revision_change` records the outcome of the most recent
 accepted edit to revision mappings in this process. Its `generation` and
@@ -2014,22 +2015,27 @@ It stays global across every pending edit, including older ones.
 
 The edit schedules work for the affected repositories only.
 
-- A new or retargeted ref fetches that one mirror and chains an index. The
-  fetch is addressed by repository, whether a code host or a single-repository
-  Git connection supplies it, so a worker resolves the claiming connection
-  when it claims the job: a connection repointed after the submission is
-  skipped and the next claimant gets the work. The shared host discovery does
-  not run again.
+- A new or retargeted ref fetches that one mirror and chains an index.
+  Both the scheduler and the worker check the configured owners in order.
+  A Git connection must match the repository name and the stored clone URL.
+  If one owner points elsewhere, the next eligible owner can supply the
+  fetch. For local Git, the worker also follows the checked-out branch
+  and refreshes the reported default branch. Host discovery stays idle.
 - A removal or a rename over the same ref reindexes the repository in place.
   The indexer reuses a matching generation or rebuilds, and the rebuilt shard
   no longer publishes the retired selector because every build resolves the
   current allowlist from the active configuration.
+- If an addition is still waiting to enter the queue, renaming its selector
+  keeps the fetch pending. Canceling all such additions lets a removal run
+  from the existing mirror, even while the source is offline. Restoring a
+  removed ref requests a fresh fetch because it may have moved in between.
+  Jobs already in the queue can still run.
 - `scheduling: scheduled` means every affected repository reached the queue,
   `deferred` means at least one is waiting for a retry, `partial` means some
-  reached the queue while others are skipped (no repository row yet, or no
-  configured connection that still targets the repository), and `unreachable`
-  means none of them is on this server yet, so discovery must create its
-  repository row first.
+  reached the queue while others are skipped (no active repository row or
+  no eligible connection for a required fetch), and `unreachable` means the
+  scheduler skipped every affected repository. Check discovery and the
+  configured clone URLs if you expected a repository to be reachable.
 
 A selector that cannot be resolved fails that repository's index job and
 leaves the last good index searchable, so an accepted reload with a typo

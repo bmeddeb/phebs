@@ -211,7 +211,7 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 	// Hand the changed revision allowlists to the workers while the
 	// transition is still held, so a comment-only reload cannot leave the
 	// edit unscheduled. Nothing above waits for Git or an index build.
-	d.revisionSync.merge(changes.Revisions, active, published.Config, published.Generation)
+	d.revisionSync.merge(changes.Revisions, active, published.Generation)
 	result.revisions, result.revisionOutcomes = d.revisionSync.submit(ctx, d.st, published.Config)
 	result.Generation = published.Generation
 	result.Changes = changes

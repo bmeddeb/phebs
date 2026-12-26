@@ -3,8 +3,8 @@ package sync
 // Watch mode (T2.5): live search over local working repos. HEAD plus the
 // configured revision allowlist is the exact change signal — commits, branch
 // switches, and allowlisted branch/tag moves trigger; working-tree edits don't.
-// A selector added or removed between ticks is a configuration edit, which
-// reload reconciliation already schedules, so it alone does not request a sync.
+// Reload schedules selector edits. Before adopting a newly tracked ref,
+// compare the source with the mirror in case it moved after that fetch.
 //
 // ponytail: exec-git polling every Interval instead of fsnotify — one ~5ms
 // `rev-parse HEAD` per repo per tick, no dependency, no recursive-watch or
@@ -32,14 +32,11 @@ type Watcher struct {
 	Source   config.Source
 	Interval time.Duration // default 3s
 	Owners   *dispatchadmission.Owners
-	// DataDir, when set, lets the first tick compare each source with its
-	// bare mirror. A mirror that already carries the source's HEAD branch,
-	// HEAD commit and allowlisted refs only records the baseline: boot-time
-	// EnqueueMissing already owns that sync, and a second intent would wait
-	// on the repository lock behind the startup index (PHEBS-63). Without a
-	// DataDir, or on any mismatch or read error, the first tick still
-	// enqueues so a move between the startup fetch and the baseline is never
-	// lost.
+	// DataDir lets the first poll of a checkout or an added ref verify the
+	// source against its mirror. If they match, the startup or reload job
+	// already covered this baseline. A duplicate sync would contend with
+	// indexing for the repository lock (PHEBS-63). Without DataDir, or on
+	// a mismatch or read error, request a sync to avoid missing a move.
 	DataDir string
 }
 
@@ -146,11 +143,8 @@ func (w *Watcher) tick(ctx context.Context, turn dispatchadmission.OwnerTurn, la
 		}
 		key := watchKey{conn.Name, conn.URL}
 		prev, seen := last[key]
-		if !seen && w.mirrorMatches(ctx, source, fingerprint, revisions) {
-			last[key] = fingerprint
-			continue
-		}
-		if !seen || watchFingerprintsDiffer(prev, fingerprint) {
+		moved, added := watchChanges(prev, fingerprint)
+		if moved || added && !w.mirrorMatches(ctx, source, fingerprint, revisions) {
 			if err := store.EnqueuePending(ctx, w.Store, store.JobSync, conn.Name, false); err != nil {
 				continue // do not advance the baseline until the intent is durable
 			}
@@ -208,13 +202,7 @@ func watchFingerprint(ctx context.Context, dir string, configured map[string]str
 	if err != nil {
 		return "", err
 	}
-	values := make(map[string]string, len(refs))
-	for _, line := range strings.Split(out, "\n") {
-		ref, hash, ok := strings.Cut(line, "=")
-		if ok {
-			values[ref] = hash
-		}
-	}
+	values := parseWatchFingerprint(out)
 	parts := []string{"HEAD=" + head}
 	for _, ref := range refs {
 		parts = append(parts, ref+"="+values[ref]) // empty records an absent ref
@@ -222,26 +210,22 @@ func watchFingerprint(ctx context.Context, dir string, configured map[string]str
 	return strings.Join(parts, "\n"), nil
 }
 
-// watchFingerprintsDiffer reports whether the source moved between two ticks:
-// its HEAD commit changed, or a ref present in both ticks moved. A ref only
-// present in one tick came from a configuration edit (a removal or an added
-// selector), which reload reconciliation schedules, so queuing a connection
-// sync for it would run Git a second time for nothing.
-func watchFingerprintsDiffer(previous, current string) bool {
+// watchChanges distinguishes a move of a known ref from the first observation
+// of a ref, including HEAD on the first tick. New refs need a mirror check
+// before recording their baseline. Dropped refs need no further polling.
+func watchChanges(previous, current string) (moved, added bool) {
+	if previous == current {
+		return false, false
+	}
 	old := parseWatchFingerprint(previous)
-	next := parseWatchFingerprint(current)
-	if old["HEAD"] != next["HEAD"] {
-		return true
-	}
-	for ref, hash := range old {
-		if ref == "HEAD" {
-			continue
-		}
-		if newHash, ok := next[ref]; ok && newHash != hash {
-			return true
+	for ref, hash := range parseWatchFingerprint(current) {
+		if prior, seen := old[ref]; !seen {
+			added = true
+		} else if prior != hash {
+			moved = true
 		}
 	}
-	return false
+	return moved, added
 }
 
 func parseWatchFingerprint(fingerprint string) map[string]string {
