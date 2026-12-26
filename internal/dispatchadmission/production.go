@@ -420,6 +420,10 @@ func startProductionCommandWithEnv(ctx context.Context, runtime *ProductionLifet
 		return Handle{}, runtime.client.fail(err)
 	}
 	switch site {
+	case SiteSurrealVersion:
+		// Probe the pinned local executable without contacting the update
+		// service. Keep the fixed deadline and the closed child environment.
+		command.Env = append(command.Env, "SURREAL_ONLINE_VERSION_CHECK=false")
 	case SiteRecoverySurreal:
 		// The caller supplies the live child's database-bound password; the
 		// bootstrap still pins the non-secret root username from the closed record.

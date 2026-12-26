@@ -24036,6 +24036,14 @@ failed retries followed by success.
   compare the mirror with the source before recording a watcher baseline.
   This catches movement after the reload fetch without adding Git calls
   to unchanged polls or selector removals.
+- **2026-12-26 — [Linux CI follow-up for #266](https://github.com/bmeddeb/phebs/pull/266).**
+  Set `SURREAL_ONLINE_VERSION_CHECK=false` only for the production
+  dispatcher's local SurrealDB version probe. An online update check can
+  consume the entire five-second startup deadline. The probe still checks
+  the pinned executable and version under the same deadline. It adds one
+  fixed environment entry and no processes, locks or recurring work.
+  The Linux retry test holds an ephemeral loopback port without listening
+  so the child fails to bind even where ordinary users can bind port 1.
 
 ### PHEBS-116 Large-repository freshness
 

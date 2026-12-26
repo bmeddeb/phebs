@@ -232,12 +232,15 @@ func TestProductionBootstrapHelper(t *testing.T) {
 	if err := RunProduction(ctx, SiteSyncGit, command); err != nil {
 		t.Fatal(err)
 	}
-	version := exec.CommandContext(ctx, ProductionTool("surreal"), "-c", "printf 'native-version\\n'")
+	version := exec.CommandContext(ctx, ProductionTool("surreal"), "-c",
+		`test "$SURREAL_ONLINE_VERSION_CHECK" = false && printf 'native-version\n'`)
+	version.Env = []string{"SURREAL_ONLINE_VERSION_CHECK=true"}
 	output, err := CombinedOutputProduction(ctx, SiteSurrealVersion, version)
 	if err != nil || string(output) != "native-version\n" {
 		t.Fatalf("combined output: %q, %v", output, err)
 	}
-	recovery := exec.CommandContext(ctx, ProductionTool("surreal"), "-c", `test "$SURREAL_USER" = root && test "$SURREAL_PASS" = caller-supplied-test-pass`)
+	recovery := exec.CommandContext(ctx, ProductionTool("surreal"), "-c",
+		`test -z "${SURREAL_ONLINE_VERSION_CHECK+x}" && test "$SURREAL_USER" = root && test "$SURREAL_PASS" = caller-supplied-test-pass`)
 	if err := RunProductionWithEnv(ctx, SiteRecoverySurreal, recovery, []string{SurrealPassEnvKey + "=caller-supplied-test-pass"}); err != nil {
 		t.Fatal(err)
 	}
