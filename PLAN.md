@@ -24217,3 +24217,23 @@ failed retries followed by success.
   Check plain, hovered and selected lines in both themes. The change
   affects layout and painting of visible code only. Startup, search
   requests, sync, retries and index publication are unchanged.
+
+### PHEBS-123 concurrent browser session renewal
+
+- **2026-12-27 — Refresh expiry before serving a browser request.**
+  Concurrent folder reads with one cookie could collide while SCS was
+  saving the session on the first response write. The failed save sent a
+  500 before the handler wrote its JSON. For handlers that only read
+  session data, let SCS load the session and calculate its cookie and
+  deadlines, then update only the live row's expiry before dispatch.
+  Keep full writes for setup, login, logout and both OIDC routes.
+- Both stores ignore a missing or expired row and a deadline already
+  reached by another refresh. An older request cannot restore a logged-out
+  session or overwrite a newer payload. Retry only a SurrealDB transaction
+  write conflict on this conditional update, up to eight total submissions
+  with at most 28 ms of scheduled waits. Respect request cancellation
+  and account for each submission. Never retry the handler.
+- A valid cookie still costs one session read and normally one single-row
+  write. No per-session lock, cache, background job, schema migration or
+  change to sync, indexing, publication or startup is needed. The cost
+  of reading the Git tree remains unchanged.

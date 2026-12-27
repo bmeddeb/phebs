@@ -358,6 +358,18 @@ func TestPostgresPermissionVisibility(t *testing.T) {
 					measureOwnerWork(t, pg, alice, browser)
 				}
 			}
+			t.Run("concurrent folder browsing", func(t *testing.T) {
+				target := server.URL + "/api/folder_contents?repo=" + url.QueryEscape(alpha)
+				for i := range 12 {
+					t.Run(strconv.Itoa(i), func(t *testing.T) {
+						t.Parallel()
+						data := assertStatus(t, alice.browser, "GET", target, "", nil, http.StatusOK, `"name":"shared.txt"`)
+						if !json.Valid(data) {
+							t.Fatal("folder response must be a single JSON document")
+						}
+					})
+				}
+			})
 			t.Run("publication", func(t *testing.T) {
 				checkPublicationRetry(t, db, dir, alpha, beta, alice, bob)
 			})

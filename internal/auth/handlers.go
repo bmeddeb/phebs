@@ -59,19 +59,19 @@ func (selection *capabilitySelection) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Handler exposes the complete Epic 9 auth route set. It must be mounted
-// beneath LoadAndSave so SCS has loaded request context before a route runs.
+// Handler enables full session writes only on routes that can change
+// session data. OIDC start and callback both do so, despite being GETs.
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/auth/status", s.handleStatus)
-	mux.HandleFunc("POST /api/auth/setup", s.handleSetup)
-	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
-	mux.Handle("POST /api/auth/logout", s.Require(http.HandlerFunc(s.handleLogout)))
-	mux.Handle("GET /api/auth/keys", s.Require(http.HandlerFunc(s.handleListKeys)))
-	mux.Handle("POST /api/auth/keys", s.Require(http.HandlerFunc(s.handleCreateKey)))
-	mux.Handle("DELETE /api/auth/keys/{id}", s.Require(http.HandlerFunc(s.handleDeleteKey)))
-	mux.HandleFunc("GET /api/auth/oidc/start", s.handleOIDCStart)
-	mux.HandleFunc("GET /api/auth/oidc/callback", s.handleOIDCCallback)
+	mux.Handle("GET /api/auth/status", s.LoadAndRefresh(http.HandlerFunc(s.handleStatus)))
+	mux.Handle("POST /api/auth/setup", s.LoadAndSave(http.HandlerFunc(s.handleSetup)))
+	mux.Handle("POST /api/auth/login", s.LoadAndSave(http.HandlerFunc(s.handleLogin)))
+	mux.Handle("POST /api/auth/logout", s.LoadAndSave(s.Require(http.HandlerFunc(s.handleLogout))))
+	mux.Handle("GET /api/auth/keys", s.LoadAndRefresh(s.Require(http.HandlerFunc(s.handleListKeys))))
+	mux.Handle("POST /api/auth/keys", s.LoadAndRefresh(s.Require(http.HandlerFunc(s.handleCreateKey))))
+	mux.Handle("DELETE /api/auth/keys/{id}", s.LoadAndRefresh(s.Require(http.HandlerFunc(s.handleDeleteKey))))
+	mux.Handle("GET /api/auth/oidc/start", s.LoadAndSave(http.HandlerFunc(s.handleOIDCStart)))
+	mux.Handle("GET /api/auth/oidc/callback", s.LoadAndSave(http.HandlerFunc(s.handleOIDCCallback)))
 	return mux
 }
 

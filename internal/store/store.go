@@ -1077,6 +1077,9 @@ type AuthStore interface {
 	SetLegacyAPIKey(ctx context.Context, hash string, at time.Time) error
 
 	CommitAuthSession(ctx context.Context, tokenHash string, data []byte, expiry time.Time) error
+	// RefreshAuthSession extends a live session only. It never inserts, changes
+	// the payload, or shortens an expiry set by another request.
+	RefreshAuthSession(ctx context.Context, tokenHash string, now, expiry time.Time) error
 	FindAuthSession(ctx context.Context, tokenHash string, now time.Time) ([]byte, bool, error)
 	DeleteAuthSession(ctx context.Context, tokenHash string) error
 	DeleteExpiredAuthSessions(ctx context.Context, now time.Time) (int, error)

@@ -820,12 +820,15 @@ fresh installation has three supported enrollment paths:
    users. The provider therefore owns enrollment policy for this single-tenant
    deployment.
 
-Browser sessions live in SurrealDB and survive process restarts. The cookie is
+Browser sessions persist in SurrealDB or PostgreSQL across restarts. The cookie is
 `HttpOnly`, `SameSite=Lax`, `Secure` by default, and stores only a random
 token whose SHA-256 hash is persisted. Unsafe cookie-authenticated requests
-also require the per-session `X-CSRF-Token`; the UI supplies it. Auth, API, MCP
-and metrics requests load and renew sessions. Public UI pages and assets do
-not access session persistence or extend the fixed 30-minute idle timeout.
+also require the per-session `X-CSRF-Token`, which the UI supplies.
+Auth, API, MCP, documentation and metrics requests renew active sessions.
+Concurrent folder reads extend the 30-minute idle timeout without changing
+the session contents or extending the absolute lifetime. Public UI pages
+and assets leave sessions untouched.
+
 Login/setup
 attempts reserve a per-client slot before password work (8 credential failures
 per 5 minutes), and Argon2id work is globally capped at four concurrent hashes;

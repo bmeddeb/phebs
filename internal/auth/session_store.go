@@ -7,11 +7,12 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
-// sessionStore adapts Surreal persistence to scs.CtxStore. SCS hashes each
+// sessionStore adapts session persistence to scs.CtxStore. SCS hashes each
 // random cookie token before calling this adapter, so no replayable session
 // credential is stored in the database.
 type sessionStore struct {
-	store store.AuthStore
+	store       store.AuthStore
+	refreshOnly bool
 }
 
 func (s sessionStore) Delete(token string) error {
@@ -41,5 +42,8 @@ func (s sessionStore) FindCtx(ctx context.Context, token string) ([]byte, bool, 
 }
 
 func (s sessionStore) CommitCtx(ctx context.Context, token string, data []byte, expiry time.Time) error {
+	if s.refreshOnly {
+		return s.store.RefreshAuthSession(ctx, token, time.Now().UTC(), expiry)
+	}
 	return s.store.CommitAuthSession(ctx, token, data, expiry)
 }

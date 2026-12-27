@@ -60,7 +60,7 @@ func TestCreateKeyAcceptsExpiresAtAndEnforcesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedUser(t, st, "admin", true)
-	server := httptest.NewServer(service.LoadAndSave(service.Handler()))
+	server := httptest.NewServer(service.Handler())
 	defer server.Close()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
@@ -130,7 +130,7 @@ func TestCreateKeyRejectsBadExpiresAt(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedUser(t, st, "admin", true)
-	server := httptest.NewServer(service.LoadAndSave(service.Handler()))
+	server := httptest.NewServer(service.Handler())
 	defer server.Close()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
@@ -204,7 +204,7 @@ func TestRevokeLegacyKeyViaAPI(t *testing.T) {
 
 	seedUser(t, st, "admin", true)
 	seedUser(t, st, "peon", false)
-	server := httptest.NewServer(service.LoadAndSave(service.Handler()))
+	server := httptest.NewServer(service.Handler())
 	defer server.Close()
 	adminJar, _ := cookiejar.New(nil)
 	peonJar, _ := cookiejar.New(nil)

@@ -35,7 +35,7 @@ func TestAuditEventsOnAuthSurface(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(service.LoadAndSave(service.Handler()))
+	server := httptest.NewServer(service.Handler())
 	defer server.Close()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}

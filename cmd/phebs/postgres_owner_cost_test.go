@@ -102,7 +102,8 @@ func measureOwnerWork(t *testing.T, db *postgres.Store, alice permissionClient, 
 					return errors.New("unexpected grants")
 				}
 				if mode == "session-renew" {
-					return db.CommitAuthSession(ctx, tokens[i], data, time.Now().Add(time.Hour))
+					now := time.Now()
+					return db.RefreshAuthSession(ctx, tokens[i], now, now.Add(time.Hour))
 				}
 				return nil
 			})

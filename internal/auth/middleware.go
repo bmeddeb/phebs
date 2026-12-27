@@ -18,10 +18,38 @@ var (
 	ErrInvalidCSRF     = errors.New("invalid CSRF token")
 )
 
-// LoadAndSave wraps auth, API, MCP and metrics handlers; public UI assets must
-// not renew sessions or depend on session-store availability.
+// LoadAndSave wraps handlers that can change session data, including login and OIDC.
 func (s *Service) LoadAndSave(next http.Handler) http.Handler {
 	return s.sessions.LoadAndSave(next)
+}
+
+// LoadAndRefresh is for handlers that only read session data. Renew before
+// dispatch so a failed refresh cannot append an application body to a 500.
+// SCS still owns the token hash, idle timeout, absolute deadline and cookie.
+func (s *Service) LoadAndRefresh(next http.Handler) http.Handler {
+	sessions := *s.sessions
+	sessions.Store = sessionStore{store: s.store, refreshOnly: true}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Cookie")
+		var token string
+		if cookie, err := r.Cookie(sessions.Cookie.Name); err == nil {
+			token = cookie.Value
+		}
+		ctx, err := sessions.Load(r.Context(), token)
+		if err != nil {
+			sessions.ErrorFunc(w, r, err)
+			return
+		}
+		if sessions.Token(ctx) != "" {
+			token, expiry, err := sessions.Commit(ctx)
+			if err != nil {
+				sessions.ErrorFunc(w, r, err)
+				return
+			}
+			sessions.WriteSessionCookie(ctx, w, token, expiry)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // Authenticate accepts either one Bearer API key or the SCS browser session.

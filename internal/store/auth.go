@@ -433,6 +433,30 @@ func (s *Surreal) CommitAuthSession(ctx context.Context, tokenHash string, data 
 	return err
 }
 
+func (s *Surreal) RefreshAuthSession(ctx context.Context, tokenHash string, now, expiry time.Time) error {
+	// Parallel reads can renew the same cookie. Retry only a rejected write
+	// to this row. A newer refresh, logout or token rotation makes it a no-op.
+	const attempts = 8
+	const writeConflict = "Transaction conflict: Transaction write conflict"
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, err := storeQuery[any](ctx, s.accounting, s.db,
+			"UPDATE $rid SET expiry = $expiry WHERE expiry > $now AND expiry < $expiry RETURN NONE",
+			map[string]any{"rid": authSessionID(tokenHash), "now": now, "expiry": expiry}, storeWrite(1))
+		var conflict *surrealdb.QueryError
+		if err == nil || attempt == attempts || !errors.As(err, &conflict) || !strings.HasPrefix(conflict.Message, writeConflict) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt) * time.Millisecond):
+		}
+	}
+}
+
 func (s *Surreal) FindAuthSession(ctx context.Context, tokenHash string, now time.Time) ([]byte, bool, error) {
 	results, err := storeQuery[[]authSessionRec](ctx, s.accounting, s.db,
 		"SELECT data, expiry FROM $rid WHERE expiry > $now",

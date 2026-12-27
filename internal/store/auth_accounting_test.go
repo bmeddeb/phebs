@@ -68,6 +68,9 @@ func TestAuthAccountingFixedRecipes(t *testing.T) {
 		{"commit_session", func(ctx context.Context, s *Surreal) error {
 			return s.CommitAuthSession(ctx, "session", []byte("data"), now)
 		}, []any{nil}, authSessionID("session"), true, nil},
+		{"refresh_session", func(ctx context.Context, s *Surreal) error {
+			return s.RefreshAuthSession(ctx, "session", now, now.Add(time.Minute))
+		}, []any{nil}, authSessionID("session"), true, nil},
 		{"find_session", func(ctx context.Context, s *Surreal) error {
 			_, _, err := s.FindAuthSession(ctx, "session", now)
 			return err
@@ -234,7 +237,8 @@ func TestAuthAccountingSourceCoverage(t *testing.T) {
 		"MarkUserLogin":         {"storeWrite"}, "CreateAPIKey": {"storeWrite"},
 		"GetAPIKey": {"storeRead"}, "ListAPIKeys": {"storeRead"}, "RevokeAPIKey": {"storeWrite"},
 		"TouchAPIKey": {"storeWrite"}, "SetLegacyAPIKey": {"storeWrite", "storeWrite"},
-		"CommitAuthSession": {"storeWrite"}, "FindAuthSession": {"storeRead"}, "DeleteAuthSession": {"storeWrite"},
+		"CommitAuthSession": {"storeWrite"}, "RefreshAuthSession": {"storeWrite"},
+		"FindAuthSession": {"storeRead"}, "DeleteAuthSession": {"storeWrite"},
 		"DeleteExpiredAuthSessions": {"storeRead", "storeUnsupported"},
 	}
 	field := func(expr ast.Expr, name string) bool {
@@ -256,7 +260,7 @@ func TestAuthAccountingSourceCoverage(t *testing.T) {
 	}
 	ast.Inspect(file, func(node ast.Node) bool {
 		if selector, ok := node.(*ast.SelectorExpr); ok {
-			if receiver, ok := selector.X.(*ast.Ident); ok && receiver.Name == sdkName && selector.Sel.Name != "QueryResult" {
+			if receiver, ok := selector.X.(*ast.Ident); ok && receiver.Name == sdkName && selector.Sel.Name != "QueryResult" && selector.Sel.Name != "QueryError" {
 				t.Error("auth contains an unannotated SDK submission escape")
 			}
 		}
@@ -319,7 +323,7 @@ func TestAuthAccountingSourceCoverage(t *testing.T) {
 		}
 		delete(want, function.Name.Name)
 	}
-	if count != 21 || len(want) != 0 {
+	if count != 22 || len(want) != 0 {
 		t.Fatalf("auth annotation coverage=%d, missing=%v", count, want)
 	}
 	ast.Inspect(file, func(node ast.Node) bool {
@@ -357,6 +361,41 @@ func TestAuthAccountingFailedAttemptRetainsPrefix(t *testing.T) {
 				if err := s.TouchAPIKey(ctx, "later", time.Now()); err == nil || native.calls != 1 {
 					t.Fatal("uncertain auth attempt allowed later work")
 				}
+			}
+		})
+	}
+}
+
+func TestSessionRefreshRetriesOnlyWriteConflicts(t *testing.T) {
+	const conflict = "Transaction conflict: Transaction write conflict. This transaction can be retried"
+	for _, tc := range []struct {
+		name, message   string
+		failures, calls int
+		cancel          bool
+	}{
+		{"retry", conflict, 2, 3, false},
+		{"bounded", conflict, 10, 8, false},
+		{"other", "unexpected conflict", 1, 1, false},
+		{"canceled", conflict, 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			db, native := storeAccountingDB(t, ctx, nil)
+			s := &Surreal{db: db}
+			native.call = func(context.Context, *connection.RPCRequest) (any, error) {
+				if tc.cancel {
+					cancel()
+				}
+				if native.calls <= tc.failures {
+					return []surrealdb.QueryResult[any]{{Status: "ERR", Result: tc.message}}, nil
+				}
+				return []surrealdb.QueryResult[any]{{Status: "OK"}}, nil
+			}
+			now := time.Now().UTC()
+			err := s.RefreshAuthSession(ctx, "session", now, now.Add(time.Minute))
+			if native.calls != tc.calls || (err != nil) != (tc.failures >= tc.calls) || tc.cancel && !errors.Is(err, context.Canceled) {
+				t.Fatalf("refresh calls=%d, err=%v", native.calls, err)
 			}
 		})
 	}

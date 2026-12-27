@@ -364,6 +364,11 @@ func (s *Store) CommitAuthSession(ctx context.Context, tokenHash string, data []
  ON CONFLICT(token_hash) DO UPDATE SET data=excluded.data,expiry=excluded.expiry`, tokenHash, data, instant(&expiry))
 }
 
+func (s *Store) RefreshAuthSession(ctx context.Context, tokenHash string, now, expiry time.Time) error {
+	return s.authExec(ctx, false, `UPDATE phebs.auth_session SET expiry=$3
+ WHERE token_hash=$1 AND expiry>$2 AND expiry<$3`, tokenHash, instant(&now), instant(&expiry))
+}
+
 func (s *Store) FindAuthSession(ctx context.Context, tokenHash string, now time.Time) ([]byte, bool, error) {
 	var data []byte
 	err := s.authRead(ctx, func(ctx context.Context) error {

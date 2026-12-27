@@ -270,11 +270,31 @@ func checkAuthAPIKeysAndSessions(t *testing.T, s store.AuthStore) {
 	if err != nil || !found || !bytes.Equal(got, payload) {
 		t.Fatalf("FindAuthSession size=%d found=%t err=%v", len(got), found, err)
 	}
+	// Overlapping requests can finish in reverse order. A renewal cannot
+	// shorten a newer expiry or replace login data with an older snapshot.
+	for _, ttl := range []time.Duration{90 * time.Minute, 75 * time.Minute} {
+		if err := s.RefreshAuthSession(ctx, "token-digest", now, now.Add(ttl)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, found, err := s.FindAuthSession(ctx, "token-digest", now.Add(85*time.Minute)); err != nil || !found || !bytes.Equal(got, payload) {
+		t.Fatalf("refreshed session size=%d found=%t err=%v", len(got), found, err)
+	}
+	// Neither an expired row nor a row removed by logout may be restored.
+	if err := s.RefreshAuthSession(ctx, "token-digest", now.Add(90*time.Minute), now.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if _, found, err := s.FindAuthSession(ctx, "token-digest", now.Add(2*time.Hour)); err != nil || found {
 		t.Fatalf("expired FindAuthSession found=%v err=%v", found, err)
 	}
 	if n, err := s.DeleteExpiredAuthSessions(ctx, now.Add(2*time.Hour)); err != nil || n != 1 {
 		t.Fatalf("DeleteExpiredAuthSessions = %d, %v; want 1", n, err)
+	}
+	if err := s.RefreshAuthSession(ctx, "token-digest", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.FindAuthSession(ctx, "token-digest", now); err != nil || found {
+		t.Fatalf("renewal after deletion found=%v err=%v", found, err)
 	}
 }
 

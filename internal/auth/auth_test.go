@@ -169,7 +169,7 @@ func TestMalformedLoginDoesNotConsumeAttemptQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := service.LoadAndSave(service.Handler())
+	handler := service.Handler()
 	login := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
 		req.RemoteAddr = "192.0.2.1:1234"
@@ -303,6 +303,16 @@ func (m *memoryAuthStore) CommitAuthSession(_ context.Context, token string, dat
 	return nil
 }
 
+func (m *memoryAuthStore) RefreshAuthSession(_ context.Context, token string, now, expiry time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if session, ok := m.sessions[token]; ok && session.expiry.After(now) && expiry.After(session.expiry) {
+		session.expiry = expiry
+		m.sessions[token] = session
+	}
+	return nil
+}
+
 func (m *memoryAuthStore) FindAuthSession(_ context.Context, token string, now time.Time) ([]byte, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -353,7 +363,7 @@ func checkSetupLoginSessionAPIKeyAndCSRF(t *testing.T, st store.AuthStore, reope
 	if service.SetupToken() == "" {
 		t.Fatal("fresh install has no setup token")
 	}
-	server := httptest.NewServer(service.LoadAndSave(service.Handler()))
+	server := httptest.NewServer(service.Handler())
 	defer server.Close()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
@@ -582,7 +592,7 @@ func checkSetupLoginSessionAPIKeyAndCSRF(t *testing.T, st store.AuthStore, reope
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondServer := httptest.NewServer(second.LoadAndSave(second.Handler()))
+	secondServer := httptest.NewServer(second.Handler())
 	defer secondServer.Close()
 	for _, cookie := range jar.Cookies(mustURL(t, server.URL)) {
 		jar.SetCookies(mustURL(t, secondServer.URL), []*http.Cookie{cookie})
@@ -780,7 +790,7 @@ func checkOIDCLoginBridgesToSession(t *testing.T, st store.AuthStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(service.LoadAndSave(service.Handler()))
+	server := httptest.NewServer(service.Handler())
 	defer server.Close()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
