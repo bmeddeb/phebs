@@ -27,9 +27,10 @@ type Source struct {
 }
 
 type BuildRequest struct {
-	Grant    Grant
-	Source   Source
-	Previous *Publication
+	Grant     Grant
+	Source    Source
+	Previous  *Publication
+	Partition *monoInput `json:",omitempty"`
 }
 
 type Publication struct {
@@ -40,6 +41,7 @@ type Publication struct {
 	Digest                       string
 	Bytes                        int64
 	CopiedBytes                  int64
+	Partition                    *monoReceipt `json:",omitempty"`
 }
 
 type Query struct {
@@ -47,6 +49,7 @@ type Query struct {
 	Scope      search.ScopeSelector
 	Expression string
 	Options    search.Options
+	Paths      []string `json:",omitempty"`
 }
 
 // A batch acknowledges one target, even if the expression had no matches.

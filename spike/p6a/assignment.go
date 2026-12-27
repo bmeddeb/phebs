@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -260,7 +261,7 @@ func (a *assignment) matches(p Publication) bool {
 	}
 	v := a.published
 	return p.flags(v.IsFork, v.IsArchived, v.IsPublic) && v.Grant == p.Grant && v.Head == p.Head && v.Bytes == p.Bytes && v.CopiedBytes == p.CopiedBytes &&
-		v.Digest == p.Digest && slices.Equal(v.Revisions, p.Revisions)
+		v.Digest == p.Digest && slices.Equal(v.Revisions, p.Revisions) && reflect.DeepEqual(v.Partition, p.Partition)
 }
 
 // Publish accepts a verified worker result. A duplicate completion is a
@@ -277,6 +278,9 @@ func (r *Registry) Publish(p Publication) (*Grant, error) {
 	}
 	old := a.published.Grant
 	p.Revisions = slices.Clone(p.Revisions)
+	if p.Partition != nil {
+		p.Partition = p.Partition.clone()
+	}
 	a.published = p
 	a.grant.Lease = ""
 	if old.Lease == "" {
@@ -294,6 +298,9 @@ func (r *Registry) Current(repo string) (Publication, bool) {
 	}
 	p := a.published
 	p.Revisions = slices.Clone(p.Revisions)
+	if p.Partition != nil {
+		p.Partition = p.Partition.clone()
+	}
 	return p, true
 }
 

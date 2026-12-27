@@ -23,8 +23,9 @@ import (
 // Exercise both layouts through the same HTTP and MCP handlers. The harness
 // supplies an already authenticated view, as it does for the load probe.
 type parityClient struct {
-	web   *httptest.Server
-	agent *sdk.ClientSession
+	web        *httptest.Server
+	agent      *sdk.ClientSession
+	serviceKey string
 }
 
 func newParityClient(t *testing.T, ui, agent search.ScopedSearcher) parityClient {
@@ -54,7 +55,7 @@ func (p parityClient) query(t *testing.T, q parityCase, transport string) search
 	values := url.Values{"q": {q.expr}, "max_matches": {strconv.Itoa(q.limit)}}
 	args := map[string]any{"query": q.expr, "max_matches": q.limit}
 	if q.service != "" {
-		for k, v := range map[string]string{"scope": search.ScopeService, "repository": q.service, "service_key": "orders"} {
+		for k, v := range map[string]string{"scope": search.ScopeService, "repository": q.service, "service_key": cmp.Or(p.serviceKey, "orders")} {
 			values.Set(k, v)
 			args[k] = v
 		}
@@ -152,7 +153,7 @@ func (q parityCase) check(t *testing.T, f *corpus, result *search.Result, restri
 			t.Fatalf("updated query returned unrelated path %q", file.Path)
 		}
 		if expected[file.Repo] == "" || file.Ref != expected[file.Repo] || seen[key] || len(file.Chunks) != 1 ||
-			!strings.Contains(file.Chunks[0].Content, strings.Fields(q.expr)[0]) {
+			!strings.Contains(file.Chunks[0].Content, strings.TrimPrefix(strings.Fields(q.expr)[0], "sym:")) {
 			t.Fatalf("invalid or duplicate citation: %+v", file)
 		}
 		seen[key] = true
@@ -179,10 +180,15 @@ func (q parityCase) check(t *testing.T, f *corpus, result *search.Result, restri
 // stream (including each chunk and citation) to match the ranked response.
 func (p parityClient) compareTransports(t *testing.T, f *corpus, q parityCase, restricted bool) search.Result {
 	t.Helper()
+	return p.compareResponses(t, q, func(r *search.Result) { q.check(t, f, r, restricted) })
+}
+
+func (p parityClient) compareResponses(t *testing.T, q parityCase, check func(*search.Result)) search.Result {
+	t.Helper()
 	query := func(transport string) search.Result {
 		t.Helper()
 		r := p.query(t, q, transport)
-		q.check(t, f, &r, restricted)
+		check(&r)
 		return r
 	}
 	httpResult := query("HTTP")

@@ -61,8 +61,9 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   [many repositories](https://kite.meddeb.me/phebs/browse/PHEBS-124/) and
   [one partitioned monorepo](https://kite.meddeb.me/phebs/browse/PHEBS-125/).
   The [P6A comparison](./BACKLOG.md#p6a-comparison-on-dave--2026-12-27)
-  retained standalone for the tested workload. P6B remains in the
-  backlog. Deployment remains unscheduled.
+  retained standalone. The [P6B comparison](./BACKLOG.md#p6b-comparison-on-dave--2026-12-27)
+  retained direct indexing for the tested workload. Deployment remains
+  unscheduled.
 
 ## Historical planning notes
 
@@ -6413,13 +6414,13 @@ workload, resources and acceptance limits before each comparison.
   time to the first current hit from query availability. Compare local
   improvements with the cost of moving inputs and querying several workers.
 
-P6A supplies an experimental worker protocol and a direct comparison.
-P6B can test partition coverage and ranking locally in parallel, then use
-that protocol for its distributed test. Decide independently whether to
-keep the direct layout, revise a proposal or adopt it for the measured
-workload. A mixed deployment must also pass a cross-repository query
-while the monorepo changes. Fleet packaging follows an operator need.
-Remote database placement and multiple writers remain separate decisions.
+Both comparisons used the same experimental worker protocol. P6B
+reduced shard storage per owner, but a one-file update rebuilt every
+bucket. The direct delta was faster and rebuilt fewer bytes. Revisit
+partitioning when a representative workload exceeds one worker's budget.
+Evaluate verified reuse, rank compatibility across several direct shards
+and transfer costs on separate hosts before deployment. Remote database
+placement and multiple writers remain separate decisions.
 
 Standalone remains the supported development and small-deployment profile.
 

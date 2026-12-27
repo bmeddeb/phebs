@@ -24488,3 +24488,70 @@ dominates. Adding owners leaves a single repository's build on one machine.
   multi-host networking, coordinator failover and deployment remain
   outside this comparison. Standalone queries do not allocate a score
   list or contact peers.
+
+### PHEBS-125 partitioned repository comparison
+
+- **2026-12-27 — Keep direct indexing for the measured workload.**
+  [P6B](https://kite.meddeb.me/phebs/browse/PHEBS-125/) lowers peak shard
+  storage per owner at the cost of more aggregate work on a small edit.
+  The [comparison on Dave](./docs/BACKLOG.md#p6b-comparison-on-dave--2026-12-27)
+  uses the A → B → A pattern from the [freshness study](#phebs-116-large-repository-freshness)
+  at a much smaller scale. Run `make dev PHEBS_P6B=1` with Git and
+  SurrealDB. Put `universal-ctags` on PATH or set `PHEBS_P6B_CTAGS` to
+  its directory to exercise positive symbol results. The command starts
+  temporary processes and exits. Production stays standalone.
+- **Source and placement.** A [source owner](./spike/p6a/mono_source.go)
+  locks one complete Git mirror and verifies the requested commits. Walk
+  the existing source census once and assign every version of a canonical
+  path to the same bucket. Hash the versioned policy, a zero byte and
+  the path with SHA-256. Interpret the first eight bytes as an unsigned
+  big-endian integer modulo the bucket count. Reconstruct every census
+  member in canonical order and compare its digest. Preserve skipped
+  inputs, apply ignore rules per revision and verify the Git object IDs
+  of transferred blobs. Reassignment moves buckets independently of
+  service membership. Workers receive no mirror of the monorepo.
+- **Build.** The shared [P6 worker RPC](./spike/p6a/rpc.go) advances to
+  v2 with optional partition inputs, receipts and path predicates. The
+  experiment deploys both ends together. One child per worker builds
+  one Zoekt shard at a time. The worker checks the source, content and
+  metadata, maps the verified file and checks its identity on each read.
+  Bound this comparison to 2–16 buckets, 4,096 physical records in total,
+  500 per bucket, 512 KiB of included blob data per bucket, 1 MiB per
+  request and 64 MiB per shard. A complete plan and its source records
+  must fit in coordinator memory. Even a repeated build revalidates the
+  inventory and rebuilds each bucket. Equal content alone cannot certify
+  new revision metadata.
+- **Publication and restore.** A [separate manifest](./spike/p6a/mono_manifest.go)
+  binds the source and catalog digests, policy, exact refs, logical rank
+  history and ordered physical receipts. Probe all readers, including
+  empty buckets. Check every lease under one lock and replace the pointer
+  by a single rename. Old readers retain their own commit during an
+  ordinary HEAD edit. A changed selector or ownership epoch invalidates
+  the affected snapshot. Retire the old attempts after the last pin.
+  One serialized update can wait for a slow sink to return. Searches
+  do not hold the update lock. Restart requires a trusted checkpoint
+  digest and recovery of the exact Git input. Verify the saved control
+  against a fresh census and rebuild under new epochs before serving.
+  No checkpoint alone can authorize a read.
+- **Queries.** Reuse P6A admission, authenticated RPCs, the original
+  deadline and final visibility check. Resolve current service placement
+  before ranking with the existing catalog compiler and a separate
+  partition authority. Direct service cursors continue to reject this
+  topology. Require an acknowledgement for every requested bucket, even
+  after the SSE cap. An incomplete stream must be discarded. A worker
+  can return all 500 candidates per bucket under the existing response
+  and query byte limits. Merge only the requested global top K. No Git
+  read, build or shard hashing occurs on a query.
+- **Ranking limits.** The [rank model](./spike/p6a/mono_rank.go) uses the
+  pinned Zoekt scorer. A symbol query at admission supplies counts.
+  Recover the direct document position from the inventory, symbol counts
+  and previous delta history. Replace the bucket-local score contribution
+  before applying the global limit. This assumes one logical shard per
+  direct build in the bounded fixture. Reject ambiguous ordering of
+  different versions of a path and queries requiring `type:repo` expansion.
+  A larger direct layout or a changed scorer needs new parity evidence.
+- **Scope.** Two workers run over loopback with fixture identities.
+  Multi-host operation, coordinator high availability, rollout, focused
+  indexes, extraction and production catalog publication are outside
+  this comparison. The direct manifest, database schema, public endpoints
+  and normal development command remain unchanged.

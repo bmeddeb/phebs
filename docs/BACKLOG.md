@@ -278,8 +278,8 @@ for tie ordering across a cold rebuild.
 ### P6B · One large monorepo
 
 [PHEBS-125](https://kite.meddeb.me/phebs/browse/PHEBS-125/) partitions
-one repository. Steps 1 and 2 can start alongside P6A. Step 3 uses its
-assignment protocol.
+one repository. The [comparison](#p6b-comparison-on-dave--2026-12-27)
+uses the P6A assignment protocol.
 
 1. **Baseline.** Use the [freshness measurements](#large-repository-freshness)
    to select a bounded fixture. Profile cold builds, delta updates,
@@ -298,6 +298,86 @@ assignment protocol.
    during updates. Compare with the direct server, test overlapping service
    scopes within the monorepo and roll back to a verified direct index.
    Test partitioned restore when a direct build exceeds the host budget.
+
+#### P6B comparison on Dave · 2026-12-27
+
+**Decision.** Retain the direct index for this workload. The
+[prototype](../PLAN.md#phebs-125-partitioned-repository-comparison)
+reduced shard storage per owner. The direct delta reached the new
+commit sooner and rewrote far fewer bytes. The main partitioned cost
+was rebuilding four shards for one changed path. Three unchanged input
+sets still needed fresh revision metadata.
+
+The [fixture](../spike/p6a/mono_fixture_test.go) scales down the
+[freshness sequence](#large-repository-freshness) to 256 paths, a
+stable tag, two overlapping services, unowned files, ignored and
+oversized inputs, symbols and a skewed file. A second whole repository
+contributes three files. Two clients searched both repositories every
+40 ms plus request time until each saw the new commit. A later change
+renamed a file across buckets and deleted another. The final build
+returned to A. The direct and partitioned source digests matched at
+each step. Run `make dev PHEBS_P6B=1` to repeat the comparison.
+
+Dave had 12 CPUs and 14.89 GiB RAM. Two isolated workers used loopback,
+Universal Ctags 6.2.1 and four buckets with 65, 65, 67 and 59 cold
+records. The [ticket](https://kite.meddeb.me/phebs/browse/PHEBS-125/)
+records the objectives set before the comparison.
+
+| Signal | Local objective | Direct | Partitioned |
+| --- | ---: | ---: | ---: |
+| Cold build including mirror | Observe | 169 ms | 249 ms |
+| Failed searches during update | 0 | 0 / 8 | 0 / 12 |
+| Valid previous HEAD results | Observe | 6 | 10 |
+| Completed searches per second | ≥ 2 | 61.5 | 53.4 |
+| Search p95 | < 1 s | 2.6 ms | 6.3 ms |
+| Build queue p95 | < 10 s | < 1 ms | 79 ms |
+| Both clients current from build start | < 20 s | 128 ms | 221 ms |
+| First correct hit after worker loss | < 20 s | N/A | 334 ms |
+| Rebuilt shard bytes on edit | Observe | 2,330 | 962,649 |
+
+All measured objectives passed. The cold direct build spent 121 ms in
+indexing and publication. Independent post-build verification took
+0.20 ms and the first reader probe took 9.3 ms. On the edit those
+first two steps took 96.6 and 0.21 ms. The partitioned edit spent
+21 ms on the mirror and census, 13 ms preparing verified inputs and
+6 ms on final validation and publication. Across workers, child builds
+took 306 ms, file verification 3.4 ms and reader admission 1.3 ms.
+The remaining 18.6 ms of summed build calls includes transfer, encoding
+and local processing. Parallel times overlap.
+
+| Node | Edit disk bytes | Rebuilt bytes | Edit RPC payload bytes | CPU seconds | Peak bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct | 1,113,850 | 2,330 | 0 | 0.179 | 78,671,872 |
+| Coordinator and source | 252,771 | 0 | 554,172 | 0.077 | 83,599,360 |
+| Alpha | 579,375 | 543,279 | 316,436 | 1.559 | 92,659,712 |
+| Beta | 419,378 | 419,370 | 237,736 | 1.365 | 90,550,272 |
+| Both workers | 998,753 | 962,649 | 554,172 | 2.924 | 183,209,984 |
+
+Partitioned disk totaled 1,251,524 bytes. During a pinned handoff the
+two worker directories reached 1,961,168 bytes combined. Disk counts
+logical bytes of Git, control and index files once per inode. Database
+storage is excluded. RPC bytes count requests and replies once, excluding
+framing, TLS and Git. Direct and coordinator CPU cover the edit in the
+shared driver. Worker CPU covers their full comparison lifetimes and
+includes reaped children. Peaks are process high-water marks, including
+reaped children. Summed peaks need not coincide. The driver excludes live
+database children. Individual peaks and directory sizes stayed within
+the 1 GiB and 256 MiB fixture budgets.
+
+The [transport comparison](../spike/p6a/mono_parity_test.go) passed 72
+HTTP, SSE and MCP calls, including top-three ties and both service scopes.
+[Fault tests](../spike/p6a/mono_fence_test.go) covered lost and duplicate
+responses, revocation and cancellation after emission.
+[Recovery](../spike/p6a/mono_recovery_test.go) held a slow bucket, drained
+a pinned generation, rejected corrupt controls and stale replies, killed
+a worker and rebuilt on the survivor. It repeated with PostgreSQL.
+A separate restart used new worker directories, a fresh mirror and a
+600 KiB per-owner shard admission limit. The 782,328-byte cold direct
+index exceeded that synthetic limit. Alpha and beta fit at 543,031 and
+419,370 bytes. Restore took 242 ms, 482,624 RPC bytes and 1,250,456
+logical disk bytes. A one-byte budget failed closed. A capable host
+also reopened the verified direct index with both workers stopped.
+These single-host observations establish no production capacity.
 
 ### Acceptance for each track
 

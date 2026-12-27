@@ -100,7 +100,10 @@ type Compiled struct {
 // active placement set once. Current and active catalog generations are each
 // decoded at most once; equal generations share the verified decode.
 func Prepare(scope Scope) (PreparedScope, error) {
-	resolved, err := validateScope(scope)
+	if err := repositoryindex.ValidateSearchManifest(scope.Search); err != nil {
+		return PreparedScope{}, invalidWrap("repository search generation", err)
+	}
+	resolved, err := validateScope(scope, repositoryindex.DirectTopologyPolicy)
 	if err != nil {
 		return PreparedScope{}, err
 	}
@@ -208,7 +211,7 @@ type indexedRevision struct {
 	Commit   string
 }
 
-func validateScope(scope Scope) (resolvedScope, error) {
+func validateScope(scope Scope, topology string) (resolvedScope, error) {
 	current, err := servicecatalog.VerifyPublication(scope.CurrentCatalog, true)
 	if err != nil {
 		return resolvedScope{}, invalidWrap("current catalog", err)
@@ -232,9 +235,6 @@ func validateScope(scope Scope) (resolvedScope, error) {
 	}
 	if err := servicecatalog.ValidateServiceState(scope.State, true); err != nil {
 		return resolvedScope{}, invalidWrap("service state", err)
-	}
-	if err := repositoryindex.ValidateSearchManifest(scope.Search); err != nil {
-		return resolvedScope{}, invalidWrap("repository search generation", err)
 	}
 
 	repository := scope.CurrentCatalog.Repository
@@ -279,9 +279,9 @@ func validateScope(scope Scope) (resolvedScope, error) {
 		return resolvedScope{}, err
 	}
 
-	if scope.Search.TopologyPolicy != repositoryindex.DirectTopologyPolicy ||
+	if scope.Search.TopologyPolicy != topology ||
 		scope.Search.SourceGenerationDigest == "" {
-		return resolvedScope{}, invalidf("search generation is not direct source authority")
+		return resolvedScope{}, invalidf("search generation topology or source mismatch")
 	}
 	if len(scope.Search.Revisions) == 0 ||
 		scope.Search.Revisions[0].Commit != activePublication.SourceCommit {

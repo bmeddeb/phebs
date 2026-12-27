@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -48,6 +49,7 @@ type indexAttempt struct {
 	active      sync.WaitGroup
 	dir         string
 	reader      *search.Searcher
+	mono        *monoReader
 	publication Publication
 }
 
@@ -129,14 +131,14 @@ func (w *Worker) Ping(ctx context.Context) error {
 }
 
 func (w *Worker) permits(g Grant) bool {
-	return g.Owner == w.id && validID(g.Lease, 64) && validID(g.Incarnation, 128) && g.Epoch > 0 && w.origins[g.Repo] != ""
+	return g.Owner == w.id && validID(g.Lease, 64) && validID(g.Incarnation, 128) && g.Epoch > 0 && (w.origins[g.Repo] != "" || isMonoKey(g.Repo))
 }
 
 // The experiment has one builder per worker, including during recovery.
 // Contention for this slot never blocks the reader of an earlier grant.
 func (w *Worker) Build(ctx context.Context, r BuildRequest) (Publication, error) {
 	g, s := r.Grant, r.Source
-	if !w.permits(g) || g.Repo != s.Repo || s.Head == "" || len(s.Refs) != len(s.Commits) {
+	if !w.permits(g) || !validBuildTarget(r) || s.Head == "" || len(s.Refs) != len(s.Commits) {
 		return Publication{}, errIndexGrant
 	}
 	if len(s.Refs) > 0 {
@@ -167,7 +169,7 @@ func (w *Worker) Build(ctx context.Context, r BuildRequest) (Publication, error)
 	}
 	if a, seen := w.attempts[g]; seen {
 		w.mu.Unlock()
-		if a == nil || a.identity != identity {
+		if a == nil || a.identity != identity || (a.mono != nil && !a.mono.current()) {
 			return Publication{}, errIndexGrant
 		}
 		return a.receipt(), nil
@@ -253,20 +255,24 @@ func (w *Worker) Build(ctx context.Context, r BuildRequest) (Publication, error)
 func (a *indexAttempt) receipt() Publication {
 	p := a.publication
 	p.Revisions = slices.Clone(p.Revisions)
+	p.Partition = p.Partition.clone()
 	return p
 }
 
 func (w *Worker) buildIndex(ctx context.Context, a, prior *indexAttempt, r BuildRequest) (Publication, error) {
 	s := r.Source
-	if err := indexer.VerifyBinaryPin(w.binary); err != nil {
-		return Publication{}, err
-	}
 	dir, err := os.MkdirTemp(w.root, "index-")
 	if err != nil {
 		return Publication{}, err
 	}
 	a.dir = dir
 	if err := os.WriteFile(filepath.Join(dir, ".p6a-owner"), []byte(w.id), 0600); err != nil {
+		return Publication{}, err
+	}
+	if r.Partition != nil {
+		return a.buildMono(ctx, r.Grant, *r.Partition)
+	}
+	if err := indexer.VerifyBinaryPin(w.binary); err != nil {
 		return Publication{}, err
 	}
 	mirror, err := reposync.SafeRepoDir(dir, s.Repo)
@@ -370,7 +376,7 @@ func (a *indexAttempt) matches(p Publication) bool {
 	v := a.publication
 	return v.Grant == p.Grant && v.Head == p.Head && v.Bytes == p.Bytes && v.CopiedBytes == p.CopiedBytes &&
 		p.flags(v.IsFork, v.IsArchived, v.IsPublic) &&
-		v.Digest == p.Digest && slices.Equal(v.Revisions, p.Revisions)
+		v.Digest == p.Digest && slices.Equal(v.Revisions, p.Revisions) && reflect.DeepEqual(v.Partition, p.Partition)
 }
 
 func (w *Worker) readTarget(ctx context.Context, p Publication, q Query) (Batch, error) {
@@ -383,6 +389,19 @@ func (w *Worker) readTarget(ctx context.Context, p Publication, q Query) (Batch,
 	a.active.Add(1)
 	w.mu.Unlock()
 	defer a.active.Done()
+	if a.mono != nil {
+		batch, err := a.mono.search(ctx, q, p)
+		if err != nil {
+			return Batch{}, err
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.attempts[p.Grant] != a || w.epoch[p.Grant.Repo] != p.Grant.Epoch {
+			return Batch{}, errIndexGrant
+		}
+		batch.Target = a.receipt()
+		return batch, ctx.Err()
+	}
 	var result *search.Result
 	var scores []float64
 	var err error
@@ -413,6 +432,9 @@ func (w *Worker) readTarget(ctx context.Context, p Publication, q Query) (Batch,
 }
 
 func (a *indexAttempt) cleanup() error {
+	if a.mono != nil {
+		a.mono.shard.Close()
+	}
 	if a.reader != nil {
 		a.reader.Close()
 	}

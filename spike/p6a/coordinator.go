@@ -22,6 +22,7 @@ type Catalog interface {
 }
 
 type Coordinator struct {
+	mono     *monoCoordinator
 	members  sync.RWMutex
 	st       Catalog
 	registry *Registry
@@ -303,7 +304,7 @@ func (c *Coordinator) build(ctx context.Context, src Source, g Grant, wait time.
 	}
 	cancel()
 	<-joined
-	if err == nil && !matchesBuild(src, g, p) {
+	if err == nil && (p.Partition != nil || !matchesBuild(src, g, p)) {
 		err = errors.New("invalid publication")
 	}
 	if err == nil {

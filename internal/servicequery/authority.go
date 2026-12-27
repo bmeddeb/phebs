@@ -90,7 +90,7 @@ func newAuthority(
 		return Authority{}, err
 	}
 	authority.Digest = digest
-	if err := ValidateAuthority(authority); err != nil {
+	if err := validateTopology(authority, resolved.search.TopologyPolicy); err != nil {
 		return Authority{}, err
 	}
 	return authority, nil
@@ -144,9 +144,13 @@ func DecodeAuthority(encoded []byte) (Authority, error) {
 // ValidateAuthority verifies a decoded query/cursor identity without needing
 // the original query object.
 func ValidateAuthority(authority Authority) error {
+	return validateTopology(authority, repositoryindex.DirectTopologyPolicy)
+}
+
+func validateTopology(authority Authority, topology string) error {
 	if authority.Schema != AuthoritySchema ||
 		authority.PredicatePolicy != PredicatePolicy ||
-		authority.TopologyPolicy != repositoryindex.DirectTopologyPolicy {
+		authority.TopologyPolicy != topology {
 		return invalidf("query authority schema or policy is invalid")
 	}
 	if err := reponame.Validate(authority.Repository); err != nil {

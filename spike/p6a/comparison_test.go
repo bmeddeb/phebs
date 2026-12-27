@@ -125,6 +125,15 @@ func sample(ctx context.Context, reader search.ScopedSearcher, sources []Source)
 
 func measure(t *testing.T, label string, f *corpus, cost *costs, readers []search.ScopedSearcher, build func(context.Context, []Source) error) {
 	t.Helper()
+	measureUpdates(t, "P6A "+label, len(f.sources), cost, readers,
+		func(ctx context.Context, reader search.ScopedSearcher) querySample {
+			return sample(ctx, reader, f.sources)
+		},
+		func(ctx context.Context) error { return build(ctx, f.sources) })
+}
+
+func measureUpdates(t *testing.T, label string, expected int, cost *costs, readers []search.ScopedSearcher, probe func(context.Context, search.ScopedSearcher) querySample, build func(context.Context) error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	started := make(chan struct{}, len(readers))
@@ -136,7 +145,7 @@ func measure(t *testing.T, label string, f *corpus, cost *costs, readers []searc
 			var samples []querySample
 			defer func() { finished <- samples }()
 			for {
-				s := sample(ctx, reader, f.sources)
+				s := probe(ctx, reader)
 				samples = append(samples, s)
 				if len(samples) == 1 {
 					started <- struct{}{}
@@ -156,20 +165,23 @@ func measure(t *testing.T, label string, f *corpus, cost *costs, readers []searc
 		<-started
 	}
 	launch := time.Now()
-	err := build(ctx, f.sources)
+	err := build(ctx)
 	buildDuration := time.Since(launch)
 	var latest time.Time
 	if err != nil {
 		cancel()
 	}
 	var durations []time.Duration
-	failures := 0
+	failures, previous := 0, 0
 	for range readers {
 		samples := <-finished
 		for _, s := range samples {
 			if s.err != nil {
 				failures++
 				t.Errorf("%s update query: %v", label, s.err)
+			}
+			if !s.current && s.err == nil {
+				previous++
 			}
 			durations = append(durations, s.latency)
 		}
@@ -185,13 +197,13 @@ func measure(t *testing.T, label string, f *corpus, cost *costs, readers []searc
 	elapsed := latest.Sub(start)
 	current := latest.Sub(launch)
 	used, rss := localUsage(t)
-	if len(cost.queue) != len(f.sources) {
-		t.Fatalf("%s built %d of %d", label, len(cost.queue), len(f.sources))
+	if len(cost.queue) != expected {
+		t.Fatalf("%s built %d of %d", label, len(cost.queue), expected)
 	}
 	qps := float64(len(durations)-failures) / elapsed.Seconds()
 	p95, queue := percentile95(durations), percentile95(cost.queue)
-	t.Logf("P6A %s queries=%d failed=%d qps=%.2f p95=%s queue_p95=%s both_current=%s build_elapsed=%s local_cpu=%s lifetime_high_water_bytes=%d updated_shard_bytes=%v targets_met=%t",
-		label, len(durations), failures, qps, p95, queue, current, buildDuration, used-cpu, rss, cost.bytes, qps >= 2 && p95 < time.Second && queue < 10*time.Second && current < 20*time.Second && failures == 0)
+	t.Logf("%s queries=%d failed=%d previous=%d qps=%.2f p95=%s queue_p95=%s both_current=%s build_elapsed=%s local_cpu=%s lifetime_high_water_bytes=%d updated_shard_bytes=%v targets_met=%t",
+		label, len(durations), failures, previous, qps, p95, queue, current, buildDuration, used-cpu, rss, cost.bytes, qps >= 2 && p95 < time.Second && queue < 10*time.Second && current < 20*time.Second && failures == 0)
 }
 
 // TestFleetComparison runs two real worker processes and a coordinator

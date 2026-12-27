@@ -55,7 +55,11 @@ bin/buf: go.mod go.sum | bin ## compatibility child, pinned by the same go.mod a
 # server derives the documented deterministic repository identities.
 # make dev selects whole-repository indexing. PHEBS_DEV_COHORT=focused keeps
 # the focused Search demo, whose service/relationship authority is unavailable.
-ifeq ($(PHEBS_P6A),1)
+ifeq ($(PHEBS_P6B),1)
+dev: bin/zoekt-git-index
+	PHEBS_ZOEKT_GIT_INDEX=$(abspath bin/zoekt-git-index) \
+		go test -v -count=1 -timeout=5m -run '^TestMono(Comparison|Recovery)$$' ./spike/p6a
+else ifeq ($(PHEBS_P6A),1)
 dev: bin/zoekt-git-index
 	PHEBS_ZOEKT_GIT_INDEX=$(abspath bin/zoekt-git-index) \
 		go test -v -count=1 -timeout=5m -run '^TestFleet(Comparison|Recovery)$$' ./spike/p6a

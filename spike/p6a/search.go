@@ -101,6 +101,13 @@ func (v *view) run(ctx context.Context, scope search.ScopeSelector, expr string,
 		opts.MaxMatches = 50
 	}
 	opts.MaxMatches = min(opts.MaxMatches, 500)
+	if v.mono != nil {
+		r, err := v.mono.run(ctx, v, Query{Scope: scope, Expression: expr, Options: opts}, rev, sink)
+		if err == nil {
+			r.Stats.DurationMS = time.Since(start).Milliseconds()
+		}
+		return r, err
+	}
 	for attempt := 0; ; attempt++ {
 		// Simultaneous updates to distinct repositories can otherwise
 		// overtake both attempts. Never wait here behind a streaming sink.
@@ -199,6 +206,15 @@ func (v *view) overtaken(p routing) bool {
 // messages to one per worker. Reaching the display cap never cancels the
 // remaining coverage checks. Always cancel and join on failure.
 func (v *view) gather(ctx context.Context, q Query, rev string, plan routing, a *accumulator) error {
+	return v.collectBatches(ctx, q, plan, func(b Batch, target route) error {
+		if !v.registry.Valid(b.Target) || (a.sink != nil && len(b.Result.Files) > 0 && !v.current(ctx, q.Scope, rev, plan)) {
+			return unavailable
+		}
+		return a.accept(b, target.commit, q)
+	})
+}
+
+func (v *view) collectBatches(ctx context.Context, q Query, plan routing, accept func(Batch, route) error) error {
 	groups := map[string][]Publication{}
 	for _, r := range plan {
 		id := r.pub.Grant.Owner
@@ -219,13 +235,10 @@ func (v *view) gather(ctx context.Context, q Query, rev string, plan routing, a 
 				defer mu.Unlock()
 				g := b.Target.Grant
 				target, ok := plan[g.Repo]
-				if ctx.Err() != nil || !ok || g.Owner != id || seen[g.Repo] || !reflect.DeepEqual(target.pub, b.Target) || !v.registry.Valid(b.Target) {
+				if ctx.Err() != nil || !ok || g.Owner != id || seen[g.Repo] || !reflect.DeepEqual(target.pub, b.Target) {
 					return unavailable
 				}
-				if a.sink != nil && len(b.Result.Files) > 0 && !v.current(ctx, q.Scope, rev, plan) {
-					return unavailable
-				}
-				if err := a.accept(b, target.commit, q); err != nil {
+				if err := accept(b, target); err != nil {
 					return err
 				}
 				seen[g.Repo] = true

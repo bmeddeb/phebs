@@ -19,11 +19,11 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-// v1 uses strict JSON objects inside a protobuf bytes envelope. Changing
+// v2 adds optional partitioned inputs, receipts and path predicates. It uses strict JSON objects inside a protobuf bytes envelope. Changing
 // the request, response, or index compatibility contract requires a new
 // service version. No data directory or database connection crosses it.
 const (
-	rpcService        = "phebs.p6a.v1.Worker"
+	rpcService        = "phebs.p6a.v2.Worker"
 	rpcPrefix         = "/" + rpcService + "/"
 	rpcRequestLimit   = 1 << 20
 	rpcResponseLimit  = 4 << 20

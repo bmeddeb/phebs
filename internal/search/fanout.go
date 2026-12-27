@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 
+	"github.com/bmeddeb/phebs/internal/servicequery"
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
@@ -35,4 +36,13 @@ func ValidServiceReceipt(scope ScopeSelector, raw string, result *Result) bool {
 	}
 	expected, err := newScopeReceipt(scope, raw, result, result.Scope.Authority)
 	return err == nil && reflect.DeepEqual(expected, *result.Scope)
+}
+
+// PartitionServiceReceipt seals a completed P6B service result. Direct
+// readers and cursor validation continue to require the direct topology.
+func PartitionServiceReceipt(s ScopeSelector, raw string, r *Result, a servicequery.Authority) (ScopeReceipt, error) {
+	if s.Kind != ScopeService || s.Repository != a.Repository || s.ServiceKey != a.ServiceKey || servicequery.ValidatePartitionAuthority(a) != nil {
+		return ScopeReceipt{}, ErrInvalidScopeSelector
+	}
+	return newScopeReceipt(s, raw, r, &a)
 }

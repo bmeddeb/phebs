@@ -29,6 +29,7 @@ type directServer struct {
 	lane         sync.Mutex
 	applied      map[string]Source
 	members      map[string]map[string]os.FileInfo
+	profile      func(name string, elapsed, verify time.Duration, source string, physical int64)
 	observe      func(name string, wait time.Duration, bytes int64)
 }
 
@@ -99,14 +100,17 @@ func (d *directServer) index(ctx context.Context, src Source) (int64, error) {
 	}
 	cfg := config.Config{Revisions: config.RevisionAllowlist{src.Repo: src.Refs}}
 	ix := indexer.Indexer{DataDir: d.root, Bin: d.binary, Store: d.st, Snapshots: config.NewSnapshots(&cfg), BeginRevisionChange: d.BeginRevisionChange}
+	buildStart := time.Now()
 	if err := ix.Index(ctx, store.Repo{Name: src.Repo}, false); err != nil {
 		return 0, err
 	}
+	elapsed := time.Since(buildStart)
 	row, err := d.st.GetRepo(ctx, src.Repo)
 	if err != nil {
 		return 0, err
 	}
 	dir := filepath.Join(d.root, "index")
+	verifyStart := time.Now()
 	manifest, _, err := focusedindex.ReadRepositorySearchGenerationContext(ctx, dir, src.Repo, row.IndexedRevisions)
 	if err != nil {
 		return 0, err
@@ -129,5 +133,13 @@ func (d *directServer) index(ctx context.Context, src Source) (int64, error) {
 		members[member.ContentDigest] = info
 	}
 	d.members[src.Repo] = members
+	if d.profile != nil {
+		verify := time.Since(verifyStart)
+		var physical int64
+		for _, member := range manifest.PhysicalRoot.Members {
+			physical += member.ContentBytes
+		}
+		d.profile(src.Repo, elapsed, verify, manifest.SourceGenerationDigest, physical)
+	}
 	return rebuilt, nil
 }
