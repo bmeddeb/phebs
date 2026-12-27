@@ -24266,3 +24266,36 @@ failed retries followed by success.
   slots bound these pins and mappings. The regular two-slot cache still
   owns new loads. Both generations may be mapped together, with no extra
   copy on disk. Changing HEAD remains separate work under PHEBS-118.
+
+### PHEBS-118 search while HEAD changes
+
+- **2026-12-27 — Serve the last verified HEAD until the next reader is ready.**
+  Use the existing revision handoff for ordinary whole-repository updates
+  that advance HEAD or reactivate a retained commit. Start the replacement
+  load after publication, including when the server is idle. Discard the
+  startup watcher binding on change because a return to the same inodes
+  can precede a watcher refresh. New searches switch together when the
+  load succeeds. Bound queries keep their pin until the final release.
+- Use the pinned reader's HEAD for branch selection, version filtering,
+  result refs and scope receipts. The durable row can already describe
+  the next commit. Fence it against the exact prior or target revisions,
+  the root and publication marker, and check current access. A scan that
+  predates the commit must confirm the target HEAD after marker removal.
+  Reject failed or superseded loads and changed files. Recompile a
+  crossing query at most once within its deadline, only before delivery.
+  A stream with results already sent must report a lost binding.
+- Keep both digest passes. Bounded parallel hashing could shorten a load
+  at the cost of concurrent CPU and disk traffic. A single verified open
+  per shard would require a new proof that the mapped bytes still match
+  across validation and binding. Neither alone protects a query while
+  validation runs. Startup, sync ticks, no-ops, forced repairs and
+  explicit selector or service readiness keep their existing behavior.
+  No schema, persistent copy or child process is added.
+- The existing two immutable-reader slots and two cache load slots bound
+  the work. A static reader can lend its verified mappings. A startup
+  watcher requires a cold prior open under the mirror lock, outside the
+  publication lock. Both generations can occupy memory concurrently.
+  Queries during the update repeat permission, control and file identity
+  checks without hashing the corpus. A second update to the same mirror
+  waits for the preceding load. Measure availability separately from the
+  time until a hit carries the new commit.

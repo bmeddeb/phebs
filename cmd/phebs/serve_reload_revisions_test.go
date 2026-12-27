@@ -55,21 +55,23 @@ func openRevisionFixture(t *testing.T, origin string, cfg config.Config) (*serve
 	return d, path, name
 }
 
+func revisionGit(t *testing.T, origin string, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{
+		"-c", "user.name=phebs", "-c", "user.email=phebs@example.com", "-c", "commit.gpgsign=false",
+	}, args...)...)
+	cmd.Dir = origin
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
 // revisionOrigin builds one repository with a HEAD-only needle and a branch
 // that carries its own needle.
 func revisionOrigin(t *testing.T) string {
 	t.Helper()
 	origin := t.TempDir()
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{
-			"-c", "user.name=phebs", "-c", "user.email=phebs@example.com", "-c", "commit.gpgsign=false",
-		}, args...)...)
-		cmd.Dir = origin
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
+	git := func(args ...string) { revisionGit(t, origin, args...) }
 	write := func(name, contents string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(origin, name), []byte(contents), 0o644); err != nil {

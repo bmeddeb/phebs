@@ -257,11 +257,15 @@ func (s *Searcher) Search(ctx context.Context, raw string, opts Options) (*Resul
 	// only for a generation change and only before returning any results.
 	epoch := s.handoffs.epoch.Load()
 	result, err := s.searchOnce(ctx, callerCtx, raw, opts)
-	if err != nil && ctx.Err() == nil && epoch != s.handoffs.epoch.Load() &&
-		(errors.Is(err, ErrWholeGenerationChanged) || errors.Is(err, errWholeMemberReplaced)) {
+	if s.retryHandoff(ctx, epoch, err) {
 		return s.searchOnce(ctx, callerCtx, raw, opts)
 	}
 	return result, err
+}
+
+func (s *Searcher) retryHandoff(ctx context.Context, epoch uint64, err error) bool {
+	return err != nil && ctx.Err() == nil && epoch != s.handoffs.epoch.Load() &&
+		(errors.Is(err, ErrWholeGenerationChanged) || errors.Is(err, errWholeMemberReplaced))
 }
 
 func (s *Searcher) searchOnce(ctx, callerCtx context.Context, raw string, opts Options) (*Result, error) {
@@ -302,6 +306,24 @@ func (s *Searcher) Stream(ctx context.Context, raw string, opts Options, sink fu
 	callerCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, s.queryWallTime())
 	defer cancel()
+	epoch := s.handoffs.epoch.Load()
+	emitted := false
+	stats, err := s.streamOnce(ctx, callerCtx, raw, opts, func(batch *Result) {
+		emitted = true
+		sink(batch)
+	})
+	// Only a stream with no visible results can safely recompile. A
+	// partially delivered stream must never splice two commits together.
+	if s.retryHandoff(ctx, epoch, err) {
+		if emitted {
+			return nil, ErrWholeGenerationChanged
+		}
+		return s.streamOnce(ctx, callerCtx, raw, opts, sink)
+	}
+	return stats, err
+}
+
+func (s *Searcher) streamOnce(ctx, callerCtx context.Context, raw string, opts Options, sink func(*Result)) (*Stats, error) {
 	compiled, err := s.compile(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -990,6 +1012,7 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 	if revision == "" {
 		revision = "HEAD"
 	}
+	epoch := s.handoffs.epoch.Load()
 	repos, err := s.st.ListRepos(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolve searchable repos: %w", err)
@@ -1068,6 +1091,10 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 				return nil, err
 			}
 			if lease != nil {
+				// The store can already name the next HEAD. Use the verified
+				// reader's HEAD for branch scoping, filtering and result refs.
+				// ValidateRevisions requires HEAD at position zero.
+				indexed = lease.entry.revisions[0]
 				wholeLeases = append(wholeLeases, lease)
 				baseRevisions[repo.Name] = indexed
 				branchRepos[indexed.Branch] = append(branchRepos[indexed.Branch], repo.Name)
@@ -1158,6 +1185,14 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 			)
 			if acquireErr != nil {
 				releaseLeases()
+				// A lookup that missed registration can be waiting on the
+				// startup watcher when publication cancels its validation,
+				// or inspecting flat files during replacement. Rebind once
+				// instead of queuing a repair for the superseded generation.
+				if revision == "HEAD" && ctx.Err() == nil && epoch != s.handoffs.epoch.Load() &&
+					s.crossedHandoff(ctx, repo.Name, revisions) {
+					return nil, ErrWholeGenerationChanged
+				}
 				bindErr := fmt.Errorf(
 					"resolve whole-repository publication %q: %w",
 					repo.Name, acquireErr,

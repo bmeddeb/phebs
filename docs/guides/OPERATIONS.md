@@ -4055,17 +4055,28 @@ can serve. This closes mixed-member, replacement-race, and watcher-delay false
 negatives without a sleep; budget the bounded two-pass cold cost for a newly
 published large repository.
 
-When a live configuration reload or a browser save changes branches or
-tags and HEAD stays at the same commit, ordinary All code searches can
-continue across publication. The server keeps the previous verified
-whole-repository reader for HEAD and starts loading its replacement
-even if nobody searches. Results still identify the commit searched.
-Users can keep searching the updated repository and other repositories
-they can access. A removed selector stops working when the indexed
-revision set changes. A new selector needs its own current reader.
-A cold open of the retained generation can add indexing time. This
-handoff requires a valid immutable generation and does not cover
-changes of HEAD, focused indexes, forced repairs or server restarts.
+During a normal whole-repository update, All code searches can keep
+using the previous verified HEAD while the server loads its replacement.
+This works when HEAD moves forward or back and when a configuration
+reload or browser save changes the branch or tag list. Loading starts
+after publication even if nobody searches. Users can keep searching
+the updated repository and other repositories they can access.
+
+The Repos page can show the new indexed commit before ordinary search
+switches to it. Check each result's `ref` and the scope receipt for the
+commit actually searched. Until the switch, a term introduced by the
+update can be absent and a removed term can still match. A query already
+using the previous reader can finish on that commit. Permissions still
+apply. A removed selector stops working when the indexed revision set
+changes. A new selector needs its own current reader.
+
+This handoff requires a valid immutable generation. Opening it cold
+can add indexing time. Initial indexing, focused indexes, forced
+repairs and server restarts retain their own readiness checks. After
+a restart the server validates the committed generation. It never
+recovers a temporary reader from an earlier process. If validation
+fails, the server stops using the temporary reader and follows the
+usual failure and repair path.
 
 If the request deadline expires while the required cache-owned validation or
 exact-reader fill is still active, `/api/search` returns status 409 with the

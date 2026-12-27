@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
 	"syscall"
 	"testing"
 	"time"
@@ -49,7 +51,7 @@ func (p continuityPublisher) SetRepoIndexedState(ctx context.Context, name, head
 
 func TestPostgresSearchContinuity(t *testing.T) {
 	for _, backend := range []string{"surrealdb", "postgresql"} {
-		for _, edit := range []string{"signal", "browser"} {
+		for _, edit := range []string{"signal", "browser", "head"} {
 			t.Run(backend+"/"+edit, func(t *testing.T) {
 				checkSearchContinuity(t, backend, edit)
 			})
@@ -141,6 +143,10 @@ func checkSearchContinuity(t *testing.T, backend, edit string) {
 		return loginPermissionClient(t, srv.URL, email)
 	}
 	both, limited := user("both"), user("limited")
+	if edit == "head" {
+		checkChangingHead(t, d, ix, origin, both, limited, head, unrelated)
+		return
+	}
 	browser, _, csrf := loginWithKey(t, srv.URL, profileEmail)
 	check := func(phase string) {
 		probeContinuity(t, phase, both, limited, unrelated, head.needle)
@@ -176,19 +182,11 @@ func checkSearchContinuity(t *testing.T, backend, edit string) {
 			t.Fatalf("expected scheduled revision change: %+v", change)
 		}
 		check(action + "/accepted-queued")
-		var resume func()
-		ix.Store = continuityPublisher{d.st, func(name string) {
-			if name != a || resume != nil || !focusedindex.IsPublishing(d.indexDir, a) {
-				t.Fatalf("unexpected publication of %q", name)
-			}
-			check(action + "/publishing")
-			resume = search.HoldWholeLoads(t, d.searcher)
-		}}
-		drain()
+		resume := holdContinuityPublication(t, d, ix, a, func() { check(action + "/publishing") })
 		published := time.Now()
 		row, err := d.st.GetRepo(ctx, a)
 		requireACL(t, err)
-		if resume == nil || focusedindex.IsPublishing(d.indexDir, a) || row.IndexedCommitHash != head.ref {
+		if row.IndexedCommitHash != head.ref {
 			t.Fatal("expected completed publication with unchanged HEAD")
 		}
 		if add && (len(row.IndexedRevisions) != 2 || row.IndexedRevisions[1].Commit != commit) || !add && len(row.IndexedRevisions) != 1 {
@@ -212,6 +210,76 @@ func checkSearchContinuity(t *testing.T, backend, edit string) {
 		}
 		search.WaitForRevisionReader(t, d.searcher, a)
 		check(action + "/ready")
+	}
+}
+
+func holdContinuityPublication(t *testing.T, d *serveDeps, ix *indexer.Indexer, repo string, publishing func()) func() {
+	t.Helper()
+	var resume func()
+	ix.Store = continuityPublisher{d.st, func(name string) {
+		if name != repo || resume != nil || !focusedindex.IsPublishing(d.indexDir, repo) {
+			t.Fatalf("unexpected publication of %q", name)
+		}
+		publishing()
+		resume = search.HoldWholeLoads(t, d.searcher)
+	}}
+	if failures := revisionDrain(t, t.Context(), d.st, ix, d); len(failures) != 0 {
+		t.Fatalf("revision queue failed: %v", failures)
+	}
+	if resume == nil || focusedindex.IsPublishing(d.indexDir, repo) {
+		t.Fatal("expected completed publication")
+	}
+	return resume
+}
+
+// Change a value on the same line so a result that labels old bytes with
+// the new commit (or vice versa) fails even if the match count is correct.
+func checkChangingHead(t *testing.T, d *serveDeps, ix *indexer.Indexer, origin string, both, limited permissionClient, a, b continuityHit) {
+	ctx := t.Context()
+	query := a.needle + " repo:^" + regexp.QuoteMeta(a.repo) + "$"
+	check := func(phase string, want continuityHit) {
+		probeContinuity(t, phase, both, limited, b, a.needle)
+		t.Run(phase+"/HEAD", func(t *testing.T) { probeSearch(t, both, query, want) })
+		t.Run(phase+"/combined", func(t *testing.T) { probeSearch(t, both, a.needle+" or "+b.needle, want, b) })
+	}
+	prior := a
+	prior.needle += " = true"
+	check("initial", prior)
+	for _, action := range []string{"advance", "return"} {
+		next := a
+		if action == "advance" {
+			requireACL(t, os.WriteFile(filepath.Join(origin, a.path), []byte("package main\nvar defaultOnlyNeedle = false\n"), 0o644))
+			revisionGit(t, origin, "commit", "-am", "advance HEAD")
+			var err error
+			next.ref, err = reposync.Head(ctx, origin)
+			requireACL(t, err)
+			next.needle += " = false"
+		} else {
+			// Return to the original commit via prior-generation reactivation.
+			revisionGit(t, origin, "reset", "--hard", a.ref)
+			next.needle += " = true"
+		}
+		start := time.Now()
+		requireACL(t, store.EnqueuePending(ctx, d.st, store.JobFetch, a.repo, false))
+		check(action+"/queued", prior)
+		resume := holdContinuityPublication(t, d, ix, a.repo, func() { check(action+"/publishing", prior) })
+		published := time.Now()
+		row, err := d.st.GetRepo(ctx, a.repo)
+		requireACL(t, err)
+		if next.ref == prior.ref || row.IndexedCommitHash != next.ref {
+			t.Fatalf("expected HEAD change from %s to %s, got %s", prior.ref, next.ref, row.IndexedCommitHash)
+		}
+		// No search or readiness poll between the store commit and the
+		// unfiltered idle probe. Both transports must still see prior.
+		time.Sleep(100 * time.Millisecond)
+		check(action+"/idle-held", prior)
+		ready := time.Now()
+		resume()
+		search.WaitForRevisionReader(t, d.searcher, a.repo)
+		t.Run(action+"/first-current", func(t *testing.T) { probeSearch(t, both, query, next) })
+		t.Logf("first current HTTP and MCP hits from edit=%s publication=%s release=%s", time.Since(start), time.Since(published), time.Since(ready))
+		check(action+"/ready", next)
+		prior = next
 	}
 }
 

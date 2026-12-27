@@ -148,16 +148,25 @@ is deliberate. It guards against mixed shards, replacement during
 validation and watcher lag. The [August 29 lazy-loading decision, T40.13x](https://github.com/bmeddeb/phebs/blob/0089eea9910fe8cb54f5b20e3f7beec85b7dc5b8/PLAN.md?plain=1#L2426)
 kept validation off the startup path and made request timeouts retryable.
 
+### Search during publication on main
+
+[PHEBS-122](https://kite.meddeb.me/phebs/browse/PHEBS-122/) added a
+verified reader for updates that keep HEAD fixed.
+[PHEBS-118](https://kite.meddeb.me/phebs/browse/PHEBS-118/) extends the
+[handoff](./guides/OPERATIONS.md#whole-repository-publication-handoff)
+to changes of HEAD, including reactivation of a previous commit.
+The [two-repository test](../cmd/phebs/postgres_search_continuity_test.go)
+holds the replacement load, searches through HTTP and MCP on both
+stores and checks the content and commit before and after the switch.
+It includes users who cannot see the changing repository, searches
+with and without a repository filter and a first request after idle.
+
 ### What to investigate next
 
 Measure availability separately from time to the first current result.
-Test two repositories with and without access to the updated one, an
-idle interval before the first query, and a filter for the unaffected
-repository. Compare three options against the same integrity checks.
+The handoff preserves the two digest passes. To improve time to the
+new commit, compare these options against the same integrity checks.
 
-- Start loading at publication. Test retaining the previous verified
-  reader until the new one is ready, with explicit revision reporting,
-  current authorization and safe retirement of in-flight reads.
 - Hash a bounded number of shards in parallel. Both passes currently
   process one shard at a time. Measure CPU, disk contention and impact
   on concurrent indexing on Dave's 12 CPUs.

@@ -46,7 +46,11 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   Code inspection shows that users who can see the updated repository
   can lose search across their other repositories too, even with a
   `repo:` filter. The test used one repository.
-  Compare loading at publication while serving the last verified version,
+  On main, [PHEBS-122](https://kite.meddeb.me/phebs/browse/PHEBS-122/)
+  and [PHEBS-118](https://kite.meddeb.me/phebs/browse/PHEBS-118/) keep
+  the [last verified HEAD searchable](./guides/OPERATIONS.md#whole-repository-publication-handoff)
+  through normal selector and commit changes. Results identify the commit
+  served while the new reader loads. Further freshness work can examine
   bounded parallel hashing and a single verified read per shard. Also trace
   the 99–107 unattributed seconds on cold runs and the 91–101 seconds
   between settled evidence and a current catalog. A numerical target remains open.

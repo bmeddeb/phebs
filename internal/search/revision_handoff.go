@@ -14,9 +14,9 @@ import (
 	"github.com/bmeddeb/phebs/internal/store"
 )
 
-// A revision-only update changes the branch inventory, but both generations
-// still answer the same HEAD query. Keep a pinned, immutable reader separate
-// from the flat directory watcher and from the selected service reader.
+// Ordinary HEAD queries may finish on the last verified commit while the
+// next generation loads. Explicit selectors and service queries never use
+// this reader. The pin outlives publication and every query that borrowed it.
 type revisionHandoff struct {
 	searcher *Searcher
 	reader   *ExactGenerationReader
@@ -95,8 +95,8 @@ func (s *Searcher) BeginRevisionChange(ctx context.Context, repo store.Repo, nex
 		return nil, err
 	}
 	old := root.Current
-	head, ok := indexedRevision(repo, "HEAD")
-	if !ok || !wholeRepoIdentityMatches(repo, old.Revisions) || !slices.Contains(next, head) || slices.Equal(old.Revisions, next) {
+	if _, ok := indexedRevision(repo, "HEAD"); !ok || !wholeRepoIdentityMatches(repo, old.Revisions) ||
+		len(next) > 8 || slices.Equal(old.Revisions, next) {
 		return nil, errors.New("invalid revision handoff identity")
 	}
 	pin, err := s.generationPins.Acquire(repo.Name, old.GenerationDigest)
@@ -138,6 +138,10 @@ func (s *Searcher) BeginRevisionChange(ctx context.Context, repo store.Repo, nex
 		h.warming.Go(func() {
 			ctx, cancel := context.WithTimeout(s.whole.closeCtx, WholeGenerationWarmingTimeout)
 			defer cancel()
+			// A later return to the startup commit may reuse the very same
+			// inodes before the directory watcher has caught up. Only serve
+			// static readers from the first successful change onwards.
+			s.whole.invalidateShared(repo.Name, old.Revisions)
 			lease, err := s.whole.acquireIfStale(ctx, s.z, repo.Name, change.next)
 			lease.release()
 			change.failed.Store(err != nil)
@@ -162,6 +166,21 @@ func (h *revisionHandoff) release() {
 		h.reader.Close()
 		h.pin.Release()
 	}
+}
+
+// An epoch change alone might belong to an unrelated repository. Match
+// this binding against the handoff or, if it finished, the published pair.
+func (s *Searcher) crossedHandoff(ctx context.Context, name string, revisions []store.IndexedRevision) bool {
+	s.handoffs.mu.Lock()
+	h := s.handoffs.active[name]
+	matches := h != nil && slices.Equal(h.reader.entry.revisions, revisions)
+	s.handoffs.mu.Unlock()
+	if h != nil {
+		return matches && !h.failed.Load() && !h.aborted.Load()
+	}
+	root, err := focusedindex.ReadSearchGenerationRootContext(ctx, s.indexDir, name)
+	return err == nil && root.Prior != nil && slices.Equal(root.Prior.Revisions, revisions) &&
+		!slices.Equal(root.Current.Revisions, revisions)
 }
 
 func (s *Searcher) acquireHandoff(ctx context.Context, repo store.Repo) (*wholeLease, error) {
@@ -192,8 +211,7 @@ func (h *revisionHandoff) current(ctx context.Context, repo store.Repo, full, re
 	if h.failed.Load() || (!old && !wholeRepoIdentityMatches(repo, h.next)) {
 		return false
 	}
-	head, ok := indexedRevision(repo, "HEAD")
-	if !ok || !slices.Contains(prior.revisions, head) {
+	if _, ok := indexedRevision(repo, "HEAD"); !ok {
 		return false
 	}
 	root, err := focusedindex.ReadSearchGenerationRootContext(ctx, s.indexDir, repo.Name)
@@ -222,7 +240,8 @@ func (h *revisionHandoff) current(ctx context.Context, repo store.Repo, full, re
 		// The repository scan may have preceded the commit. Confirm the new
 		// durable row before accepting a query across marker removal.
 		fresh, err := s.st.GetRepo(ctx, repo.Name)
-		if err != nil || fresh == nil || fresh.Name != repo.Name || !wholeRepoIdentityMatches(*fresh, h.next) || fresh.IndexedCommitHash != head.Commit {
+		if err != nil || fresh == nil || fresh.Name != repo.Name || !wholeRepoIdentityMatches(*fresh, h.next) ||
+			fresh.IndexedCommitHash != h.next[0].Commit {
 			return false
 		}
 		repo = *fresh

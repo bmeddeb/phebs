@@ -163,6 +163,12 @@ func (m *crossingShard) Search(ctx context.Context, q query.Q, options *zoekt.Se
 // change. Detach only the old path during the shard read, leaving the real
 // immutable inodes and the directory watcher untouched.
 func TestRevisionHandoffAcrossFlatRead(t *testing.T) {
+	for _, mode := range []string{"search", "stream", "partial"} {
+		t.Run(mode, func(t *testing.T) { checkHandoffAcrossFlatRead(t, mode) })
+	}
+}
+
+func checkHandoffAcrossFlatRead(t *testing.T, mode string) {
 	f := buildServiceSearchFixture(t)
 	repo := f.store.repo
 	s, err := OpenWithGenerationPins(f.indexDir, f.store, &focusedindex.SearchGenerationPins{})
@@ -185,17 +191,40 @@ func TestRevisionHandoffAcrossFlatRead(t *testing.T) {
 	next := append(slices.Clone(repo.IndexedRevisions), store.IndexedRevision{Selector: "stable", Branch: "release", Commit: repo.IndexedCommitHash})
 	var finish func(bool)
 	var transitionErr error
-	shard.searcher = &crossingShard{Searcher: shard.searcher, publish: func() {
+	publish := func() {
 		finish, transitionErr = s.BeginRevisionChange(t.Context(), repo, next)
 		if transitionErr == nil {
 			transitionErr = os.Remove(alias)
 		}
-	}}
-	result, err := s.Search(t.Context(), "T343_NEEDLE", Options{})
-	if finish != nil {
-		defer finish(false)
 	}
-	if transitionErr != nil || finish == nil || err != nil || len(result.Files) != 2 {
-		t.Fatalf("handoff=%v query=%v result=%v", transitionErr, err, result)
+	if mode != "partial" {
+		shard.searcher = &crossingShard{Searcher: shard.searcher, publish: publish}
+	}
+	defer func() {
+		if finish != nil {
+			finish(false)
+		}
+	}()
+	if mode == "search" {
+		result, err := s.Search(t.Context(), "T343_NEEDLE", Options{})
+		if transitionErr != nil || finish == nil || err != nil || len(result.Files) != 2 {
+			t.Fatalf("handoff=%v query=%v result=%v", transitionErr, err, result)
+		}
+		return
+	}
+	next = slices.Clone(repo.IndexedRevisions)
+	next[0].Commit = strings.Repeat("b", 40)
+	delivered := 0
+	_, err = s.Stream(t.Context(), "T343_NEEDLE", Options{}, func(batch *Result) {
+		delivered += len(batch.Files)
+		if mode == "partial" && finish == nil {
+			// Lose the flat binding after delivery but before the final fence.
+			publish()
+			q.whole[0].invalidate()
+		}
+	})
+	if transitionErr != nil || finish == nil || delivered != 2 ||
+		(mode == "stream" && err != nil) || (mode == "partial" && !errors.Is(err, ErrWholeGenerationChanged)) {
+		t.Fatalf("handoff=%v stream=%v delivered=%d", transitionErr, err, delivered)
 	}
 }

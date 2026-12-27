@@ -315,7 +315,8 @@ type Indexer struct {
 	// directory or child is created. T35.3 uses it for hard-watermark refusal.
 	AdmitDerived func(context.Context, int64) error
 
-	// BeginRevisionChange protects an unchanged HEAD during selector changes.
+	// BeginRevisionChange keeps the prior HEAD searchable until the next
+	// whole-repository reader is ready, including when HEAD itself moves.
 	// Complete exactly once after publication or abort, including reactivation.
 	BeginRevisionChange func(context.Context, store.Repo, []store.IndexedRevision) (func(bool), error)
 
@@ -442,7 +443,7 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 	}
 	committed := false
 	if ix.BeginRevisionChange != nil && unit == nil && repo.IndexedAnalysisUnit == nil && !force &&
-		head == repo.IndexedCommitHash && !revisionsEqual(revisions, repo.IndexedRevisions, head) {
+		repo.IndexedCommitHash != "" && !revisionsEqual(revisions, repo.IndexedRevisions, repo.IndexedCommitHash) {
 		finish, err := ix.BeginRevisionChange(ctx, repo, revisions)
 		if err != nil {
 			return fmt.Errorf("index %s: prepare revision change: %w", repo.Name, err)
