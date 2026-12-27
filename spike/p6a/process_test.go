@@ -8,19 +8,21 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 )
 
 type processConfig struct {
-	Worker       rpcCredentials
-	Root, Binary string
-	Origins      map[string]string
+	Worker               rpcCredentials
+	Root, Binary, Listen string
+	Origins              map[string]string
 }
 
 // TestP6AWorkerProcess is the child entry point. Only the test executable
-// runs this mode. The parent passes an already bound listener and sends
+// runs this mode. Loopback inherits a listener. Remote workers bind only the
+// configured private interface. Both receive
 // the worker's private configuration down stdin, never in argv or a log.
 func TestP6AWorkerProcess(t *testing.T) {
 	if os.Getenv("PHEBS_P6A_TEST_WORKER") != "1" {
@@ -30,9 +32,19 @@ func TestP6AWorkerProcess(t *testing.T) {
 	if err := json.NewDecoder(os.Stdin).Decode(&cfg); err != nil {
 		t.Fatal(err)
 	}
-	fd := os.NewFile(3, "listener")
-	l, err := net.FileListener(fd)
-	_ = fd.Close()
+	var l net.Listener
+	var err error
+	if cfg.Listen == "" {
+		fd := os.NewFile(3, "listener")
+		l, err = net.FileListener(fd)
+		_ = fd.Close()
+	} else {
+		host, port, parseErr := net.SplitHostPort(cfg.Listen)
+		if parseErr != nil || port != "0" || !net.ParseIP(host).IsPrivate() {
+			t.Fatal("expected a private worker IP and dynamic port")
+		}
+		l, err = net.Listen("tcp4", cfg.Listen)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +52,11 @@ func TestP6AWorkerProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := cfg.Worker.server(t, w)
+	w.profile = logWholeBuild
+	s := cfg.Worker.server(t, holdStreamPeer{w})
+	if cfg.Listen != "" {
+		must(t, json.NewEncoder(os.Stdout).Encode(map[string]string{"addr": l.Addr().String(), "service": rpcService}))
+	}
 	go func() {
 		// If the parent disappears, do not leave a listening process behind.
 		_, _ = io.Copy(io.Discard, os.Stdin)
@@ -53,8 +69,11 @@ func TestP6AWorkerProcess(t *testing.T) {
 
 type processPeer struct {
 	*RPCClient
-	stop  func()
-	usage *os.ProcessState
+	stop   func()
+	usage  *os.ProcessState
+	wire   atomic.Uint64
+	root   string
+	remote *remoteControl
 }
 
 func (p *processPeer) Stop() { p.stop() }
@@ -63,6 +82,9 @@ func (p *processPeer) Stop() { p.stop() }
 // CPU time includes children the worker reaped (Git, indexer). The high
 // water mark is the largest individual peak, not concurrent tree RSS.
 func (p *processPeer) Usage() (cpu time.Duration, peakRSS int64) {
+	if p.remote != nil {
+		return time.Duration(p.remote.stats.CPU), p.remote.stats.RSS
+	}
 	state := p.usage
 	if state == nil {
 		return 0, 0
@@ -76,6 +98,9 @@ func (p *processPeer) Usage() (cpu time.Duration, peakRSS int64) {
 
 func startProcess(t testing.TB, id, root, binary string, origins map[string]string) *processPeer {
 	t.Helper()
+	if path := os.Getenv("PHEBS_P6_HOSTS"); path != "" {
+		return startRemote(t, path, id, root, binary, origins)
+	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +127,7 @@ func startProcess(t testing.TB, id, root, binary string, origins map[string]stri
 	// In particular, do not pass through the coordinator's database
 	// environment, home directory or Git credentials.
 	cmd.Env = []string{"PHEBS_P6A_TEST_WORKER=1", "PATH=" + os.Getenv("PATH"), "HOME=" + root,
-		"TMPDIR=" + root, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GORACE=halt_on_error=1"}
+		"TMPDIR=" + root, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GORACE=halt_on_error=1", "GOMAXPROCS=4", "GOMEMLIMIT=1GiB"}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +135,7 @@ func startProcess(t testing.TB, id, root, binary string, origins map[string]stri
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	p := &processPeer{}
+	p := &processPeer{root: root}
 	p.stop = sync.OnceFunc(func() {
 		// Include any active Git or index subprocess in the ungraceful loss.
 		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
@@ -127,7 +152,7 @@ func startProcess(t testing.TB, id, root, binary string, origins map[string]stri
 	if err := json.NewEncoder(stdin).Encode(processConfig{Worker: worker, Root: root, Binary: binary, Origins: origins}); err != nil {
 		t.Fatal(err)
 	}
-	p.RPCClient = coordinator.dial(t, l.Addr().String())
+	p.connect(t, coordinator, l.Addr().String())
 	if err := p.Ping(t.Context()); err != nil {
 		t.Fatalf("start worker %s: %v", id, err)
 	}

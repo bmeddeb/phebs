@@ -220,13 +220,18 @@ var _ Peer = (*RPCClient)(nil)
 // DialRPC connects to one configured identity without proxy discovery,
 // client-side load balancing or retries of a lost build attempt.
 func DialRPC(addr, id string, own tls.Certificate, worker *x509.Certificate) (*RPCClient, error) {
+	return dialRPC(addr, id, own, worker)
+}
+
+func dialRPC(addr, id string, own tls.Certificate, worker *x509.Certificate, extra ...grpc.DialOption) (*RPCClient, error) {
 	cfg, err := rpcTLS(own, worker, id, false)
 	if err != nil {
 		return nil, err
 	}
-	cc, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)),
+	options := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(cfg)),
 		grpc.WithNoProxy(), grpc.WithDisableRetry(), grpc.WithDefaultCallOptions(
-			grpc.MaxCallSendMsgSize(rpcRequestLimit), grpc.MaxCallRecvMsgSize(rpcResponseLimit)))
+			grpc.MaxCallSendMsgSize(rpcRequestLimit), grpc.MaxCallRecvMsgSize(rpcResponseLimit))}
+	cc, err := grpc.NewClient("passthrough:///"+addr, append(options, extra...)...)
 	if err != nil {
 		return nil, err
 	}

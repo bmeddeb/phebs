@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/focusedindex"
@@ -31,6 +32,7 @@ type Worker struct {
 	builder          chan struct{}
 	lock             *os.File
 	draining         sync.WaitGroup
+	profile          func(Grant, time.Duration, time.Duration) // whole-repo index and verification, set before serving
 
 	mu       sync.Mutex
 	attempts map[Grant]*indexAttempt // nil entry fences a retired attempt
@@ -308,9 +310,11 @@ func (w *Worker) buildIndex(ctx context.Context, a, prior *indexAttempt, r Build
 	}
 	cfg := config.Config{Revisions: config.RevisionAllowlist{s.Repo: s.Refs}}
 	ix := indexer.Indexer{DataDir: dir, Bin: w.binary, Store: st, Snapshots: config.NewSnapshots(&cfg)}
+	start := time.Now()
 	if err := ix.Index(ctx, st.repo, false); err != nil {
 		return Publication{}, err
 	}
+	verify := time.Now()
 	revs := st.repo.IndexedRevisions
 	if len(revs) != 1+len(s.Refs) || revs[0].Commit != s.Head {
 		return Publication{}, errIndexGrant
@@ -346,6 +350,9 @@ func (w *Worker) buildIndex(ctx context.Context, a, prior *indexAttempt, r Build
 		if prev := seeds[member.ContentDigest]; prev == nil || !os.SameFile(prev, info) {
 			p.Bytes += member.ContentBytes
 		}
+	}
+	if w.profile != nil {
+		w.profile(r.Grant, verify.Sub(start), time.Since(verify))
 	}
 	return p, nil
 }

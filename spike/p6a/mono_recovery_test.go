@@ -38,10 +38,25 @@ func requireMonoHead(t *testing.T, m *monoCoordinator, head string) {
 	if len(r.Files) != 252 || r.Scope == nil || len(r.Scope.Revisions) != 1 {
 		t.Fatal("missing coverage")
 	}
+	m.mu.RLock()
+	stable := m.desired.Commits["stable"]
+	m.mu.RUnlock()
+	want := "sharedNeedle updatedToken\n"
+	if head == stable {
+		want = "sharedNeedle initialToken baseline\n"
+	}
+	seen := map[string]bool{}
 	for _, f := range r.Files {
-		if f.Repo != m.name || f.Ref != head {
-			t.Fatal("mixed HEAD")
+		if f.Repo != m.name || f.Ref != head || seen[f.Path] {
+			t.Fatal("mixed HEAD or duplicate path")
 		}
+		seen[f.Path] = true
+		if f.Path == "000.txt" && (len(f.Chunks) != 1 || f.Chunks[0].Content != want) {
+			t.Fatal("wrong text for the cited HEAD")
+		}
+	}
+	if !seen["000.txt"] {
+		t.Fatal("missing edited path")
 	}
 }
 
@@ -88,6 +103,7 @@ func checkMonoHandoff(t *testing.T, rig *monoRig) {
 		t.Fatal(ctx.Err())
 	}
 	requireMonoHead(t, m, initial.root.Revisions[0].Commit)
+	t.Logf("P6B delayed bucket=3 previous=%s pending=%s", initial.root.Revisions[0].Commit, f.sources[0].Head)
 	resume()
 	for {
 		m.mu.RLock()
@@ -107,8 +123,8 @@ func checkMonoHandoff(t *testing.T, rig *monoRig) {
 	requireMonoHead(t, m, f.sources[0].Head)
 	must(t, m.ready(ctx, old.root))
 	var overlap int64
-	for id, dir := range rig.dirs {
-		n := disk(t, dir)
+	for id, worker := range rig.workers {
+		n := worker.Disk(t)
 		overlap += n
 		t.Logf("P6B overlap %s disk=%d", id, n)
 	}
@@ -129,6 +145,8 @@ func checkMonoRecovery(t *testing.T, open func(testing.TB, string) Catalog) {
 	ctx := t.Context()
 	rig := newMonoRig(t, open)
 	f, m := rig.f, rig.c
+	const companionID = "fixture:companion"
+	must(t, rig.st.SetRepoPermissions(ctx, f.sources[1].Repo, []string{readerID, companionID}))
 	a := f.sources[0]
 	must(t, m.update(ctx, a, ""))
 	checkMonoHandoff(t, rig)
@@ -186,11 +204,12 @@ func checkMonoRecovery(t *testing.T, open func(testing.TB, string) Catalog) {
 	}
 	unchanged()
 	refuseMono(t, m, "absentToken")
+	must(t, checkSurvivor(ctx, m.View(companionID, true), f.sources[1]))
 	// The next reconciliation reassigns every missing bucket from the
 	// recovered mirror. No dead-reader acknowledgements are reused.
 	must(t, m.update(ctx, a, ""))
 	requireMonoHead(t, m, a.Head)
-	t.Logf("P6B loss_to_verified=%s", time.Since(lost))
+	logRecovery(t, "P6B", "publication", lost)
 	for _, p := range m.current.root.Buckets {
 		if p.Grant.Owner != "alpha" {
 			t.Fatal("missing owner retained")
@@ -209,9 +228,18 @@ func checkMonoRecovery(t *testing.T, open func(testing.TB, string) Catalog) {
 	if len(m.metrics.perOwner) != 2 {
 		t.Fatal("bucket ownership did not rebalance")
 	}
+	lost = loseStream(t, m.c, "beta", rig.workers["beta"], restrictedID, f.sources[:1])
+	must(t, checkSurvivor(ctx, m.View(companionID, true), f.sources[1]))
+	rig.workers["beta"] = rig.start(t, "beta")
+	must(t, m.replace(ctx, "beta", rig.workers["beta"]))
+	refuseMono(t, m, "sharedNeedle")
+	must(t, m.update(ctx, a, ""))
+	requireMonoHead(t, m, a.Head)
+	logRecovery(t, "P6B", "stream", lost)
 	root := m.current.root
 	data, err := os.ReadFile(m.path)
 	must(t, err)
+	lost = time.Now()
 	must(t, m.close())
 	rig.c = nil
 	// Lose both worker directories and the original local source. Restore
@@ -266,6 +294,7 @@ func checkMonoRecovery(t *testing.T, open func(testing.TB, string) Catalog) {
 	must(t, m.update(ctx, a, root.Digest))
 	requireMonoHead(t, m, a.Head)
 	elapsed := time.Since(start)
+	logRecovery(t, "P6B", "coordinator_restart_including_negative_checks", lost)
 	used, peak := localUsage(t)
 	if m.current.root.Buckets[0].Grant.Epoch <= root.Buckets[0].Grant.Epoch || m.current.root.Digest == root.Digest {
 		t.Fatal("restart reused old assignment")
@@ -276,7 +305,7 @@ func checkMonoRecovery(t *testing.T, open func(testing.TB, string) Catalog) {
 	both := disk(t, m.sourceDir) + disk(t, m.path)
 	var total uint64
 	for id, p := range rig.workers {
-		n := disk(t, rig.dirs[id])
+		n := p.Disk(t)
 		both += n
 		amount := p.Bytes() - sent[id]
 		total += amount

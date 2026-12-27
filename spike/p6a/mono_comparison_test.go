@@ -101,8 +101,9 @@ func logMono(t *testing.T, m *monoCoordinator, label string) {
 	t.Helper()
 	c := m.metrics
 	var build, verify, ready int64
-	for _, pub := range m.current.root.Buckets {
+	for i, pub := range m.current.root.Buckets {
 		r := pub.Partition
+		t.Logf("P6B %s worker=%s bucket=%d epoch=%d queue=%s build=%s verify=%s admit=%s published=%s", label, pub.Grant.Owner, r.Index, pub.Grant.Epoch, c.wait[i], time.Duration(r.BuildNanos), time.Duration(r.VerifyNanos), time.Duration(r.ReadyNanos), pub.Digest)
 		build += r.BuildNanos
 		verify += r.VerifyNanos
 		ready += r.ReadyNanos
@@ -129,7 +130,9 @@ func compareMonoFiles(t *testing.T, d *directServer, m *monoCoordinator, src Sou
 }
 
 func TestMonoComparison(t *testing.T) {
+	startCPU, _ := localUsage(t)
 	rig := newMonoRig(t, openSurreal)
+	companion := snapshotWorkers(t, rig.workers)
 	f, m, ctx := rig.f, rig.c, t.Context()
 	local := t.TempDir()
 	baseline := openSurreal(t, local)
@@ -175,10 +178,7 @@ func TestMonoComparison(t *testing.T) {
 	measureUpdates(t, "P6B direct", 1, direct, []search.ScopedSearcher{d, d}, probe, func(ctx context.Context) error { return d.Build(ctx, f.sources) })
 	d.observe = nil
 	split := &costs{}
-	before := map[string]uint64{}
-	for id, w := range rig.workers {
-		before[id] = w.Bytes()
-	}
+	before := snapshotWorkers(t, rig.workers)
 	measureUpdates(t, "P6B partitioned", 4, split, []search.ScopedSearcher{m.View(readerID, false), m.View(readerID, true)}, probe, func(ctx context.Context) error {
 		err := m.update(ctx, f.sources[0], "")
 		split.queue, split.bytes = slices.Clone(m.metrics.wait), m.metrics.perOwner
@@ -186,17 +186,9 @@ func TestMonoComparison(t *testing.T) {
 	})
 	checkSource()
 	logMono(t, m, "edit")
-	var rpc uint64
-	for id, w := range rig.workers {
-		delta := w.Bytes() - before[id]
-		rpc += delta
-		t.Logf("P6B %s update_rpc=%d", id, delta)
-	}
-	coordBytes := disk(t, m.sourceDir) + disk(t, m.path)
-	t.Logf("P6B total_update_rpc=%d edit_source_and_manifest=%d direct_git_and_index=%d", rpc, coordBytes, disk(t, filepath.Join(local, "repos"))+disk(t, filepath.Join(local, "index")))
-	for id, dir := range rig.dirs {
-		t.Logf("P6B %s edit_disk=%d", id, disk(t, dir))
-	}
+	coordBytes := disk(t, m.sourceDir) + disk(t, m.path) + disk(t, filepath.Join(rig.root, "p6a-assignments"))
+	logEditCosts(t, "P6B", rig.workers, companion, before, coordBytes, directDisk(t, local))
+	checkCappedCoverage(t, "P6B", m.c, f.sources)
 	for i, digest := range priorInputs {
 		if (digest != m.metrics.inputs[i]) != (monoBucket("000.txt", 4) == i) {
 			t.Fatalf("unexpected content change in bucket %d", i)
@@ -222,19 +214,7 @@ func TestMonoComparison(t *testing.T) {
 	compareMonoFiles(t, d, m, f.sources[0], "sharedNeedle", 500)
 	compareMonoFiles(t, d, m, f.sources[0], "tieNeedle", 3)
 	compareMonoFiles(t, d, m, f.sources[0], "deletedMarker", 10)
-	var cpu time.Duration
-	var peak, bytes int64
-	for id, w := range rig.workers {
-		w.Stop()
-		used, rss := w.Usage()
-		size := disk(t, rig.dirs[id])
-		t.Logf("P6B %s lifetime_cpu=%s peak=%d disk=%d", id, used, rss, size)
-		cpu += used
-		peak += rss
-		bytes += size
-	}
-	coord := disk(t, m.sourceDir) + disk(t, m.path)
-	t.Logf("P6B workers_cpu=%s sum_of_peaks=%d workers_disk=%d source_and_manifest=%d total_partition_disk=%d direct_disk=%d", cpu, peak, bytes, coord, bytes+coord, disk(t, filepath.Join(local, "repos"))+disk(t, filepath.Join(local, "index")))
+	stopComparison(t, "P6B", rig.workers, startCPU)
 	// Roll back to a freshly opened verified direct reader with both peers dead.
 	restored := newDirect(t, local, rig.bin, f.origins, baseline, []string{readerID})
 	defer restored.Close()

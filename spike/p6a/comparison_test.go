@@ -206,10 +206,11 @@ func measureUpdates(t *testing.T, label string, expected int, cost *costs, reade
 		label, len(durations), failures, previous, qps, p95, queue, current, buildDuration, used-cpu, rss, cost.bytes, qps >= 2 && p95 < time.Second && queue < 10*time.Second && current < 20*time.Second && failures == 0)
 }
 
-// TestFleetComparison runs two real worker processes and a coordinator
-// on loopback. These bounded timings are observations, never CI cutoffs.
+// TestFleetComparison runs two real worker processes, on loopback by
+// default. These bounded timings are observations, never CI cutoffs.
 func TestFleetComparison(t *testing.T) {
 	bin := indexBinary(t)
+	startCPU, _ := localUsage(t)
 	ctx := t.Context()
 	f := makeCorpus(t, 8)
 	root, local := t.TempDir(), t.TempDir()
@@ -220,11 +221,13 @@ func TestFleetComparison(t *testing.T) {
 	f.seed(t, baseline)
 	direct := newDirect(t, local, bin, f.origins, baseline, []string{readerID})
 	defer direct.Close()
-	paths := map[string]string{"alpha": t.TempDir(), "beta": t.TempDir()}
+	direct.profile = func(name string, elapsed, verify time.Duration, _ string, size int64) {
+		t.Logf("P6A direct repo=%s index_and_publish=%s standalone_reverification=%s shard_bytes=%d", name, elapsed, verify, size)
+	}
 	workers := map[string]*processPeer{}
 	peers := map[string]Peer{}
-	for id, dir := range paths {
-		p := startProcess(t, id, dir, bin, f.origins)
+	for _, id := range []string{"alpha", "beta"} {
+		p := startProcess(t, id, t.TempDir(), bin, f.origins)
 		workers[id] = p
 		peers[id] = p
 	}
@@ -240,46 +243,30 @@ func TestFleetComparison(t *testing.T) {
 	for i := range f.sources {
 		f.advance(t, i)
 	}
+	refreshOrigins(t, workers)
 	var single, fleet, copied costs
 	direct.observe = func(_ string, wait time.Duration, n int64) { single.build("standalone", wait, n) }
 	c.observe = func(g Grant, wait time.Duration, p Publication) {
+		t.Logf("P6A worker=%s repo=%s epoch=%d queue=%s published=%s", g.Owner, g.Repo, g.Epoch, wait, p.Digest)
 		fleet.build(g.Owner, wait, p.Bytes)
 		copied.build(g.Owner, wait, p.CopiedBytes)
 	}
 	measure(t, "standalone", f, &single, []search.ScopedSearcher{direct, direct}, direct.Build)
-	before := map[string]uint64{}
-	for id, w := range workers {
-		before[id] = w.Bytes()
-	}
+	before := snapshotWorkers(t, workers)
 	measure(t, "distributed", f, &fleet, []search.ScopedSearcher{c.View(readerID, false), c.View(readerID, true)}, c.Reconcile)
 	t.Logf("P6A staged_prior_shard_bytes=%v", copied.bytes)
 	if len(fleet.bytes) != 2 {
 		t.Fatal("one worker did all the work")
 	}
-	var total uint64
-	for id, w := range workers {
-		bytes := w.Bytes() - before[id]
-		total += bytes
-		t.Logf("P6A worker=%s update_rpc_payload=%d", id, bytes)
-	}
+	logEditCosts(t, "P6A", workers, nil, before, disk(t, filepath.Join(root, "p6a-assignments")), directDisk(t, local))
+	checkCappedCoverage(t, "P6A", c, f.sources)
 	must(t, c.Reconcile(ctx, f.sources))
 	if len(fleet.queue) != len(f.sources) {
 		t.Fatal("no-op rebuilt a repository")
 	}
 	checkParity(t, f, direct, c)
 	// Standalone serves the current commits without either worker.
-	var cpu time.Duration
-	var peaks, storage int64
-	for id, w := range workers {
-		w.Stop()
-		used, peak := w.Usage()
-		data := disk(t, paths[id])
-		t.Logf("P6A worker=%s lifetime_cpu=%s peak_bytes=%d disk_bytes=%d", id, used, peak, data)
-		cpu += used
-		peaks += peak
-		storage += data
-	}
-	t.Logf("P6A workers lifetime_cpu=%s sum_of_peaks=%d disk_bytes=%d update_rpc_payload=%d standalone_disk=%d coordinator_disk=%d", cpu, peaks, storage, total, disk(t, local), disk(t, root))
+	stopComparison(t, "P6A", workers, startCPU)
 	if s := sample(ctx, direct, f.sources); s.err != nil || !s.current {
 		t.Fatalf("standalone rollback failed: %+v", s)
 	}
