@@ -1160,6 +1160,10 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 					searchGenerationLeases = append(searchGenerationLeases, generationLease)
 				} else if !errors.Is(rootErr, os.ErrNotExist) {
 					releaseLeases()
+					if revision == "HEAD" && errors.Is(rootErr, focusedindex.ErrControlFileReplaced) &&
+						epoch != s.handoffs.epoch.Load() && s.crossedHandoff(ctx, repo.Name, revisions) {
+						return nil, ErrWholeGenerationChanged
+					}
 					return nil, fmt.Errorf(
 						"read search-generation root for %q: %w", repo.Name, rootErr,
 					)

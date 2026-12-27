@@ -498,6 +498,19 @@ func TestControlFileIdentityRejectsSameShapeReplacement(t *testing.T) {
 	if sameControlFileIdentity(left, right) {
 		t.Fatal("same-shape replacement passed the control-file identity gate")
 	}
+	if err := os.Rename(rightPath, leftPath); err != nil {
+		t.Fatal(err)
+	}
+	var dst map[string]string
+	if err := readObservedControl(t.Context(), leftPath, &dst, left); !errors.Is(err, ErrControlFileReplaced) || dst != nil {
+		t.Fatalf("control replaced after lstat: %v, decoded %v", err, dst)
+	}
+	if err := os.Chtimes(leftPath, stamp, stamp.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := readObservedControl(t.Context(), leftPath, &dst, right); err == nil || errors.Is(err, ErrControlFileReplaced) {
+		t.Fatalf("mistook an in-place change for a rename: %v", err)
+	}
 }
 
 func TestDigestRegularFileContextHonorsCancellation(t *testing.T) {

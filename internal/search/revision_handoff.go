@@ -178,9 +178,22 @@ func (s *Searcher) crossedHandoff(ctx context.Context, name string, revisions []
 	if h != nil {
 		return matches && !h.failed.Load() && !h.aborted.Load()
 	}
-	root, err := focusedindex.ReadSearchGenerationRootContext(ctx, s.indexDir, name)
+	root, err := readHandoffRoot(ctx, s.indexDir, name, focusedindex.ReadSearchGenerationRootContext)
 	return err == nil && root.Prior != nil && slices.Equal(root.Prior.Revisions, revisions) &&
 		!slices.Equal(root.Current.Revisions, revisions)
+}
+
+// Publication renames the mutable root once while the handoff is active.
+// If the rename overtakes a read, discard it and validate the replacement
+// from scratch. Never retry an in-place mutation or an immutable member.
+func readHandoffRoot(ctx context.Context, dir, name string,
+	read func(context.Context, string, string) (focusedindex.SearchGenerationRoot, error),
+) (focusedindex.SearchGenerationRoot, error) {
+	root, err := read(ctx, dir, name)
+	if errors.Is(err, focusedindex.ErrControlFileReplaced) && ctx.Err() == nil {
+		return read(ctx, dir, name)
+	}
+	return root, err
 }
 
 func (s *Searcher) acquireHandoff(ctx context.Context, repo store.Repo) (*wholeLease, error) {
@@ -214,7 +227,7 @@ func (h *revisionHandoff) current(ctx context.Context, repo store.Repo, full, re
 	if _, ok := indexedRevision(repo, "HEAD"); !ok {
 		return false
 	}
-	root, err := focusedindex.ReadSearchGenerationRootContext(ctx, s.indexDir, repo.Name)
+	root, err := readHandoffRoot(ctx, s.indexDir, repo.Name, focusedindex.ReadSearchGenerationRootContext)
 	if err != nil {
 		return false
 	}

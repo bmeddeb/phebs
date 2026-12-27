@@ -24281,7 +24281,10 @@ failed retries followed by success.
   the next commit. Fence it against the exact prior or target revisions,
   the root and publication marker, and check current access. A scan that
   predates the commit must confirm the target HEAD after marker removal.
-  Reject failed or superseded loads and changed files. Recompile a
+  Reject failed or superseded loads and changed files. If atomic
+  publication replaces the mutable root during a handoff read, discard
+  that read and validate the replacement once. In-place changes and
+  immutable shard replacements still fail closed. Recompile a
   crossing query at most once within its deadline, only before delivery.
   A stream with results already sent must report a lost binding.
 - Keep both digest passes. Bounded parallel hashing could shorten a load

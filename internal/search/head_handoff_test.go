@@ -91,6 +91,50 @@ func (f headHandoffFixture) release(t *testing.T) {
 	}
 }
 
+func TestHeadHandoffRootReplacement(t *testing.T) {
+	f := openHeadHandoff(t)
+	changed := errors.New("in-place mutation")
+	replaced := focusedindex.ErrControlFileReplaced
+	for _, tc := range []struct {
+		name   string
+		first  error
+		second error
+		want   error
+		calls  int
+	}{
+		{"publication", replaced, nil, nil, 2},
+		{"repeated replacement", replaced, replaced, replaced, 2},
+		{"invalid replacement", replaced, changed, changed, 2},
+		{"mutation", changed, nil, changed, 1},
+		{"absent", os.ErrNotExist, nil, os.ErrNotExist, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			root, err := readHandoffRoot(t.Context(), f.indexDir, f.prior.Name,
+				func(ctx context.Context, dir, name string) (focusedindex.SearchGenerationRoot, error) {
+					calls++
+					if calls == 1 {
+						if tc.want == nil {
+							f.publish(t)
+						}
+						return focusedindex.SearchGenerationRoot{}, tc.first
+					}
+					if tc.second != nil {
+						return focusedindex.SearchGenerationRoot{}, tc.second
+					}
+					return focusedindex.ReadSearchGenerationRootContext(ctx, dir, name)
+				})
+			if !errors.Is(err, tc.want) || calls != tc.calls {
+				t.Fatalf("got error %v after %d reads", err, calls)
+			}
+			if err == nil && (root.Prior == nil || root.Prior.GenerationDigest != f.priorDigest ||
+				!slices.Equal(root.Current.Revisions, f.next.IndexedRevisions)) {
+				t.Fatal("reread did not return the committed pair")
+			}
+		})
+	}
+}
+
 func TestHeadHandoffRetirement(t *testing.T) {
 	f := openHeadHandoff(t)
 	f.publish(t)

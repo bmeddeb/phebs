@@ -38,6 +38,9 @@ var (
 	ErrMissingScope = errors.New("selected analysis-unit path is missing")
 	ErrSpecialEntry = errors.New("selected analysis-unit path contains a non-regular Git entry")
 	ErrShardSet     = errors.New("invalid focused shard set")
+	// ErrControlFileReplaced distinguishes a path switching between two
+	// regular files from modification of the file being read.
+	ErrControlFileReplaced = errors.New("focused control file replaced during read")
 )
 
 // Request is the strict parent-to-child build contract. OutputDir must be an
@@ -280,6 +283,10 @@ func readControlFileContext(ctx context.Context, path string, destination any) e
 		before.Size() < 0 || before.Size() > maxControlBytes {
 		return errors.New("focused control file is missing, special, or exceeds its limit")
 	}
+	return readObservedControl(ctx, path, destination, before)
+}
+
+func readObservedControl(ctx context.Context, path string, destination any, before os.FileInfo) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -287,6 +294,9 @@ func readControlFileContext(ctx context.Context, path string, destination any) e
 	opened, statErr := file.Stat()
 	if statErr != nil || !sameControlFileIdentity(before, opened) {
 		_ = file.Close()
+		if statErr == nil && opened.Mode().IsRegular() && !os.SameFile(before, opened) {
+			return ErrControlFileReplaced
+		}
 		return errors.New("focused control file changed while opening")
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, maxControlBytes+1))
@@ -302,8 +312,13 @@ func readControlFileContext(ctx context.Context, path string, destination any) e
 	if int64(len(raw)) != before.Size() {
 		return errors.New("focused control file changed while reading")
 	}
-	if !sameControlFileIdentity(before, after) ||
-		!sameControlFileIdentity(after, current) {
+	if !sameControlFileIdentity(before, after) {
+		return errors.New("focused control file changed while reading")
+	}
+	if !sameControlFileIdentity(after, current) {
+		if current.Mode().IsRegular() && !os.SameFile(after, current) {
+			return ErrControlFileReplaced
+		}
 		return errors.New("focused control file changed while reading")
 	}
 	if err := decodeJSONStrict(raw, destination); err != nil {
