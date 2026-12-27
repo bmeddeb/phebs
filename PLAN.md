@@ -24606,6 +24606,48 @@ network measurements to separate CPU and disk effects from network cost.
    staging bytes. Decide independently whether either layout benefits
    from remote ownership.
 
+##### Three-host result and repeat procedure
+
+- **2026-12-27 — Retain direct indexing on both bounded workloads.**
+  [PHEBS-126](https://kite.meddeb.me/phebs/browse/PHEBS-126/) verified
+  two independent worker hosts. The [measurements](./docs/BACKLOG.md#p6-three-host-results)
+  include a separate cost for staging whole repositories. P6A shortened
+  the queue after staging. Direct indexing met the target without that
+  transfer. P6B reduced peak shard storage on each owner, but the edit
+  still rebuilt all four buckets. Keep the remote launcher for comparison
+  on PHEBS-127. The shipping profile and database placement are unchanged.
+
+The [runner](./spike/p6a/testdata/host_run.py) uses three Linux amd64
+hosts with systemd user scopes, cgroup v2, Git and Python 3. The control
+machine needs pinned SSH access to each. Give each host a new private
+directory with a `bin` subdirectory. On Dave, also create `tmp` and
+provide SurrealDB on the runner's PATH. Build once in a clean checkout
+on Dave. Put these binaries in each host's `bin` directory.
+
+- `go test -c -trimpath -o p6.test ./spike/p6a`
+- `go build -trimpath -o zoekt-git-index github.com/sourcegraph/zoekt/cmd/zoekt-git-index`
+- The same Universal Ctags executable named `universal-ctags`.
+- Copy [host_worker.py](./spike/p6a/testdata/host_worker.py) and
+  [host_probe.py](./spike/p6a/testdata/host_probe.py) alongside them.
+
+Supply a trusted local JSON object keyed by `dave`, `mia` and `rose`.
+Each entry has a private IPv4 `ip`, an absolute scratch `dir` and an
+`ssh` argument array including the destination. Use short paths for
+Unix sockets. Check both LAN paths with the probe's server and client
+commands and a fresh shared key on stdin per pair. Then run
+`python3 spike/p6a/testdata/host_run.py hosts.json loopback` and
+repeat with `remote`. Each run includes direct controls. Without
+`PHEBS_P6_HOSTS`, the normal test launcher continues to use loopback.
+
+SSH carries supervisor messages, ephemeral worker credentials and Git
+bundles. Dave connects directly to the private worker endpoints with
+pinned mutual TLS for builds and searches. The worker checks Git refs and
+objects before switching read-only origins. Only the companion uses this
+path for P6B. Bucket contents travel inside the authenticated build RPC.
+Each worker stops on loss of control. Keep its index root across deliberate
+restarts. After the run verify process exit and remove the three provisioned
+directories, including any remaining sockets, data and test tools.
+
 #### PHEBS-127 full monorepo comparison
 
 [Run P6B on the complete T42.1 V4 workload](https://kite.meddeb.me/phebs/browse/PHEBS-127/).

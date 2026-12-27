@@ -6420,7 +6420,10 @@ reduced shard storage per owner, but a one-file update rebuilt every
 bucket. The direct delta was faster and rebuilt fewer bytes.
 
 [PHEBS-126](https://kite.meddeb.me/phebs/browse/PHEBS-126/)
-measures the cost of moving both workloads to Dave, Mia and Rose.
+verified both workloads across Dave, Mia and Rose, including worker
+loss during publication and streaming. [Both decisions](./BACKLOG.md#p6-three-host-results)
+retain direct indexing for the bounded fixtures. The remote harness
+is available for the full-size comparison.
 [PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/) tests
 verified reuse, multi-shard ranking and freshness on the complete
 monorepo. Remote database placement and multiple writers remain

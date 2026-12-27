@@ -401,15 +401,84 @@ These single-host observations establish no production capacity.
 The [test plan](../PLAN.md#p6-follow-up-tests) keeps the workload fixed
 while moving workers, then increases the size of the repository.
 
-- [PHEBS-126](https://kite.meddeb.me/phebs/browse/PHEBS-126/) compares
-  direct, loopback and three-host P6A and P6B. Dave coordinates Mia and
-  Rose. Verify actual remote ownership, network failure behavior and
-  recovery for both layouts.
+- [PHEBS-126](https://kite.meddeb.me/phebs/browse/PHEBS-126/) completed
+  the [bounded three-host comparison](#p6-three-host-results).
 - [PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/) compares
   direct and partitioned search on all 2,031,604 files and 10,000
   services. Prepare bounded transfers, multi-shard ranking and segmented
   catalog support alongside PHEBS-126. Use its tested remote runner for
   the full A → B → A-return sequence.
+
+### P6 three-host results
+
+**2026-12-27 · [PHEBS-126](https://kite.meddeb.me/phebs/browse/PHEBS-126/).**
+Dave ran both direct controls, client probes, the coordinator, local
+SurrealDB and the complete P6B mirror. Mia ran alpha and Rose ran beta.
+The [launcher](../PLAN.md#three-host-result-and-repeat-procedure) used
+identical Linux binaries and fixture commits, fresh indexes and retained
+OS caches. All three hosts had 12 logical CPUs and about 14.9 GiB RAM.
+Dave had a six-CPU, 6 GiB scope. Each remote worker added four CPUs
+and 3 GiB. Median TCP round trips were 0.76 ms to Mia and 0.29 ms
+to Rose. Host scheduling, disk and cache differences also affect these
+short paired observations.
+
+| Workload and layout | Probes | Previous | Queries/s | Search p95 | Queue p95 | Both current |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| P6A direct | 40 | 38 | 46.43 | 4.89 ms | 686 ms | 840 ms |
+| P6A loopback | 26 | 24 | 47.50 | 7.47 ms | 423 ms | 543 ms |
+| P6A remote | 26 | 24 | 44.91 | 14.46 ms | 423 ms | 564 ms |
+| P6B direct | 8 | 6 | 60.44 | 2.98 ms | <1 ms | 130 ms |
+| P6B loopback | 14 | 12 | 51.38 | 8.37 ms | 76 ms | 269 ms |
+| P6B remote | 12 | 10 | 50.92 | 7.89 ms | 83 ms | 228 ms |
+
+Direct rows use the controls paired with the remote run. The loopback
+controls reached current results in 794 ms and 128 ms. Every probe
+succeeded. Previous results carried the original commit and text.
+Two clients paused 40 ms between queries and stopped on their first
+current result. Rate depends on the polling interval and update duration.
+
+- **P6A.** Keep direct indexing for the eight repositories. Workers
+  reduced queue delay, but refreshing their read-only Git origins took
+  another 524 ms and 40,806 bundle bytes before the measured update.
+  The two measured phases total about 1.09 s. Loopback had comparable
+  queue delay without those copies.
+- **P6B.** Keep direct indexing for the 256 paths and companion. Remote
+  ownership lowered the largest cold shard footprint to 543,031 bytes
+  from 782,338. The edit rebuilt 962,659 bytes across all four buckets.
+  Direct rebuilt 2,341 bytes. Both fit the actual host budgets.
+
+| Track and host | CPU seconds | Peak bytes | Edit disk | Retained overlap | RPC bytes | TLS bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| P6A Dave | 5.195 | 181,260,288 | 8 | 8 | — | — |
+| P6A Mia | 2.342 | 95,576,064 | 356,337 | 625,172 | 236,639 | 255,122 |
+| P6A Rose | 1.455 | 89,800,704 | 159,418 | 282,924 | 143,740 | 157,442 |
+| P6A total | 8.992 | 366,637,056 | 515,763 | 908,104 | 380,379 | 412,564 |
+| P6B Dave | 3.910 | 185,212,928 | 252,808 | 252,808 | — | — |
+| P6B Mia | 1.854 | 99,713,024 | 579,426 | 1,122,467 | 316,456 | 322,379 |
+| P6B Rose | 1.470 | 96,993,280 | 419,388 | 838,776 | 237,729 | 242,715 |
+| P6B total | 7.234 | 381,919,232 | 1,251,622 | 2,214,051 | 554,185 | 565,094 |
+
+CPU and memory cover the comparison scopes including direct controls
+and databases on Dave, staging and supervision on workers. Peaks are
+summed independently. The corresponding loopback scopes consumed
+6.670 and 6.109 CPU seconds, peaking at 267,976,704 and 317,386,752
+bytes. Disk counts logical worker data and Dave's assignment file or
+mirror and manifest. Overlap adds old and new worker generations,
+counting the companion once. Excluded are transient scratch, databases,
+the direct control and separately staged origins (40,195 and 1,981
+bytes per worker respectively). Edit traffic counts both directions
+once per worker. TLS includes framing and excludes IP and TCP headers,
+retransmissions and SSH. P6B staged only a 535-byte companion bundle
+on each worker.
+
+HTTP, SSE and MCP checks passed. At a one-file cap all eight repository
+grants or five mixed grants were acknowledged. Worker loss before
+publication returned verified hits in 546 ms and 372 ms respectively.
+An interrupted stream emitted one result then an error with no successful
+receipt. Recovery took 1.85 s and 1.08 s. Manual coordinator restarts
+took 1.22 s and 2.59 s including invalid checkpoint checks. Stale
+replies were rejected, unaffected scopes stayed readable and both
+direct rollbacks passed. Full-size behavior remains open in PHEBS-127.
 
 ## Earlier acceptance criteria and outcomes
 
