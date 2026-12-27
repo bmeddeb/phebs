@@ -37,12 +37,15 @@ func (c wireConn) Read(b []byte) (int, error) {
 	c.count.Add(uint64(n))
 	return n, err
 }
+
 func (c wireConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	c.count.Add(uint64(n))
 	return n, err
 }
+
 func (p *processPeer) WireBytes() uint64 { return p.wire.Load() }
+
 func (p *processPeer) connect(t testing.TB, c rpcCredentials, addr string) {
 	t.Helper()
 	cert, peer := c.pair(t)
@@ -60,6 +63,8 @@ func (p *processPeer) connect(t testing.TB, c rpcCredentials, addr string) {
 
 type hostEndpoint struct{ Host, IP, Socket string }
 type hostStats struct {
+	ScopeCPU  int64 `json:"scope_cpu_us"`
+	ScopePeak int64 `json:"scope_peak_bytes"`
 	Disk, RSS int64
 	PeakDisk  int64 `json:"peak_disk"`
 	CPU       int64 `json:"cpu_ns"`
@@ -117,14 +122,15 @@ func (r *remoteControl) stage(t testing.TB) {
 	start := time.Now()
 	// Only these two source sets are supported. Fail before opening Git
 	// if a partitioned run accidentally includes the full source mirror.
-	if len(r.origins) != 8 && !(len(r.origins) == 1 && r.origins["example.org/p6/r1"] != "") {
+	companionOnly := len(r.origins) == 1 && r.origins["example.org/p6/r1"] != ""
+	if len(r.origins) != 8 && !companionOnly {
 		t.Fatal("unexpected whole-repository origin set")
 	}
 	var sources []map[string]any
 	var size int64
 	for _, repo := range slices.Sorted(maps.Keys(r.origins)) {
-		suffix := strings.TrimPrefix(repo, "example.org/p6/r")
-		if len(suffix) != 1 || suffix[0] < '0' || suffix[0] > '7' {
+		suffix, valid := strings.CutPrefix(repo, "example.org/p6/r")
+		if !valid || len(suffix) != 1 || suffix[0] < '0' || suffix[0] > '7' {
 			t.Fatal("unrecognized fixture")
 		}
 		u, err := url.Parse(r.origins[repo])
@@ -213,7 +219,7 @@ func startRemote(t testing.TB, path, id, root, binary string, origins map[string
 		}
 		r.stopped = true
 		_ = conn.Close()
-		t.Logf("host=%s stopped_cpu=%s peak_rss=%d sampled_peak_disk=%d", h.Host, time.Duration(r.stats.CPU), r.stats.RSS, r.stats.PeakDisk)
+		t.Logf("host=%s stopped_cpu=%s peak_rss=%d sampled_peak_disk=%d scope_cpu_us=%d scope_peak_bytes=%d", h.Host, time.Duration(r.stats.CPU), r.stats.RSS, r.stats.PeakDisk, r.stats.ScopeCPU, r.stats.ScopePeak)
 	})
 	t.Cleanup(p.Stop)
 	ip, _, err := net.SplitHostPort(reply.Addr)

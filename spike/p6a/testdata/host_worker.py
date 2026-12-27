@@ -157,7 +157,14 @@ class Worker:
             return
         self.monitor.join()
         size = disk(self.indexes)
+        # The private systemd scope also includes Git staging, the
+        # supervisor and the disk sampler. Sample before SSH teardown.
+        group = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
+        cg = Path("/sys/fs/cgroup") / group.lstrip("/")
+        cpu = dict(line.split() for line in (cg / "cpu.stat").read_text().splitlines())
         emit(disk=size, peak_disk=max(size, self.peak),
+             scope_cpu_us=int(cpu["usage_usec"]),
+             scope_peak_bytes=int((cg / "memory.peak").read_text()),
              cpu_ns=round((usage.ru_utime + usage.ru_stime) * 1e9),
              rss=usage.ru_maxrss * (1024 if sys.platform.startswith("linux") else 1))
 

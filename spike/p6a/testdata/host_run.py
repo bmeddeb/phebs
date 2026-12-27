@@ -92,6 +92,8 @@ def main():
                 forwards.extend(["-R", remote + ":" + local])
                 endpoints[owner] = dict(Host=name, IP=worker["ip"], Socket=remote)
                 threading.Thread(target=launch, args=(listener, worker, failed), daemon=True).start()
+            sockets = [e["Socket"] for e in endpoints.values()]
+            stack.callback(subprocess.run, command(dave, "rm", "-f", "--", config, *sockets), check=True)
             subprocess.run(dave["ssh"] + ["umask 077; cat > " + shlex.quote(config)],
                            input=json.dumps(endpoints).encode(), check=True)
         ssh = dave["ssh"]
@@ -106,8 +108,6 @@ def main():
                 subprocess.run(command(dave, "rm", "-f", "--", *(e["Socket"] for e in endpoints.values())), check=True)
             if failed:
                 raise RuntimeError(f"worker launch failed: {failed}")
-        if config:
-            subprocess.run(command(dave, "rm", "-f", "--", config), check=True)
 
 
 if __name__ == "__main__":
