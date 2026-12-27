@@ -60,7 +60,9 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
 - **Horizontal scaling.** [P6](#on-demand) now covers
   [many repositories](https://kite.meddeb.me/phebs/browse/PHEBS-124/) and
   [one partitioned monorepo](https://kite.meddeb.me/phebs/browse/PHEBS-125/).
-  Both tracks are in the backlog. Deployment remains unscheduled.
+  The [P6A comparison](./BACKLOG.md#p6a-comparison-on-dave--2026-12-27)
+  retained standalone for the tested workload. P6B remains in the
+  backlog. Deployment remains unscheduled.
 
 ## Historical planning notes
 
@@ -6411,7 +6413,7 @@ workload, resources and acceptance limits before each comparison.
   time to the first current hit from query availability. Compare local
   improvements with the cost of moving inputs and querying several workers.
 
-Both comparisons can start now. P6A defines the common worker protocol.
+P6A supplies an experimental worker protocol and a direct comparison.
 P6B can test partition coverage and ranking locally in parallel, then use
 that protocol for its distributed test. Decide independently whether to
 keep the direct layout, revise a proposal or adopt it for the measured

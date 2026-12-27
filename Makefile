@@ -55,6 +55,11 @@ bin/buf: go.mod go.sum | bin ## compatibility child, pinned by the same go.mod a
 # server derives the documented deterministic repository identities.
 # make dev selects whole-repository indexing. PHEBS_DEV_COHORT=focused keeps
 # the focused Search demo, whose service/relationship authority is unavailable.
+ifeq ($(PHEBS_P6A),1)
+dev: bin/zoekt-git-index
+	PHEBS_ZOEKT_GIT_INDEX=$(abspath bin/zoekt-git-index) \
+		go test -v -count=1 -timeout=5m -run '^TestFleet(Comparison|Recovery)$$' ./spike/p6a
+else
 dev: bin/zoekt-git-index bin/phebs-focused-index bin/buf ui ## boot phebs with embedded UI (ARGS="-config phebs.yaml" for flags)
 	PHEBS_ZOEKT_GIT_INDEX=$(abspath bin/zoekt-git-index) \
 		PHEBS_FOCUSED_INDEX=$(abspath bin/phebs-focused-index) \
@@ -67,6 +72,8 @@ dev: bin/zoekt-git-index bin/phebs-focused-index bin/buf ui ## boot phebs with e
 		PHEBS_CONTRACT_ATLAS_FIXTURE= \
 		PHEBS_THRIFT_FIELD_DEMO_REPO= \
 		go run -tags ui ./cmd/phebs serve $(ARGS)
+
+endif
 
 dev-api: bin/zoekt-git-index bin/phebs-focused-index bin/buf ## backend-only loop: no UI build, placeholder page
 	PHEBS_ZOEKT_GIT_INDEX=$(abspath bin/zoekt-git-index) \
@@ -293,7 +300,7 @@ ci-race: verify-go verify-surreal
 		./internal/store ./internal/sync ./internal/indexer ./internal/search \
 		./internal/extract ./internal/callerpublication ./internal/observationpublication \
 		./cmd/phebs ./internal/api ./internal/dispatchadmission \
-		./internal/lifecycle ./internal/generationscheduler ./internal/storeaccounting ./internal/mcp \
+		./internal/lifecycle ./internal/generationscheduler ./internal/storeaccounting ./internal/mcp ./spike/p6a \
 		-count=1 -timeout=60m
 
 ci-ui: verify-node verify-go

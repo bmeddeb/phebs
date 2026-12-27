@@ -249,6 +249,19 @@ type Stats struct {
 
 // Search compiles raw (T4.1 pre-pass included) and runs one bounded search.
 func (s *Searcher) Search(ctx context.Context, raw string, opts Options) (*Result, error) {
+	return s.ranked(ctx, raw, opts, nil)
+}
+
+// SearchRanked returns each displayed document's native score alongside
+// the ordinary result for merging independent whole-repository readers.
+// Scores never enter the public response or its citation receipt.
+func (s *Searcher) SearchRanked(ctx context.Context, raw string, opts Options) (*Result, []float64, error) {
+	var scores []float64
+	result, err := s.ranked(ctx, raw, opts, &scores)
+	return result, scores, err
+}
+
+func (s *Searcher) ranked(ctx context.Context, raw string, opts Options, scores *[]float64) (*Result, error) {
 	callerCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, s.queryWallTime())
 	defer cancel()
@@ -256,9 +269,9 @@ func (s *Searcher) Search(ctx context.Context, raw string, opts Options) (*Resul
 	// registered or removed. Recompile once under the original deadline,
 	// only for a generation change and only before returning any results.
 	epoch := s.handoffs.epoch.Load()
-	result, err := s.searchOnce(ctx, callerCtx, raw, opts)
+	result, err := s.searchOnce(ctx, callerCtx, raw, opts, scores)
 	if s.retryHandoff(ctx, epoch, err) {
-		return s.searchOnce(ctx, callerCtx, raw, opts)
+		return s.searchOnce(ctx, callerCtx, raw, opts, scores)
 	}
 	return result, err
 }
@@ -268,7 +281,7 @@ func (s *Searcher) retryHandoff(ctx context.Context, epoch uint64, err error) bo
 		(errors.Is(err, ErrWholeGenerationChanged) || errors.Is(err, errWholeMemberReplaced))
 }
 
-func (s *Searcher) searchOnce(ctx, callerCtx context.Context, raw string, opts Options) (*Result, error) {
+func (s *Searcher) searchOnce(ctx, callerCtx context.Context, raw string, opts Options, scores *[]float64) (*Result, error) {
 	compiled, err := s.compile(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -289,6 +302,12 @@ func (s *Searcher) searchOnce(ctx, callerCtx context.Context, raw string, opts O
 		res.Files = res.Files[:maxFiles]
 	}
 	result := toResult(res, compiled.versions)
+	if scores != nil {
+		*scores = make([]float64, len(res.Files))
+		for i := range res.Files {
+			(*scores)[i] = res.Files[i].Score
+		}
+	}
 	if s.Usage != nil {
 		repos := newRepoCollector()
 		for _, f := range result.Files {

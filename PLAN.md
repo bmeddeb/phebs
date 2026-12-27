@@ -24431,3 +24431,60 @@ dominates. Adding owners leaves a single repository's build on one machine.
   verification off the normal query path. Measure worker and coordinator
   costs during steady state, restart, movement and overlapping generations.
   This decision changes no runtime, schema or deployment.
+
+### PHEBS-124 whole-repository worker comparison
+
+- **2026-12-27 — Keep standalone for the measured workload.**
+  [P6A](https://kite.meddeb.me/phebs/browse/PHEBS-124/) now has an
+  [executable comparison](./spike/p6a/comparison_test.go). Run
+  `make dev PHEBS_P6A=1` on a development host with Git and SurrealDB.
+  It starts temporary processes, compares both layouts and exits.
+  The shipping server has no fleet mode. The [P6B proposal](#p6b-distributed-monorepo)
+  remains independent.
+- **Ownership.** The coordinator alone opens the database. It gets
+  repository incarnations, metadata and permissions there. The harness
+  supplies a complete desired snapshot on each reconciliation. An exclusive
+  [registry](./spike/p6a/assignment.go) reserves a new epoch range on
+  disk at startup. Rebuild assignments after restart. Rendezvous hashing
+  picks among authenticated live workers. A local-only source stays pinned.
+  Each job has a unique renewable 30-second lease. The coordinator checks
+  the lease and owner again before switching the in-memory publication.
+  A superseded grant can retire only its own attempt directory.
+- **Process boundary.** Workers use independent private data roots,
+  operator-selected local Git origins and versioned gRPC over mutually
+  authenticated TLS. The test issues fresh pinned certificates on every
+  launch. A restarted worker must re-enroll through Replace even if its
+  name is unchanged. No database credential travels to the worker.
+  One builder per worker bounds child concurrency. Keep at most two
+  live attempts per repository and 4,096 grants including tombstones per
+  worker lifetime. The experiment caps placement at eight workers and
+  64 repositories.
+- **Ranking.** The first comparison found different results at a
+  three-document cutoff. Zoekt scores depend in part on document position
+  in a shard. A fresh rebuild can rank ties differently from a delta
+  index of the same commit. For a normal update on the same owner,
+  [copy the prior publication](./spike/p6a/index_seed.go), verify it through
+  recovery and run the same incremental builder in a new directory.
+  Account for the copy separately from rebuilt shards. Cold failover
+  rebuilds preserve the requested commits. Exact tie order across a
+  change in shard history remains unqualified.
+- **Read path.** Use the current permission set before dispatch and
+  before delivery. Fail closed on changed metadata, missing assignments,
+  stale commits, duplicate responses and missing acknowledgements.
+  Merge by score, repository and path under the existing display limit.
+  Stream one repository batch at a time. Require complete coverage even
+  when the client has reached the limit. Give interactive and agent
+  traffic four and two slots respectively, with two per identity per class.
+  Bound RPCs to 1 MiB requests, 4 MiB responses and 32 MiB of results per
+  worker per query. An overtaken ranked query can reserve one retry under
+  its original ten-second deadline, delaying publication while it reads.
+  Permission and owner changes still invalidate the attempt. A stream
+  cannot retry after delivery.
+- **Limits.** The experiment uses preauthenticated fixture identities,
+  explicit Git revisions and one operator catalog for service queries.
+  It exercises the public search handlers and a local MCP client. Both
+  workers access the same fixture origins through separate clones.
+  Production discovery, remote Git credentials, a shared catalog service,
+  multi-host networking, coordinator failover and deployment remain
+  outside this comparison. Standalone queries do not allocate a score
+  list or contact peers.

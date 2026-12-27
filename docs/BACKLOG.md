@@ -216,6 +216,65 @@ whole repositories that each fit on one worker.
    source that cannot move. Measure the interval to the first correct
    result for a recoverable source and verify standalone recovery.
 
+#### P6A comparison on Dave · 2026-12-27
+
+**Decision.** Keep standalone for this workload. The
+[prototype](../PLAN.md#phebs-124-whole-repository-worker-comparison)
+meets the local objectives with two workers. Standalone meets them too.
+Parallel builders shortened the longest queue wait in this observation.
+There is no measured single-node capacity failure or independent ownership
+requirement here.
+
+The [demo](../spike/p6a/comparison_test.go) used eight repositories with
+2, 3, 4, 8, 16, 32, 64 and 128 files on one Linux amd64 host. Each had
+one changed file and a stable tag. Two clients queried all repositories
+at 40 ms intervals plus request time while the builds ran. Each client
+stopped at its first result containing all eight current commits. Dave
+had 12 CPUs and 14.89 GiB physical RAM. The coordinator ran one build
+lane in standalone mode or assigned one lane to each of two separate
+worker processes on loopback. The [ticket](https://kite.meddeb.me/phebs/browse/PHEBS-124/)
+records the targets set before measurement.
+
+| Signal | Local objective | Standalone | Two workers |
+| --- | ---: | ---: | ---: |
+| Successful searches during updates | No errors | 46 / 46 | 36 / 36 |
+| Completed searches per second | ≥ 2 | 46.7 | 46.6 |
+| Search p95 | < 1 s | 4.8 ms | 5.7 ms |
+| Queue p95 | < 10 s | 785 ms | 624 ms |
+| Both clients current from build start | < 20 s | 970 ms | 768 ms |
+| First correct hit after worker loss | < 20 s | N/A | 208 ms |
+
+The direct update used 1.31 CPU seconds including reaped children and
+rebuilt 17,560 shard bytes. The coordinator used 0.086 CPU seconds during
+the distributed update. Workers copied 56,808 prior shard bytes and rebuilt
+17,788 bytes. The update exchanged 468,559 bytes of RPC payload, excluding
+protocol overhead and Git access. The table below reports worker process
+lifetimes including cold build and transport comparisons. Peak memory
+is the largest individual process high-water mark including reaped children.
+Live database children are excluded. Disk counts logical file bytes once
+per inode. The two layouts shared the same test driver, which reached
+95.7 MB. Its peak cannot be attributed to either layout alone.
+
+| Worker | CPU seconds | Peak bytes | Disk bytes | Updated shard bytes | Update RPC payload bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| alpha | 1.72 | 94,830,592 | 355,693 | 11,117 | 291,567 |
+| beta | 1.09 | 83,951,616 | 159,003 | 6,671 | 176,992 |
+| Both workers | 2.81 | 178,782,208 summed peaks | 514,696 | 17,788 | 468,559 |
+
+The coordinator directory used 307,105 bytes, giving 821,801 bytes with
+both workers. Standalone used 846,429 bytes. These small inputs and
+closed-loop timings establish no throughput ceiling or multi-host result.
+
+The [transport comparison](../spike/p6a/parity_test.go) checks HTTP,
+SSE and MCP across ten cases and both layouts, including a top-three
+cutoff, revisions, service scope, visibility and revocation. The
+[recovery test](../spike/p6a/recovery_test.go) kills a worker between
+build and publication and tests loss, rejoin, restart and pinned sources
+with SurrealDB and PostgreSQL. Stop both workers and verify that the
+standalone index still serves the exact commits. A deployment decision
+requires a representative workload or an operator need and a solution
+for tie ordering across a cold rebuild.
+
 ### P6B · One large monorepo
 
 [PHEBS-125](https://kite.meddeb.me/phebs/browse/PHEBS-125/) partitions
