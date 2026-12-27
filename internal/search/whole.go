@@ -99,6 +99,7 @@ type wholeCacheLoad struct {
 }
 
 type wholeLease struct {
+	handoff    *revisionHandoff
 	cache      *wholeCache
 	repo       *wholeRepoCache
 	entry      *wholeCacheEntry
@@ -113,6 +114,7 @@ type ExactGenerationReader struct {
 	mu        sync.Mutex
 	entry     *wholeCacheEntry
 	admission chan struct{}
+	borrowed  *wholeLease
 }
 
 // WholeGenerationWarmingTimeout bounds one cache-owned validation or exact
@@ -150,6 +152,10 @@ func newWholeCache(indexDir string) *wholeCache {
 func OpenExactGenerationReader(
 	ctx context.Context, indexDir, repository, digest string,
 ) (*ExactGenerationReader, error) {
+	return openExactGenerationReader(ctx, indexDir, repository, digest, nil)
+}
+
+func openExactGenerationReader(ctx context.Context, indexDir, repository, digest string, cache *wholeCache) (*ExactGenerationReader, error) {
 	loadCtx, cancel := context.WithTimeout(ctx, WholeGenerationWarmingTimeout)
 	defer cancel()
 	select {
@@ -174,25 +180,28 @@ func OpenExactGenerationReader(
 		info:       controls.ReceiptFileInfo,
 		changeTime: fileInfoChangeTime(controls.ReceiptFileInfo),
 	}
-	entry, err := (&wholeCache{}).load(
-		loadCtx, controls.Directory, repository, digest, controls.Receipt.Revisions, 0,
-	)
-	if err != nil {
-		return nil, err
+	var reader ExactGenerationReader
+	if cache != nil {
+		reader.entry, reader.borrowed = cache.borrowRevisionReader(repository, controls)
 	}
-	if entry == nil || entry.searcher == nil {
-		closeWholeEntry(entry)
+	if reader.entry == nil {
+		reader.entry, err = (&wholeCache{}).load(loadCtx, controls.Directory, repository, digest, controls.Receipt.Revisions, 0)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if reader.entry == nil || reader.entry.searcher == nil {
+		reader.Close()
 		return nil, errors.New("exact whole-repository reader is unavailable")
 	}
-	entry.fingerprint = append(entry.fingerprint, receiptIdentity)
-	if err := exactGenerationReaderFence(loadCtx, entry); err != nil {
-		closeWholeEntry(entry)
+	reader.entry.fingerprint = append(reader.entry.fingerprint, receiptIdentity)
+	if err := exactGenerationReaderFence(loadCtx, reader.entry); err != nil {
+		reader.Close()
 		return nil, err
 	}
 	admitted = false
-	return &ExactGenerationReader{
-		entry: entry, admission: exactGenerationReaderSlots,
-	}, nil
+	reader.admission = exactGenerationReaderSlots
+	return &reader, nil
 }
 
 // Search runs one bounded query between complete file-identity fences.
@@ -235,7 +244,12 @@ func (reader *ExactGenerationReader) Close() {
 		return
 	}
 	reader.mu.Lock()
-	closeWholeEntry(reader.entry)
+	if reader.borrowed != nil {
+		reader.borrowed.release()
+		reader.borrowed = nil
+	} else {
+		closeWholeEntry(reader.entry)
+	}
 	reader.entry = nil
 	if reader.admission != nil {
 		<-reader.admission
@@ -1203,6 +1217,9 @@ func (l *wholeLease) current(
 	repo store.Repo,
 	full bool,
 ) bool {
+	if l != nil && l.handoff != nil {
+		return l.handoff.current(ctx, repo, full, true)
+	}
 	if l == nil || ctx.Err() != nil ||
 		!wholeRepoIdentityMatches(repo, l.entry.revisions) ||
 		focusedindex.IsPublishing(l.entry.directory, l.repository) {
@@ -1251,6 +1268,10 @@ func (l *wholeLease) selectedCurrent(ctx context.Context, full bool) bool {
 }
 
 func (l *wholeLease) release() {
+	if l != nil && l.handoff != nil {
+		l.handoff.release()
+		return
+	}
 	if l == nil {
 		return
 	}
@@ -1265,7 +1286,7 @@ func (l *wholeLease) release() {
 }
 
 func (l *wholeLease) invalidate() {
-	if l == nil {
+	if l == nil || l.handoff != nil {
 		return
 	}
 	l.repo.mu.Lock()

@@ -4054,12 +4054,25 @@ publication validation, then again from the descriptor-stable mmap before it
 can serve. This closes mixed-member, replacement-race, and watcher-delay false
 negatives without a sleep; budget the bounded two-pass cold cost for a newly
 published large repository.
-If the request deadline expires while that same cache-owned validation or
+
+When a live configuration reload or a browser save changes branches or
+tags and HEAD stays at the same commit, ordinary All code searches can
+continue across publication. The server keeps the previous verified
+whole-repository reader for HEAD and starts loading its replacement
+even if nobody searches. Results still identify the commit searched.
+Users can keep searching the updated repository and other repositories
+they can access. A removed selector stops working when the indexed
+revision set changes. A new selector needs its own current reader.
+A cold open of the retained generation can add indexing time. This
+handoff requires a valid immutable generation and does not cover
+changes of HEAD, focused indexes, forced repairs or server restarts.
+
+If the request deadline expires while the required cache-owned validation or
 exact-reader fill is still active, `/api/search` returns status 409 with the
 fixed detail `search generation is warming; retry`. The validation continues
 under its independent ten-minute ceiling. The same retry response applies
-when a visible whole or focused repository is publishing or its bound
-generation changes during a query. The MCP `search_code` tool returns
+when a visible repository is publishing without a usable handoff
+or its bound generation changes during a query. The MCP `search_code` tool returns
 the same detail as a tool error with no structured results. Discard partial
 stream results on this error and retry the entire query within the original
 time budget. Investigate a persistent

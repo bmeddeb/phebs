@@ -24237,3 +24237,32 @@ failed retries followed by success.
   write. No per-session lock, cache, background job, schema migration or
   change to sync, indexing, publication or startup is needed. The cost
   of reading the Git tree remains unchanged.
+
+### PHEBS-122 search during live revision edits
+
+- **2026-12-27 — Keep HEAD searchable across a selector change.**
+  A HEAD query binds every visible repository before applying its
+  expression. Skipping a warming repository could produce a false empty
+  result. Instead, for ordinary whole-repository updates with identical
+  HEAD, pin the previous immutable generation before the index worker
+  can publish or reactivate. Use it only for HEAD. Require the exact old
+  or intended new revision set, the retained generation digest, matching
+  file identities and current visibility. Reject foreign markers. An
+  aborted edit can finish an existing read only on the unchanged root.
+- Start the regular cache fill after a successful change, even when idle.
+  Explicit revision queries still follow the committed selector set.
+  Retire the extra reader after the fill or abort and release its pin with
+  the last query. A failed fill ends the handoff. Queries then follow the
+  normal validation and repair path. A non-streaming query crossing the
+  switch can recompile once on a generation change within its deadline.
+- Open the searcher before starting the index worker. No startup scan,
+  sync tick, no-op or new child process is needed for this handoff.
+  Outside edits, search checks an atomic flag. During an edit, bound
+  readers recheck controls, file identities and permissions. Link changes
+  and their ctime records share one lock. Preparation holds the mirror
+  lock outside the publication lock. Reuse verified static mappings by
+  checking the same inodes under immutable paths. A directory watcher
+  requires a separate two-pass cold open. The two existing exact-reader
+  slots bound these pins and mappings. The regular two-slot cache still
+  owns new loads. Both generations may be mapped together, with no extra
+  copy on disk. Changing HEAD remains separate work under PHEBS-118.

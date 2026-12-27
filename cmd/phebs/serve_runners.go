@@ -1159,6 +1159,9 @@ func startServeIndexPipeline(d *serveDeps) error {
 				return admissionErr
 			},
 		}
+		if d.semanticLaunch == nil {
+			ix.BeginRevisionChange = d.searcher.BeginRevisionChange
+		}
 		if d.exact.reuse != nil {
 			ix.OnReuse = d.exact.reuse.observeIndex
 		}

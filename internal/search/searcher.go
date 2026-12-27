@@ -34,6 +34,7 @@ type Searcher struct {
 	focused        *focusedCache
 	whole          *wholeCache
 	generationPins *focusedindex.SearchGenerationPins
+	handoffs       revisionHandoffs
 
 	wholeRepairMu sync.Mutex
 	wholeRepairs  map[string]wholeRepairRequest
@@ -157,6 +158,7 @@ func (s *Searcher) Close() {
 	}
 	if s.whole != nil {
 		s.whole.close()
+		s.handoffs.warming.Wait()
 	}
 	if s.z != nil {
 		s.z.Close()
@@ -250,6 +252,18 @@ func (s *Searcher) Search(ctx context.Context, raw string, opts Options) (*Resul
 	callerCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, s.queryWallTime())
 	defer cancel()
+	// A request can take its store snapshot just before the handoff is
+	// registered or removed. Recompile once under the original deadline,
+	// only for a generation change and only before returning any results.
+	epoch := s.handoffs.epoch.Load()
+	result, err := s.searchOnce(ctx, callerCtx, raw, opts)
+	if errors.Is(err, ErrWholeGenerationChanged) && ctx.Err() == nil && epoch != s.handoffs.epoch.Load() {
+		return s.searchOnce(ctx, callerCtx, raw, opts)
+	}
+	return result, err
+}
+
+func (s *Searcher) searchOnce(ctx, callerCtx context.Context, raw string, opts Options) (*Result, error) {
 	compiled, err := s.compile(ctx, raw)
 	if err != nil {
 		return nil, err
@@ -1046,6 +1060,20 @@ func (s *Searcher) compile(ctx context.Context, raw string) (*compiledSearch, er
 		focused := repo.IndexedAnalysisUnit != nil &&
 			repo.IndexedAnalysisUnit.SearchIndexPosture ==
 				analysisunit.SearchIndexFocused
+		if !focused && revision == "HEAD" && s.handoffs.present.Load() {
+			lease, err := s.acquireHandoff(ctx, repo)
+			if err != nil {
+				releaseLeases()
+				return nil, err
+			}
+			if lease != nil {
+				wholeLeases = append(wholeLeases, lease)
+				baseRevisions[repo.Name] = indexed
+				branchRepos[indexed.Branch] = append(branchRepos[indexed.Branch], repo.Name)
+				versions[repo.Name] = indexed.Commit
+				continue
+			}
+		}
 		if focusedindex.IsPublishing(s.indexDir, repo.Name) {
 			releaseLeases()
 			if focused {

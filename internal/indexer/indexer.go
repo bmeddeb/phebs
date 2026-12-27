@@ -315,6 +315,10 @@ type Indexer struct {
 	// directory or child is created. T35.3 uses it for hard-watermark refusal.
 	AdmitDerived func(context.Context, int64) error
 
+	// BeginRevisionChange protects an unchanged HEAD during selector changes.
+	// Complete exactly once after publication or abort, including reactivation.
+	BeginRevisionChange func(context.Context, store.Repo, []store.IndexedRevision) (func(bool), error)
+
 	// OnIndexed, when set, runs once the indexed state is known current — the
 	// index→candidate chain hook, mirroring how sync chains index. It also runs
 	// on an unchanged-HEAD short circuit: if persisting the successor job failed
@@ -436,6 +440,17 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 			return fmt.Errorf("index %s: derived-artifact admission: %w", repo.Name, err)
 		}
 	}
+	committed := false
+	if ix.BeginRevisionChange != nil && unit == nil && repo.IndexedAnalysisUnit == nil && !force &&
+		head == repo.IndexedCommitHash && !revisionsEqual(revisions, repo.IndexedRevisions, head) {
+		finish, err := ix.BeginRevisionChange(ctx, repo, revisions)
+		if err != nil {
+			return fmt.Errorf("index %s: prepare revision change: %w", repo.Name, err)
+		}
+		if finish != nil {
+			defer func() { finish(committed) }()
+		}
+	}
 	publish := func(fn func() error) error {
 		current, err := ix.Snapshots.WithRevisions(snap, repo.Name, fn)
 		if !current {
@@ -460,6 +475,7 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 			return err
 		}
 		if reactivated {
+			committed = true
 			ix.verbosef("index %s: reactivated retained prior search generation", repo.Name)
 			if err := ix.afterIndexed(ctx, repo.Name, head); err != nil {
 				return err
@@ -752,6 +768,7 @@ func (ix *Indexer) Index(ctx context.Context, repo store.Repo, force bool) error
 	}); err != nil {
 		return err
 	}
+	committed = true
 	totalShardBytes := dirBytes(indexDir)
 	shardBytes.Set(totalShardBytes)
 	ix.verbosef(

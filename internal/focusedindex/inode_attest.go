@@ -107,6 +107,7 @@ func latestAttested(info os.FileInfo, since ChangeTime) bool {
 // recordAttestedTransition appends after to the inode's chain when before is
 // the same inode, size and modification time, and before's ctime is either
 // the chain's newest value or starts a new chain.
+// The caller holds the attestation lock.
 func recordAttestedTransition(before, after os.FileInfo) {
 	if before == nil || after == nil || !os.SameFile(before, after) ||
 		before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
@@ -117,8 +118,6 @@ func recordAttestedTransition(before, after os.FileInfo) {
 	if !ok || !from.Available || !to.Available {
 		return
 	}
-	attestations.Lock()
-	defer attestations.Unlock()
 	chain := attestations.chains[key]
 	if chain != nil && (chain.size != after.Size() || !chain.modified.Equal(after.ModTime()) ||
 		chain.ctimes[len(chain.ctimes)-1] != from) {
@@ -161,6 +160,10 @@ func attestedOperation(path string, op func() error) error {
 	if err != nil || !os.SameFile(before, opened) {
 		return op()
 	}
+	// A reader of the immutable generation can see the new ctime as soon
+	// as the flat link is removed. Keep that lookup behind the record.
+	attestations.Lock()
+	defer attestations.Unlock()
 	if err := op(); err != nil {
 		return err
 	}

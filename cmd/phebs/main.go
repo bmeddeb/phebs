@@ -734,9 +734,6 @@ func serve(ctx context.Context, args []string) (retErr error) {
 		return err
 	}
 	startServeMaintenance(d)
-	if err := startServeIndexPipeline(d); err != nil {
-		return err
-	}
 	if err := startServeTypedIndex(d); err != nil {
 		return err
 	}
@@ -744,6 +741,9 @@ func serve(ctx context.Context, args []string) (retErr error) {
 
 	newServeVisibility(d)
 	if err := openServeSearcher(d); err != nil {
+		return err
+	}
+	if err := startServeIndexPipeline(d); err != nil {
 		return err
 	}
 	apiOpts, err := newServeAPIOptions(d)
