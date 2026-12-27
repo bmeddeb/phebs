@@ -12,7 +12,6 @@ async function check(page: Page, fixture: Awaited<ReturnType<typeof navigationFi
     await Promise.all(document.getAnimations().filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})))
   })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') })
   const violations = await page.evaluate(async () => {
     const axe = (window as unknown as { axe: { run: (options: unknown) => Promise<{ violations: unknown[] }> } }).axe
     return (await axe.run({ runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } })).violations
@@ -24,6 +23,9 @@ async function check(page: Page, fixture: Awaited<ReturnType<typeof navigationFi
 }
 
 test.beforeEach(async ({ page }, info) => {
+  // The embedded UI disallows inline script tags. Install axe once per
+  // document before navigation and retain the server's production CSP.
+  await page.addInitScript({ path: require.resolve('axe-core/axe.min.js') })
   const width = info.title.endsWith('390') ? 390 : 1280
   await page.setViewportSize({ width, height: 900 })
   await page.emulateMedia({ colorScheme: width === 390 ? 'dark' : 'light', reducedMotion: 'reduce' })
