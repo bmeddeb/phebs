@@ -396,6 +396,21 @@ These single-host observations establish no production capacity.
   adopt it for the tested workload, revise it or keep standalone. Document
   any remaining limits. Passing one track does not qualify the other.
 
+### P6 follow-up tests
+
+The [test plan](../PLAN.md#p6-follow-up-tests) keeps the workload fixed
+while moving workers, then increases the size of the repository.
+
+- [PHEBS-126](https://kite.meddeb.me/phebs/browse/PHEBS-126/) compares
+  direct, loopback and three-host P6A and P6B. Dave coordinates Mia and
+  Rose. Verify actual remote ownership, network failure behavior and
+  recovery for both layouts.
+- [PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/) compares
+  direct and partitioned search on all 2,031,604 files and 10,000
+  services. Prepare bounded transfers, multi-shard ranking and segmented
+  catalog support alongside PHEBS-126. Use its tested remote runner for
+  the full A → B → A-return sequence.
+
 ## Earlier acceptance criteria and outcomes
 
 T31.1 bounded pipeline diagnostics and Epic 32's complete microservice v2

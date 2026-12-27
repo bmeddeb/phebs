@@ -2804,15 +2804,16 @@ other writer versions is handled by rebuilding derived shards from bare reposito
 
 ### 1.2 Fleet profile (P6)
 
-P6 has two proposed ways to distribute indexing and search. Choose by the
-measured bottleneck. Standalone remains the supported deployment.
+Both P6 prototypes ran on one host. The [next comparisons](#p6-follow-up-tests)
+separate the cost of running workers on different hosts from the cost of
+partitioning a full monorepo. Standalone remains the supported deployment.
 
 | Track | When to evaluate it | Unit of work |
 | --- | --- | --- |
 | [P6A · Many repositories](https://kite.meddeb.me/phebs/browse/PHEBS-124/) | Repositories compete for queue time, disk or CPU, or deployment requires separate owners. | A whole repository with its mirror and direct index. Each repository fits on one worker. |
 | [P6B · One large monorepo](https://kite.meddeb.me/phebs/browse/PHEBS-125/) | One repository alone exceeds a worker's build, validation, freshness or index storage budget. | Groups of paths within one immutable repository snapshot. Multiple workers build and serve it together. |
 
-The proposals share one worker protocol. A fleet could keep small
+The prototypes share one worker protocol. A fleet could keep small
 repositories whole and divide one large repository. Changing the physical
 layout must preserve repository names, permissions and commit citations.
 See the [P6 horizontal scaling decision](#p6-horizontal-scaling),
@@ -24555,3 +24556,123 @@ dominates. Adding owners leaves a single repository's build on one machine.
   indexes, extraction and production catalog publication are outside
   this comparison. The direct manifest, database schema, public endpoints
   and normal development command remain unchanged.
+
+### P6 follow-up tests
+
+- **2026-12-27 — Measure host placement and repository size separately.**
+  [PHEBS-124](#phebs-124-whole-repository-worker-comparison) and
+  [PHEBS-125](#phebs-125-partitioned-repository-comparison) exercised
+  separate processes on Dave. Both retained the direct layout for their
+  workloads. First move the same bounded work to Mia and Rose. Then test
+  P6B on the complete repository. Prepare the full-size builder and direct
+  baseline in parallel with the three-host harness. Use that harness for
+  the full remote run once it passes the bounded comparison.
+
+#### PHEBS-126 three-host comparison
+
+[Run both tracks on Dave, Mia and Rose](https://kite.meddeb.me/phebs/browse/PHEBS-126/).
+Keep the revision, inputs, client probes and cache conditions fixed across
+three layouts. Compare direct on Dave, two workers on Dave over loopback,
+and one worker each on Mia and Rose. Record host differences alongside
+network measurements to separate CPU and disk effects from network cost.
+
+| Host | Test responsibility | Data boundary |
+| --- | --- | --- |
+| Dave | Client probes, coordinator, sole store writer and direct baseline | Isolated local store and the complete P6B Git mirror |
+| Mia | First worker | Private build and reader roots, verified local origins for whole repositories |
+| Rose | Second worker | Separate private roots and verified whole-repository origins |
+
+1. **Prepare the hosts.** Record actual CPU, effective memory, free disk,
+   tool versions, clock offsets, round-trip time and available bandwidth.
+   Check both remote identities and compatible protocol, index and reader
+   versions. Replace the [loopback launcher](./spike/p6a/process_test.go)
+   with an opt-in test runner using explicit endpoints and pinned mutual
+   TLS. Keep database credentials on Dave. Use isolated ports and data,
+   and remove test processes, keys and scratch files on exit.
+2. **Hold the workloads fixed.** Run the [eight-repository comparison](./spike/p6a/comparison_test.go)
+   and the [256-path comparison](./spike/p6a/mono_comparison_test.go)
+   with four buckets and a whole companion. Provision matching read-only
+   sources for whole repositories. Only assigned, verified bucket inputs
+   cross the network for the monorepo. Record host identity, grants,
+   builds and query acknowledgements from both workers. A local substitute
+   leaves the three-host result open.
+3. **Exercise the boundary.** Refuse an unknown or incompatible peer.
+   Delay a bucket, interrupt connectivity during publication and after
+   streaming starts, then return the previous owner with a late reply.
+   Verify epoch fencing, unaffected scopes, explicit errors on missing
+   coverage, recovery from verified inputs, manual coordinator restart
+   and rollback to direct search. Measure the first verified hit after
+   each loss. Report wire bytes separately from RPC payload and Git
+   staging bytes. Decide independently whether either layout benefits
+   from remote ownership.
+
+#### PHEBS-127 full monorepo comparison
+
+[Run P6B on the complete T42.1 V4 workload](https://kite.meddeb.me/phebs/browse/PHEBS-127/).
+Use the [native generator](./spike/t421/combined_scale_native_linux_test.go)
+and verify the full commit IDs and catalog versions against the
+[continuous run](./spike/t421/results/phebs-116-continuous-v0.3.30.json).
+Each epoch has **2,031,604 regular files and 10,000 services**.
+
+| Epoch | Commit prefix | Required transition |
+| --- | --- | --- |
+| Cold A | `d84f49c0` | Import the full tree and initial catalog into a fresh data root. |
+| B | `c11484fd` | Change one unowned structural file and rename `svc.load-05000` to `svc.load-05000-b`. |
+| A-return | `67758255` | Restore the original content and service name at a distinct commit. Verify citations use the returning commit. |
+
+**Scale the implementation before the run.** The [current planner](./spike/p6a/mono_source.go)
+allows up to 4,096 records across at most 16 buckets. Each bucket is
+limited to 500 entries and 512 KiB of included blob data. The prototype's
+service catalog reader accepts up to
+[4,000 services](./internal/servicecatalog/catalog.go). The full workload
+requires the following changes.
+
+- Stream the exact census into bounded, independently verified chunks.
+  Page manifests and rank history. Keep repository-wide accounting,
+  per-transfer limits, backpressure, cancellation and renewable grants.
+  Budget for the full mirror, the largest bucket, overlapping generations
+  and restore space on each host. Set phase deadlines from those budgets
+  in place of the prototype's two-minute update timeout.
+- Support several shards per bucket and direct builds spanning multiple
+  shards. Prove global top-K ordering across ties and revision changes
+  without buffering all matches. Require complete coverage even after
+  the display cap. Reuse shard bytes only after verifying content,
+  policy, branch metadata and the new generation binding. Measure how
+  much the one-file edit actually rebuilds.
+- Bind the segmented v3 catalog to the partitioned generation. Verify
+  service readiness, the renamed row and all 10,000 services at each
+  commit. Track evidence settlement and catalog convergence separately
+  from search. Label a smaller fixture or a search-only run as partial.
+
+**Compare on the same revision.** Measure the direct delta builder and
+verified HEAD handoff on Dave against the three-host partitioned layout.
+Use fresh roots per layout and mode. Keep the service live through B and
+A-return for the continuous test. Run the restart control separately.
+Follow the [freshness clocks](./docs/BACKLOG.md#continuous-updates-and-traced-restarts).
+Time cold and restart results from launch after import, and live updates
+from the start of import. Probe the exact root `go.mod` hit, changed and
+unchanged paths, and the affected service. Distinguish valid previous
+HEAD answers from failures and time to the first current result. The
+[earlier replay](https://github.com/bmeddeb/phebs/pull/272) supplies
+historical context. Use the fresh direct run for the comparison.
+
+#### Evidence and decisions
+
+For both tickets, record target latency, throughput, freshness, recovery
+and resource limits before measuring. Compare HTTP and MCP ordering,
+counts, limits and citations with the direct reader. Check SSE coverage,
+service overlap, symbols, explicit revisions, revoked permissions and
+late failures. Require zero unauthorized or mixed-generation hits and
+zero silent partial successes. A failure after emission invalidates the
+stream. Verify rollback or restore from a trusted checkpoint and exact
+Git input after worker loss.
+
+Report per-host and total CPU, memory peaks, disk and transfer bytes.
+Separate queueing, census, transfer, build, verification, reader admission
+and publication. Include search p95, throughput, failed requests, previous
+HEAD hits, first current hits and recovery time. Identify the limiting
+stage and record whether to retain direct indexing, revise the design or
+adopt it for the measured workload. If a host or resource budget prevents
+completion, record the limiting resource and the untested cases. These
+opt-in tests leave the deployment, database ownership and release gates
+unchanged.

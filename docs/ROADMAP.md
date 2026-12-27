@@ -62,8 +62,9 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   [one partitioned monorepo](https://kite.meddeb.me/phebs/browse/PHEBS-125/).
   The [P6A comparison](./BACKLOG.md#p6a-comparison-on-dave--2026-12-27)
   retained standalone. The [P6B comparison](./BACKLOG.md#p6b-comparison-on-dave--2026-12-27)
-  retained direct indexing for the tested workload. Deployment remains
-  unscheduled.
+  retained direct indexing for the tested workload. The
+  [next tests](../PLAN.md#p6-follow-up-tests) cover three physical hosts
+  and the full 2,031,604-file monorepo. Deployment remains unscheduled.
 
 ## Historical planning notes
 
@@ -6416,11 +6417,14 @@ workload, resources and acceptance limits before each comparison.
 
 Both comparisons used the same experimental worker protocol. P6B
 reduced shard storage per owner, but a one-file update rebuilt every
-bucket. The direct delta was faster and rebuilt fewer bytes. Revisit
-partitioning when a representative workload exceeds one worker's budget.
-Evaluate verified reuse, rank compatibility across several direct shards
-and transfer costs on separate hosts before deployment. Remote database
-placement and multiple writers remain separate decisions.
+bucket. The direct delta was faster and rebuilt fewer bytes.
+
+[PHEBS-126](https://kite.meddeb.me/phebs/browse/PHEBS-126/)
+measures the cost of moving both workloads to Dave, Mia and Rose.
+[PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/) tests
+verified reuse, multi-shard ranking and freshness on the complete
+monorepo. Remote database placement and multiple writers remain
+separate decisions.
 
 Standalone remains the supported development and small-deployment profile.
 
