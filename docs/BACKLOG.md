@@ -184,6 +184,79 @@ changed. Trace catalog reconciliation, deferred work and selection
 separately. Polling and overlapping work prevent us from attributing the
 whole interval to catalog processing.
 
+## P6 horizontal scaling
+
+The [P6 decision](../PLAN.md#p6-horizontal-scaling) proposes two tracks.
+Both start from the current standalone server and follow the
+[roadmap criteria](./ROADMAP.md#on-demand). Each numbered step is a
+separate change. Evaluate the two layouts independently using one worker
+protocol.
+
+### P6A · Many repositories
+
+[PHEBS-124](https://kite.meddeb.me/phebs/browse/PHEBS-124/) distributes
+whole repositories that each fit on one worker.
+
+1. **Baseline.** Mix unevenly sized repositories, simultaneous updates
+   and interactive and agent queries. Record queue delay, throughput,
+   freshness and p95. Identify the resource limit or ownership requirement.
+2. **Assignments.** Run a coordinator and at least two workers with
+   separate data directories. Test authenticated membership, placement,
+   lease expiry, duplicate jobs and restart with each coordinator store.
+   A delayed attempt must lose authority to publish, read or remove data
+   after reassignment.
+3. **Search.** Query multiple owners through one endpoint. Compare with
+   direct results, including a hidden repository, an unrelated visible
+   repository, a filtered query and a permission revoked during execution.
+   Assert bounded fan-out, cancellation and separate traffic budgets.
+   Reject a missing peer acknowledgement even at the SSE display limit.
+4. **Recovery.** Interrupt an owner during publication. Demonstrate
+   automatic reassignment, rebuild and stale-owner rejection on rejoin.
+   Scopes independent of the lost owner keep working. Exercise a local-only
+   source that cannot move. Measure the interval to the first correct
+   result for a recoverable source and verify standalone recovery.
+
+### P6B · One large monorepo
+
+[PHEBS-125](https://kite.meddeb.me/phebs/browse/PHEBS-125/) partitions
+one repository. Steps 1 and 2 can start alongside P6A. Step 3 uses its
+assignment protocol.
+
+1. **Baseline.** Use the [freshness measurements](#large-repository-freshness)
+   to select a bounded fixture. Profile cold builds, delta updates,
+   verification and reader admission separately. Compare local improvements
+   under the same integrity rules.
+2. **Partition builder.** Compare the direct inventory with more buckets
+   than workers. Include skew, shared and unowned paths, ignored and large
+   files, symbols, multiple refs, deletions and cross-bucket renames.
+   Verify exact placement, ranking parity and which inputs can be reused.
+3. **Publication.** Build assigned paths on at least two workers. Exercise
+   A → B → A with a slow bucket, a changed selector, corrupt metadata,
+   source or worker loss, restart and stale rejoin. Verify one complete
+   generation per query, accurate previous HEAD references during handoff,
+   eventual convergence and cleanup after the last reader.
+4. **Mixed search.** Query the monorepo and a whole repository together
+   during updates. Compare with the direct server, test overlapping service
+   scopes within the monorepo and roll back to a verified direct index.
+   Test partitioned restore when a direct build exceeds the host budget.
+
+### Acceptance for each track
+
+- Use bounded integration tests. Compare HTTP and MCP ranking, ties,
+  counts, limits and citations with the direct server. Compare streamed
+  results under the SSE contract. Exercise timeouts, out-of-order replies,
+  revoked access and missing coverage, including after a stream emits.
+  Require zero unauthorized hits, mixed generations or silent partial
+  successes. Report failed requests separately from stale but valid hits.
+- Record inputs, resource budgets and targets before testing. Report p95,
+  time to a current hit, recovery time, CPU, peak memory, disk, bytes
+  transferred and bytes rebuilt per node and in total. Include coordinator
+  overhead and overlapping generations. Distinguish a local process test
+  from measurements on independent hosts.
+- Demonstrate each working layout through `make dev`. Record whether to
+  adopt it for the tested workload, revise it or keep standalone. Document
+  any remaining limits. Passing one track does not qualify the other.
+
 ## Earlier acceptance criteria and outcomes
 
 T31.1 bounded pipeline diagnostics and Epic 32's complete microservice v2

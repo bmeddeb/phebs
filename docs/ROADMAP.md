@@ -57,7 +57,10 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
 - **Scheduled maintenance.** [PHEBS-110](https://kite.meddeb.me/phebs/browse/PHEBS-110/)
   targets March 12, 2027 for the next renewal. All v0.3.30 records expire
   on March 20, 2027 at 23:59:59 UTC.
-- **Deferred.** [P6 fleet deployment](#on-demand) remains unscheduled.
+- **Horizontal scaling.** [P6](#on-demand) now covers
+  [many repositories](https://kite.meddeb.me/phebs/browse/PHEBS-124/) and
+  [one partitioned monorepo](https://kite.meddeb.me/phebs/browse/PHEBS-125/).
+  Both tracks are in the backlog. Deployment remains unscheduled.
 
 ## Historical planning notes
 
@@ -6394,20 +6397,27 @@ P6 remains unscheduled.
 
 ## On demand
 
-Epic 32 measured the target whole repository and did not trigger P6. P6 remains
-the escape hatch only when the selected single-node topology later cannot
-satisfy a prospectively frozen envelope or a real deployment requires
-distributed ownership. It remains unscheduled:
+**2026-12-27 · [P6 horizontal scaling](../PLAN.md#p6-horizontal-scaling).**
+Epic 32 retained a direct index per repository. Compare it with two
+[independent proposals](./BACKLOG.md#p6-horizontal-scaling). Specify the
+workload, resources and acceptance limits before each comparison.
 
-- measure index size, memory, full-monorepo build time, and freshness on the
-  target corpus;
-- decide from measurements whether delta builds are required;
-- design replica placement, peer search, and per-client admission budgets;
-- cut SurrealDB from the supervised local child to an external deployment only
-  when distributed ownership requires it;
-- rerun queue consistency characterization against the selected distributed
-  store;
-- add image, Kubernetes, or Helm packaging only for an actual fleet operator.
+- **P6A** targets contention across repositories. Measure queue delay,
+  throughput and interactive search under simultaneous user and agent
+  traffic. Pursue distribution when one node misses those targets or a
+  deployment needs independent repository owners.
+- **P6B** targets a repository that exceeds a single worker's budget.
+  Measure a cold build and an incremental update in isolation. Separate
+  time to the first current hit from query availability. Compare local
+  improvements with the cost of moving inputs and querying several workers.
+
+Both comparisons can start now. P6A defines the common worker protocol.
+P6B can test partition coverage and ranking locally in parallel, then use
+that protocol for its distributed test. Decide independently whether to
+keep the direct layout, revise a proposal or adopt it for the measured
+workload. A mixed deployment must also pass a cross-repository query
+while the monorepo changes. Fleet packaging follows an operator need.
+Remote database placement and multiple writers remain separate decisions.
 
 Standalone remains the supported development and small-deployment profile.
 

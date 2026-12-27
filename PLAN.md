@@ -2804,13 +2804,20 @@ other writer versions is handled by rebuilding derived shards from bare reposito
 
 ### 1.2 Fleet profile (P6)
 
-N homogeneous replicas of the same binary. Each owns a rendezvous-hashed repo
-subset: indexes it, serves it from local NVMe shards. gRPC scatter-gather across
-replicas for queries; SurrealDB cut over from the supervised local child to an
-external server deployment (export/import);
-owner-scoped job claims; admission control with **separate interactive and agent
-traffic budgets**. Standalone remains the dev/small default; fleet lands last so
-single-node correctness is proved first.
+P6 has two proposed ways to distribute indexing and search. Choose by the
+measured bottleneck. Standalone remains the supported deployment.
+
+| Track | When to evaluate it | Unit of work |
+| --- | --- | --- |
+| [P6A · Many repositories](https://kite.meddeb.me/phebs/browse/PHEBS-124/) | Repositories compete for queue time, disk or CPU, or deployment requires separate owners. | A whole repository with its mirror and direct index. Each repository fits on one worker. |
+| [P6B · One large monorepo](https://kite.meddeb.me/phebs/browse/PHEBS-125/) | One repository alone exceeds a worker's build, validation, freshness or index storage budget. | Groups of paths within one immutable repository snapshot. Multiple workers build and serve it together. |
+
+The proposals share one worker protocol. A fleet could keep small
+repositories whole and divide one large repository. Changing the physical
+layout must preserve repository names, permissions and commit citations.
+See the [P6 horizontal scaling decision](#p6-horizontal-scaling),
+[work sequence](./docs/BACKLOG.md#p6-horizontal-scaling) and
+[deployment criteria](./docs/ROADMAP.md#on-demand).
 
 | 2026-08-05 | T34.3 search publication migration and recovery | **Whole-repository indexing is now single-write v2 while reads remain explicitly dual-mode: All code may open a legacy v1 whole publication only when no v2 search root exists, but a service query can open only a complete exact v2 source/search/whole generation.** The presence of a malformed, interrupted, stale, or mismatched v2 root is a refusal and never permission to fall back or relabel legacy/focused results. Runtime opening authorization-checks first, strict-opens the current state summary and service row, loads the exact historical active catalog for a stale service, binds T34.2 to the current v2 controls and an exact whole-cache lease, and repeats store, repository, revision, control-root, and lease fences after zoekt returns. Any concurrent catalog/state/index publication, restore, rollback, deletion, or replacement discards the response. One bounded generation reconciler verifies current catalog HEAD/file-count equality, performs control-only no-op checks, fully validates every source member and shard before a real transition, then atomically activates all accepted noncurrent services against one catalog/source/search snapshot; proposal/conflict/removed rows remain independent. Startup and every completed whole index invoke the same repair. Repository publication markers are removed on startup only after full v2 validation when a v2 root exists; invalid v2 never falls through to legacy marker recovery. Whole-reader generations retain at most the existing two concurrent fills, and a replaced or legacy cache entry closes only after its last active lease releases. Backup's existing derived-search tar now includes each complete focused or v2 repository-search publication byte-for-byte; invalid/incomplete generations are omitted with counts, restore revalidates the complete closed inventory before installation, and precious catalog/state rows therefore restore exactly while an omitted derived generation remains visibly unavailable until rebuilt. Repository removal continues to own all hashed source/search/whole artifacts.** Warm service queries add bounded catalog/state point reads, at most two admitted catalog decodes for genuinely stale state, control-file reads, at most 128 predicate atoms, one exact static reader lease, and final point/control fences; they do not reread source members or hash shards. An exact startup/index no-op performs current repository/catalog/summary reads plus bounded v2 control validation and no Git/blob/member/shard scan, child, write, or activation. Cache fill and a real activation each perform one complete source-member and shard validation; the activation projection decodes once and updates at most 4,000 service rows atomically rather than repeating full-catalog work per service. Backup streams and hashes each selected derived byte once and self-verifies the tar once; explicit verification/restore rereads it and revalidates complete publications. No public HTTP/MCP/UI service-search surface, cursor contract, relationship/evidence claim, target SLO/scale, accuracy/completeness, migration-completion, decommission-safety, or release authority is added; `GATE2-V2` remains `NOT_ESTABLISHED`. | T34.4 owns the shared All code/service product surface and neutral end-to-end demo. Cross-repository scope, cohorts/P6, incremental shard rebinding, weaker final fences, legacy-result relabeling, or increasing an admitted bound requires a new reviewed decision. |
 | 2026-08-05 | T34.4 All code/service search product and neutral demo | **Search now has one shared scope selector and one `phebs-search-scope-v1` receipt across React, `GET /api/search`, streamed SSE, and MCP `search_code`.** Omitted scope remains All code. Service scope requires one repository and service key, opens only T34.3's exact HEAD-bound active or last-complete stale generation, and never falls back to All code. Its receipt carries the exact T34.2 authority plus the accepted-role union policy: shared placements are included and explicit unowned paths excluded. All code names its visible-indexed-repositories policy. Both receipts bind a digest of the query, sorted emitted repository/commit/path citations, result counts, and their own canonical digest; this proves response identity, not completeness beyond existing truncation. UI service-directory deep links, query-preserving selector links, keyboard labels, live current/stale state, and narrow-layout wrapping share the same wire selector. Invalid queries/selectors are typed request errors and map to HTTP 400; only typed service-generation/state unavailability maps to 409, while unexpected store/runtime/search faults remain 500. The retained T32.3 bundle and pinned operator catalog form a separate ordinary whole-index `make dev` cohort with accepted, proposal, conflict, rejected/successor, primary/supporting/generated/typed/shared, and unowned cases; no analysis unit or evidence flag is enabled.** All code retains its progressive shard streaming. Receipt construction holds at most the existing 500 emitted citation identities without result chunks; service search retains T34.3's bounded store/control reads, at most two admitted catalog decodes for stale state, at most 128 predicate atoms, one reader lease, and final fences. Scope selection adds no Git read, member/shard hash, child, publication, startup, retry, or no-op work. The demo adds one ordinary mirror/index/catalog cohort only under explicit development environment variables. No relationship/evidence, extraction accuracy/completeness, target SLO/scale, migration-completion, decommission-safety, or release claim is created; `GATE2-V2` remains `NOT_ESTABLISHED`. | Epic 34 is complete. T35.1 owns bounded generation-scoped scheduling. Cross-repository service scope, cursor redesign, evidence-pack promotion, cohorts/P6, incremental shard rebinding, weaker fences, or increasing an admitted bound requires a new reviewed decision. |
@@ -2933,6 +2940,8 @@ single-node correctness is proved first.
   time → delta-build decision); load test with agent-shaped traffic; rerun Elle
   against TiKV-backed Surreal. *Exit:* replica kill → rehash + reindex without
   operator action; p95 held under load. ~3–5 wk.
+  The [2026-12-27 decision](#p6-horizontal-scaling) supersedes this
+  historical scope, storage assumption and estimate.
 - **P7 — Contract-intelligence annex. COMPLETE / DEFAULT-DARK (2026-07-22).**
   Evidence-backed
   contract intelligence as a code-search capability, not a repositioning:
@@ -2972,8 +2981,8 @@ single-node correctness is proved first.
 | Reader/writer shard skew | Structurally eliminated: library + `zoekt-git-index` from one module version |
 | Queue double-claims under concurrency | Idempotent handlers; P2 invariant checker in CI; Elle characterization single-node (P2) and distributed (P6) before trusting exactly-once anywhere |
 | Thundering herd on job inserts | Designed out: jittered polling, owner-scoped claims, per-kind concurrency caps |
-| Monorepo index build time vs freshness SLO | Debounced cadence; delta builds as the lever; measured in P6 capacity spike |
-| Fan-out tail latency (fleet) | Per-replica timeouts + partial-result degradation; hedging only if measurements demand it |
+| One repository misses its freshness budget | Measure delta build, validation and reader loading separately. Compare local improvements with parallel builds in P6B. |
+| Fan-out tail latency (fleet) | Bound fan-out and deadlines. Reject missing required coverage across HTTP, SSE and MCP. Measure recovery and p95 separately. |
 | Agent traffic amplification | Admission control + separate interactive/agent budgets at the gateway (P6) |
 | surrealkv / Surreal-server operational youth | Nightly export of precious tables; derived state rebuildable; store interface keeps Postgres exit open |
 | OpenAPI/type-codegen drift | `go generate` in CI; fail on dirty diff |
@@ -24302,3 +24311,123 @@ failed retries followed by success.
   checks without hashing the corpus. A second update to the same mirror
   waits for the preceding load. Measure availability separately from the
   time until a hit carries the new commit.
+
+### P6 horizontal scaling
+
+- **2026-12-27 — Evaluate whole repositories and partitions of one
+  repository separately.** [P6A](https://kite.meddeb.me/phebs/browse/PHEBS-124/)
+  can shorten the queue behind other repositories. Only
+  [P6B](https://kite.meddeb.me/phebs/browse/PHEBS-125/) divides the work
+  of building and searching a single repository across workers. Both
+  are proposals. Keep the direct index as the default and comparison.
+  The [roadmap](./docs/ROADMAP.md#on-demand) gives each track its own
+  decision to proceed. The historical three-to-five-week estimate covered
+  whole repositories only.
+- **Why measure both.** In the [PHEBS-118 replay](https://github.com/bmeddeb/phebs/pull/272)
+  on Dave, all 479 continuous update probes succeeded on a repository
+  with 2,031,604 files. Query p95 was 22.9 ms, yet the first hits for
+  the changed and returning commits took 312 and 282 seconds from import.
+  This measures one workload. Compare the existing delta builder and
+  verified reader handoff with bounded local validation improvements
+  before attributing that delay to a lack of nodes.
+
+#### Shared coordinator and workers
+
+One coordinator handles authentication, discovery, sync scheduling, job
+claims, publication and query routing. It alone writes the store. Keep
+supervised SurrealDB or [co-located PostgreSQL 18](#phebs-97-single-node-readiness-decision).
+Workers use private local storage and mutually authenticated, versioned
+gRPC calls. They receive only the inputs and authority needed for their
+assignment. Reject incompatible protocol, index and reader versions.
+Workers never open the coordinator's database or share a writable data
+directory. Coordinator loss stops new work and delivery. On manual
+restart, obtain exclusive store ownership and invalidate old grants before
+resuming. Multiple writers, automatic coordinator failover and a remote
+database need separate designs and queue consistency tests.
+
+Rendezvous hashing nominates an eligible worker. The coordinator records
+the repository incarnation, work unit, owner and a monotonically increasing
+assignment epoch. Bind each job attempt to that assignment and a unique
+lease. Check both on claim, renewal, completion, publication and cleanup.
+Make retries idempotent. On loss or drain, invalidate the old assignment,
+advance the epoch and rebuild or verify the replacement before routing
+reads to it. Discard late results, including those from a returning owner
+or a removed repository recreated under the same name. Ownership changes
+do not change the identity of immutable content.
+
+#### P6A distributed repositories
+
+The work unit is a repository. One worker owns its bare mirror, direct
+Zoekt shards and readers on local NVMe. Different owners can fetch, build
+and serve concurrently. Keep the revision set, publication boundary and
+verified HEAD handoff per repository. Send each required worker one query
+with its authorized repository list. Pin a generation for each repository
+and check that every required repository answered. Reassign only to nodes
+that can recover the source. A local-only checkout needs a recovery copy
+or must stay on its host. Measure skew and queue delay when one busy owner
+dominates. Adding owners leaves a single repository's build on one machine.
+
+#### P6B distributed monorepo
+
+1. **Inventory once.** Assign one source owner a lease for the full Git
+   mirror. The mirror must fit on that node. Pin HEAD and the configured
+   revisions. After source loss, a new owner must recover the exact objects
+   before resuming the build. Stream the [source records](./internal/repositoryindex/model.go)
+   into a fixed set of logical buckets using a versioned hash of canonical
+   Git path bytes. Keep every mode, kind, object ID and revision placement
+   for a path together. Prove disjoint, complete coverage against the
+   inventory, including exclusions. Retain repository-wide limits across
+   all buckets. A file can belong to several services or none. Its path
+   determines placement in either case. Worker changes move buckets
+   without changing the partition function.
+2. **Build in parallel.** Assign buckets across workers. Send bounded,
+   verified inputs from a pinned mirror so workers can build their own
+   shards without indexing a full clone each. Preserve original names,
+   branches, symbols and exclusion rules. Compare the child builder with
+   the [direct builder](./internal/indexer/indexer.go). A rename can touch
+   two buckets. Reuse unchanged bytes only after validating the inputs,
+   policy and new revision metadata. Recheck transferred files locally.
+   Account for the full mirror, serial inventory, transfers and largest bucket.
+3. **Publish once.** Add a distinct versioned manifest binding the source
+   digest, revision set, partition policy and complete ordered set of
+   bucket digests, shard files and metadata. Keep the direct format intact.
+   Verify checksums, mapped file identities, current assignments and reader
+   readiness for every expected bucket before atomically replacing one
+   repository pointer. Reject gaps, overlaps, stale acknowledgements and
+   superseded builds. A failed build cannot advance the pointer.
+4. **Read one generation.** Pin the same manifest across all required
+   buckets. Retain the [previous verified HEAD](#phebs-118-search-while-head-changes)
+   during ordinary updates only while it remains valid and wholly available.
+   Revalidate after restart. Release old data after the last pin drains.
+   Test rollback to a complete direct generation on a capable host.
+   Where a direct build cannot fit, keep a verified partitioned generation
+   recoverable and measure the resources needed to restore it.
+
+#### Search and failure behavior
+
+- Resolve the caller's visible repositories, revisions and service scope
+  before dispatch. Keep the existing visibility set unless query semantics
+  prove a narrower set. Apply permissions and service predicates before
+  ranking. Recheck access, assignment and generation before delivery.
+  Explicit revisions, focused indexes, service readiness, evidence and
+  catalog publication keep their existing rules.
+- Merge ranked results at the coordinator. Verify that scores are
+  comparable and each worker returns enough candidates to preserve the
+  [global ordering and display limit](./internal/search/bound.go). Test ties
+  across workers. Preserve progressive SSE under one global cap.
+- Check that workers acknowledged every planned repository or bucket
+  for the pinned generation, even for zero matches. At the SSE cap, stop
+  forwarding hits but require these acknowledgements within the deadline.
+  Derive the [scope receipt](./internal/search/scope.go) separately from
+  the actual commits and emitted citations.
+- Missing coverage invalidates the query. Follow the
+  [publication rules](#phebs-107-search-during-publication) for sanitized
+  HTTP, SSE and MCP errors. Retry a changed binding at most once within
+  the original deadline before delivery. After emission, signal an error
+  and require the client to discard partial results.
+- Limit builds and transfers per worker. Bound fan-out, buffered bytes
+  and retries per query. Propagate cancellation and reserve separate
+  interactive and agent capacity with per-client limits. Keep shard
+  verification off the normal query path. Measure worker and coordinator
+  costs during steady state, restart, movement and overlapping generations.
+  This decision changes no runtime, schema or deployment.
