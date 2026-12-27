@@ -1155,6 +1155,11 @@ type staticFocusedShard struct {
 	priority float64
 }
 
+// A flat whole-repository path can disappear or point to a different
+// inode when a revision change overtakes an already running search.
+// Keep this distinct from a generally retryable generation change.
+var errWholeMemberReplaced = errors.New("whole-repository shard path changed")
+
 func (s staticFocusedShard) current(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1166,6 +1171,9 @@ func (s staticFocusedShard) current(ctx context.Context) error {
 	}
 	info, err := os.Lstat(s.path)
 	if err != nil {
+		if s.kind == "whole-repository" && errors.Is(err, os.ErrNotExist) {
+			err = fmt.Errorf("%w: %w", errWholeMemberReplaced, err)
+		}
 		return fmt.Errorf("inspect %s member %q: %w", s.label(), s.name, err)
 	}
 	actual := focusedFingerprint{{
@@ -1174,9 +1182,11 @@ func (s staticFocusedShard) current(ctx context.Context) error {
 		changeTime: fileInfoChangeTime(info),
 	}}
 	if !equalFocusedFingerprint(focusedFingerprint{s.identity}, actual) {
-		return fmt.Errorf(
-			"%s member %q changed during search", s.label(), s.name,
-		)
+		err := fmt.Errorf("%s member %q changed during search", s.label(), s.name)
+		if s.kind == "whole-repository" && !os.SameFile(s.identity.info, info) {
+			return fmt.Errorf("%w: %w", errWholeMemberReplaced, err)
+		}
+		return err
 	}
 	return nil
 }

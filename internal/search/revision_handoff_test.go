@@ -7,8 +7,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/sourcegraph/zoekt"
+	"github.com/sourcegraph/zoekt/query"
 
 	"github.com/bmeddeb/phebs/internal/analysisunit"
 	"github.com/bmeddeb/phebs/internal/focusedindex"
@@ -142,4 +146,56 @@ func TestRevisionHandoff(t *testing.T) {
 		}
 		refuse()
 	})
+}
+
+type crossingShard struct {
+	zoekt.Searcher
+	once    sync.Once
+	publish func()
+}
+
+func (m *crossingShard) Search(ctx context.Context, q query.Q, options *zoekt.SearchOptions) (*zoekt.SearchResult, error) {
+	m.once.Do(m.publish)
+	return m.Searcher.Search(ctx, q, options)
+}
+
+// Reproduce a query which bound the flat reader just before a revision
+// change. Detach only the old path during the shard read, leaving the real
+// immutable inodes and the directory watcher untouched.
+func TestRevisionHandoffAcrossFlatRead(t *testing.T) {
+	f := buildServiceSearchFixture(t)
+	repo := f.store.repo
+	s, err := OpenWithGenerationPins(f.indexDir, f.store, &focusedindex.SearchGenerationPins{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.whole.invalidateShared(repo.Name, repo.IndexedRevisions)
+	q, err := s.compile(t.Context(), "T343_NEEDLE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.release()
+	shard := &q.whole[0].searcher.(*staticFocusedSearcher).shards[0]
+	alias := filepath.Join(t.TempDir(), "old")
+	if err := os.Symlink(f.indexDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	shard.path = filepath.Join(alias, shard.name)
+	next := append(slices.Clone(repo.IndexedRevisions), store.IndexedRevision{Selector: "stable", Branch: "release", Commit: repo.IndexedCommitHash})
+	var finish func(bool)
+	var transitionErr error
+	shard.searcher = &crossingShard{Searcher: shard.searcher, publish: func() {
+		finish, transitionErr = s.BeginRevisionChange(t.Context(), repo, next)
+		if transitionErr == nil {
+			transitionErr = os.Remove(alias)
+		}
+	}}
+	result, err := s.Search(t.Context(), "T343_NEEDLE", Options{})
+	if finish != nil {
+		defer finish(false)
+	}
+	if transitionErr != nil || finish == nil || err != nil || len(result.Files) != 2 {
+		t.Fatalf("handoff=%v query=%v result=%v", transitionErr, err, result)
+	}
 }

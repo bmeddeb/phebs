@@ -257,7 +257,8 @@ func (s *Searcher) Search(ctx context.Context, raw string, opts Options) (*Resul
 	// only for a generation change and only before returning any results.
 	epoch := s.handoffs.epoch.Load()
 	result, err := s.searchOnce(ctx, callerCtx, raw, opts)
-	if errors.Is(err, ErrWholeGenerationChanged) && ctx.Err() == nil && epoch != s.handoffs.epoch.Load() {
+	if err != nil && ctx.Err() == nil && epoch != s.handoffs.epoch.Load() &&
+		(errors.Is(err, ErrWholeGenerationChanged) || errors.Is(err, errWholeMemberReplaced)) {
 		return s.searchOnce(ctx, callerCtx, raw, opts)
 	}
 	return result, err
