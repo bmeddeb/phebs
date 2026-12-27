@@ -31,6 +31,33 @@ test.beforeEach(async ({ page }, info) => {
 })
 
 for (const width of [1280, 390]) {
+  test(`long results scroll from the line link and keep their file target ${width}`, async ({ page }, info) => {
+    const fixture = await navigationFixture(page)
+    await page.goto('/#/search?q=Main')
+    const code = page.locator('main code').filter({ hasText: 'wide wide' })
+    const row = code.locator('..')
+    const line = row.getByRole('link')
+    await page.locator('a[title="Open file"]').first().focus()
+    await page.keyboard.press('Tab')
+    await expect(line).toBeFocused()
+    await expect(line).toHaveCSS('outline-style', 'solid')
+    const start = (await line.boundingBox())!.x
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(() => row.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    await expect(line).toBeFocused()
+    await expect(line).toBeInViewport({ ratio: 1 })
+    expect((await line.boundingBox())!.x).toBe(start)
+    await check(page, fixture, info, 'scrolled.png')
+    await page.keyboard.press('Tab')
+    await expect(line).not.toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(line).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(new RegExp('repo=example.test%2Falpha.*ref=' + commits[0] + '&L=3'))
+    await expect(page.locator('.cm-content')).toContainText('package alpha')
+    await check(page, fixture, info, 'file.png')
+  })
+
   test(`search selection survives folding an earlier group ${width}`, async ({ page }, info) => {
     const fixture = await navigationFixture(page)
     await page.goto('/#/search?q=Main')

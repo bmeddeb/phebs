@@ -1342,7 +1342,9 @@ preserves the current query and inserts one exact quoted `repo:` atom. Folder
 contents are loaded lazily and cached for that repository/revision/path. On
 mobile the explorer is a collapsed **Browse repositories** drawer. Search
 results still stream in as shards respond, grouped repo → file, with match
-counts and highlighted spans; line numbers link into the viewer.
+counts and highlighted spans. For long lines, Tab to the line number and
+use the left and right arrow keys to scroll the code. The line number stays
+visible. Press Enter to open that line in the file viewer.
 - **File viewer** (`#/file?repo=…&path=…&ref=…&L=42`) — read-only CodeMirror with
 syntax highlighting across ~30 languages (Go, JS/TS, Python, Rust, Java,
 C/C++, C#, Ruby, PHP, SQL, HTML/CSS, YAML, shell, and — as of T44.1 — the

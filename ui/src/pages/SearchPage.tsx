@@ -7,7 +7,7 @@ import type { LanguageSupport } from '@codemirror/language'
 import { fetchRepoStatus, streamSearch } from '../api'
 import type { Chunk, FileResult, Range, RepoStatus, SearchScopeReceipt, Stats } from '../api'
 import { FOCUS_SEARCH, href, navigate } from '../router'
-import { usePhebsTokens, useMode, usePalette, FONTS, MOTION, REDUCED_MOTION, animated, type PhebsTokens } from '../theme'
+import { usePhebsTokens, useMode, usePalette, FONTS, MOTION, REDUCED_MOTION, animated, focusRing, type PhebsTokens } from '../theme'
 import type { PaletteName } from '../palette'
 import { languageFor, langColor } from '../lang'
 import { tokenize } from '../highlight'
@@ -1175,14 +1175,17 @@ function ChunkView({
     <div className={css({ borderTop: first ? 'none' : `1px solid ${tok.innerSep}`, paddingTop: '4px', paddingBottom: '4px' })}>
       {lines.map((line, i) => {
         const lineNo = chunk.start_line + i
+        // Scroll the row so the existing line link gives keyboard access
+        // to wide code. Keep the link visible as the text moves beneath it.
         return (
           <div key={i} data-selected-line={lineNo === selectedLine ? 'true' : undefined} className={css({
             display: 'flex',
+            overflowX: 'auto',
+            overscrollBehaviorX: 'contain',
             fontFamily: FONTS.MONO,
             fontSize: '12.5px',
             lineHeight: '18px',
-            backgroundColor: lineNo === selectedLine ? tok.selectedLineBg : 'transparent',
-            boxShadow: lineNo === selectedLine ? `inset 2px 0 0 ${tok.accent}` : 'none',
+            backgroundColor: lineNo === selectedLine ? tok.selectedLineBg : tok.pageBg,
             ':hover': { backgroundColor: lineNo === selectedLine ? tok.selectedLineBg : tok.hoverFill },
           })}>
             <a
@@ -1192,11 +1195,18 @@ function ChunkView({
                 ref: file.ref ?? '',
                 L: String(lineNo),
               })}
-              className={css({ flexShrink: 0, width: '40px', paddingRight: '10px', textAlign: 'right', color: tok.gutter, textDecoration: 'none', userSelect: 'none', ':hover': { color: tok.accent } })}
+              className={css({
+                position: 'sticky', left: 0, flexShrink: 0, minWidth: '40px', paddingRight: '10px',
+                textAlign: 'right', color: tok.textTertiary, textDecoration: 'none', userSelect: 'none',
+                backgroundColor: 'inherit',
+                boxShadow: lineNo === selectedLine ? `inset 2px 0 0 ${tok.accent}` : 'none',
+                ':hover': { color: tok.selectedText },
+                ':focus-visible': { ...focusRing(tok), outlineOffset: '-2px' },
+              })}
             >
               {lineNo}
             </a>
-            <code className={css({ flex: '1 1 0', minWidth: 0, whiteSpace: 'pre', overflowX: 'auto', tabSize: 4, color: tok.plainCode, paddingRight: '12px' })}>
+            <code className={css({ flex: '1 0 auto', whiteSpace: 'pre', tabSize: 4, color: tok.plainCode, paddingRight: '12px' })}>
               {renderLine(line, lineNo, chunk.ranges ?? [], lang, mode, palette, tok.matchBg)}
             </code>
           </div>

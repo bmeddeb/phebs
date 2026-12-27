@@ -784,7 +784,7 @@ function CodeViewer({
             '&.cm-focused': { outline: `2px solid ${tok.accent}`, outlineOffset: '-2px' },
             '&': { fontSize: '12.5px', lineHeight: '18px', color: tok.plainCode, backgroundColor: tok.pageBg },
             '.cm-content': { fontFamily: 'ui-monospace, "SF Mono", Menlo, Monaco, monospace', lineHeight: '18px' },
-            '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: tok.gutter },
+            '.cm-gutters': { backgroundColor: tok.pageBg, border: 'none', color: tok.textTertiary },
             '.cm-lineNumbers .cm-gutterElement': { paddingRight: '10px', minWidth: '40px' },
             '.cm-cursor': { display: 'none' },
           },

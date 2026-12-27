@@ -24202,3 +24202,18 @@ failed retries followed by success.
   An edit or removal reads repository status once at preview and again at
   save, with cost proportional to the installation's inventory. No extra
   background worker or search query is needed.
+
+### PHEBS-121 keyboard scrolling and line number contrast
+
+- **2026-12-26 — Use the line link to scroll a wide search result.**
+  Each line owns its horizontal overflow. Keep its number visible and
+  focusable at the left edge so the browser can scroll the code with the
+  arrow keys. Enter still opens the exact line and revision. This uses
+  the existing tab order and requires no size observer, keyboard listener
+  or extra DOM node per line.
+- Use the existing `textTertiary` color for line numbers
+  in search and the read-only viewer, and `selectedText` for hovered
+  links. Keep the background opaque as code slides beneath the numbers.
+  Check plain, hovered and selected lines in both themes. The change
+  affects layout and painting of visible code only. Startup, search
+  requests, sync, retries and index publication are unchanged.

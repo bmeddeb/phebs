@@ -54,7 +54,11 @@ export async function navigationFixture(page: Page) {
       const files = [0, 0, 1].map((index, ordinal) => ({
         repo: navigationRepositories[index], ref: navigationCommits[index],
         path: ordinal === 1 ? 'helper.go' : 'main.go', language: 'Go',
-        chunks: [{ start_line: 3, content: 'func Main() {}\n', ranges: [{ start_line: 3, start_col: 6, end_line: 3, end_col: 10 }] }],
+        chunks: [{
+          start_line: 3,
+          content: ordinal === 0 ? 'func Main() {} // ' + 'wide '.repeat(60) + 'end\n' : 'func Main() {}\n',
+          ranges: [{ start_line: 3, start_col: 6, end_line: 3, end_col: 10 }],
+        }],
       }))
       const stats = { file_count: 3, match_count: 3, duration_ms: 1 }
       const receipt = {

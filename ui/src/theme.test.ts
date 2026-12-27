@@ -53,6 +53,18 @@ describe('evidence metadata retains normal-text contrast at its 10px exception',
   }
 })
 
+describe('line numbers meet AA on plain, hovered and selected code lines', () => {
+  for (const mode of ['light', 'dark'] as const) {
+    const tok = TOKENS[mode]
+    for (const surface of ['pageBg', 'hoverFill', 'selectedLineBg'] as const) {
+      it(`${mode} line numbers and hovered links on ${surface}`, () => {
+        expect(contrast(tok.textTertiary, tok[surface])).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(tok.selectedText, tok[surface])).toBeGreaterThanOrEqual(4.5)
+      })
+    }
+  }
+})
+
 // T44.2: every curated syntax palette holds the AA floor on every surface
 // syntax text can render on — the page and citation-band backgrounds,
 // search-row hover, anchor-line tint, and search-match highlight — in both
