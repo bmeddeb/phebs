@@ -32,14 +32,15 @@ type gtUser struct {
 	Login string `json:"login"`
 }
 
-func syncGitea(ctx context.Context, st store.Store, dataDir string, conn config.Connection, acl store.PermissionStore) ([]string, error) {
+func (d *hostedDiscovery) gitea(ctx context.Context, conn config.Connection) ([]string, error) {
 	base := strings.TrimSuffix(conn.URL, "/")
 	prefix, err := hostPrefix(base)
 	if err != nil {
 		return nil, fmt.Errorf("connection %s: gitea: %w", conn.Name, err)
 	}
 
-	c := &hostClient{base: base + "/api/v1"}
+	c := &d.client
+	c.base = base + "/api/v1"
 	if conn.Token != "" {
 		c.auth = "token " + conn.Token
 	}
@@ -113,11 +114,11 @@ func syncGitea(ctx context.Context, st store.Store, dataDir string, conn config.
 			ExternalHostType: "gitea",
 			ExternalHostURL:  base,
 		}
-		if err := mirrorAndUpsert(ctx, st, dataDir, repo, gitCfg...); err != nil {
+		if err := d.publish(ctx, repo, gitCfg...); err != nil {
 			return names, fmt.Errorf("connection %s: %w", conn.Name, err)
 		}
 		names = append(names, name)
-		if acl != nil && r.Private {
+		if d.acl != nil && r.Private {
 			// Gitea collaborators exclude the owner — add it explicitly.
 			// ponytail: org-team-granted access is not mirrored; union
 			// /repos/{o}/{r}/teams -> /teams/{id}/members if demand appears.
@@ -131,7 +132,7 @@ func syncGitea(ctx context.Context, st store.Store, dataDir string, conn config.
 					identities = append(identities, hostIdentity(prefix, u.Login))
 				}
 			}
-			mirrorACL(ctx, acl, name, identities, err)
+			mirrorACL(ctx, d.acl, name, identities, err)
 		}
 	}
 	return names, nil

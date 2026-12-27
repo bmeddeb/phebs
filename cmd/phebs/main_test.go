@@ -1155,6 +1155,23 @@ func (s *failingHTTPSessionStore) CommitAuthSession(ctx context.Context, token s
 	return s.AuthStore.CommitAuthSession(ctx, token, data, expiry)
 }
 
+type authTestConnections struct{}
+
+func (authTestConnections) ListConnections(context.Context) (api.ConnectionAdmin, error) {
+	return api.ConnectionAdmin{Version: 1, EditToken: "connections-1"}, nil
+}
+
+func (authTestConnections) PreviewConnection(_ context.Context, edit api.ConnectionEdit) (api.ConnectionPreview, error) {
+	return api.ConnectionPreview{Version: edit.Version, Action: edit.Action, Name: edit.Connection.Name, PreviewToken: "checked"}, nil
+}
+
+func (authTestConnections) SaveConnection(_ context.Context, edit api.ConnectionEdit) (api.SavedConnection, error) {
+	if edit.PreviewToken != "checked" {
+		return api.SavedConnection{}, api.ErrConnectionConflict
+	}
+	return api.SavedConnection{Version: edit.Version + 1, Action: edit.Action, Name: edit.Connection.Name, Scheduling: "scheduled"}, nil
+}
+
 func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1177,6 +1194,7 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	}
 	apiHandler := api.New(api.Options{
 		Version: "test", Store: st, DataDir: t.TempDir(), WebhookSecret: "hook-secret",
+		ConnectionAdmin:     authTestConnections{},
 		RepoRevisionsSource: func(string) (uint64, map[string]string) { return 1, nil },
 		RevisionEditToken:   func(string, uint64) string { return "edit-1" },
 		SaveRepoRevisions: func(context.Context, string, uint64, string, map[string]string) (api.RevisionSaveResult, error) {
@@ -1237,6 +1255,13 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	assertStatus(t, client, http.MethodGet, server.URL+"/api/repos", "", nil, http.StatusUnauthorized, "authentication required")
 	assertStatus(t, client, http.MethodGet, server.URL+api.RepoRevisionsPath+"?repo=github.com/no/repo", "", nil,
 		http.StatusUnauthorized, "authentication required")
+	connectionsURL := server.URL + api.ConnectionsPath
+	const draft = `{"version":1,"edit_token":"connections-1","action":"add","connection":{"name":"catalog","source":"project","watch":true}}`
+	jsonHeaders := http.Header{"Content-Type": {"application/json"}}
+	assertStatus(t, client, http.MethodGet, connectionsURL, "", nil, http.StatusUnauthorized, "authentication required")
+	for _, suffix := range []string{"/preview", "/save"} {
+		assertStatus(t, client, http.MethodPost, connectionsURL+suffix, draft, jsonHeaders, http.StatusUnauthorized, "authentication required")
+	}
 	assertRetentionStatusWithWarningHeader(
 		t,
 		client,
@@ -1383,6 +1408,21 @@ func TestHTTPHandlerAuthenticationBoundaries(t *testing.T) {
 	if err != nil || len(events) != 1 || events[0].Action != "save-repo-revisions" || events[0].Target != repo ||
 		events[0].ActorID == "" || events[0].ActorEmail != "admin@example.com" || events[0].Status != http.StatusOK {
 		t.Fatalf("revision save audit = %+v, err %v", events, err)
+	}
+
+	assertStatus(t, client, http.MethodGet, connectionsURL, "", nil, http.StatusOK, `"edit_token":"connections-1"`)
+	for _, tc := range []struct{ verb, body, want string }{
+		{"preview", draft, `"preview_token":"checked"`},
+		{"save", strings.TrimSuffix(draft, "}") + `,"preview_token":"checked"}`, `"scheduling":"scheduled"`},
+	} {
+		target := connectionsURL + "/" + tc.verb
+		assertStatus(t, client, http.MethodPost, target, tc.body, jsonHeaders, http.StatusForbidden, "CSRF")
+		assertStatus(t, client, http.MethodPost, target, tc.body, keyHeaders, http.StatusOK, tc.want)
+		audit, err := st.ListAuditEvents(ctx, 0, 1)
+		if err != nil || len(audit) != 1 || audit[0].Action != tc.verb+"-connection" || audit[0].Target != "add:catalog" ||
+			audit[0].ActorID != events[0].ActorID || audit[0].ActorEmail != "admin@example.com" || audit[0].Status != http.StatusOK {
+			t.Fatalf("connection %s audit = %+v, err %v", tc.verb, audit, err)
+		}
 	}
 }
 

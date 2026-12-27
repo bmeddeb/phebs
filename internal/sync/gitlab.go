@@ -36,7 +36,7 @@ type glMember struct {
 	AccessLevel int    `json:"access_level"`
 }
 
-func syncGitLab(ctx context.Context, st store.Store, dataDir string, conn config.Connection, acl store.PermissionStore) ([]string, error) {
+func (d *hostedDiscovery) gitLab(ctx context.Context, conn config.Connection) ([]string, error) {
 	base := strings.TrimSuffix(conn.URL, "/")
 	if base == "" {
 		base = "https://gitlab.com"
@@ -46,7 +46,8 @@ func syncGitLab(ctx context.Context, st store.Store, dataDir string, conn config
 		return nil, fmt.Errorf("connection %s: gitlab: %w", conn.Name, err)
 	}
 
-	c := &hostClient{base: base + "/api/v4"}
+	c := &d.client
+	c.base = base + "/api/v4"
 	if conn.Token != "" {
 		c.auth = "Bearer " + conn.Token
 	}
@@ -127,11 +128,11 @@ func syncGitLab(ctx context.Context, st store.Store, dataDir string, conn config
 			ExternalHostType: "gitlab",
 			ExternalHostURL:  base,
 		}
-		if err := mirrorAndUpsert(ctx, st, dataDir, repo, gitCfg...); err != nil {
+		if err := d.publish(ctx, repo, gitCfg...); err != nil {
 			return names, fmt.Errorf("connection %s: %w", conn.Name, err)
 		}
 		names = append(names, name)
-		if acl != nil && p.Visibility != "public" { // "internal" also fails closed
+		if d.acl != nil && p.Visibility != "public" { // "internal" also fails closed
 			members, err := listPages[glMember](ctx, c,
 				"/projects/"+strconv.FormatInt(p.ID, 10)+"/members/all?per_page=100")
 			identities := make([]string, 0, len(members))
@@ -140,7 +141,7 @@ func syncGitLab(ctx context.Context, st store.Store, dataDir string, conn config
 					identities = append(identities, hostIdentity(prefix, m.Username))
 				}
 			}
-			mirrorACL(ctx, acl, name, identities, err)
+			mirrorACL(ctx, d.acl, name, identities, err)
 		}
 	}
 	return names, nil

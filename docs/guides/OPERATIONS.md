@@ -1809,7 +1809,8 @@ commands do not handle reloads.
 
 Write one complete YAML mapping to a private file beside the active
 file, rename it into place, then run `kill -HUP <pid>`. Use an explicit
-`connections: []` to clear a populated list. Omitting that list,
+`connections: []` to clear a populated inline list. This preserves
+YAML bindings and browser-managed connections. Omitting a populated list,
 leaving a bare `connections:` key or appending another YAML document
 rejects the edit. Rejection leaves the running snapshot and backup
 digest unchanged. The log omits loader details that may contain secrets.
@@ -1993,9 +1994,99 @@ Retries start after five seconds and double up to five minutes per
 repository. A fresh sync cannot shorten a failed repository's wait.
 Each completed deletion logs `config connection retirement deleted`.
 
-On restart Phebs checks pending syncs and ownership against the startup file
-and repeats discovery before deleting unclaimed rows. With no configured
-sources, startup can finish cleanup immediately.
+On restart Phebs checks pending syncs and ownership against the active YAML
+and browser bindings and repeats discovery before deleting unclaimed rows.
+With no configured connections, startup can finish cleanup immediately.
+
+#### Managing connections on the Repos page
+
+Ask the operator to [approve sources and enable the editor](CONFIGURATION.md#managed-connections)
+before restarting the server. Sign in as an administrator and open
+**Repos → Manage connections**. The page lists browser-managed connections.
+Inline connections and YAML bindings remain under operator control.
+
+1. Choose **Add connection**, **Edit** or **Remove**. For removal, skip to
+   step 2. For a new connection, enter a unique name. Select an approved
+   source and check its target and scope. You can enable watching for local Git or add exclusions for
+   a code host, one repository glob per line. Switching sources resets the
+   draft's watch and filter settings.
+2. Choose **Preview changes**. For additions and edits, Phebs queries
+   GitHub, GitLab or Gitea and applies the selected filters.
+   Generic Git shows the configured repository identity. Its sync job
+   checks access. Removal uses the last successful membership, so you can
+   retire an unavailable source. Preview writes no configuration and starts
+   no sync, mirror or index job.
+3. Check watcher changes, repositories kept by other connections and
+   repositories losing their last connection. With `sync.cleanup_orphans`
+   off, unclaimed repositories remain searchable with existing permissions.
+   With it on, cleanup can delete their mirrors, indexes and grants once
+   discovery confirms ownership. A successful empty listing can release
+   every repository previously claimed by this connection.
+4. Choose **Save connection** within five minutes. For removal, type the
+   exact name and choose **Remove connection**. Saves take effect without
+   a signal. Host membership can still change before the actual sync.
+
+The server checks the preview against the exact draft and running
+configuration. On edit or removal it also rechecks which repositories
+the connection claims and whether another active connection shares each
+one. A change to those facts, a reload, a restart or an expired preview
+requires a fresh preview. Copy any edits you want to keep before choosing
+**Reload draft**. Only one preview can run at a time. If discovery times
+out or exceeds the limit of 10,000 discovered or 10,000 previously claimed
+repositories, check host access and narrow the source scope where needed.
+
+For API clients, `GET /api/connections` returns the approved sources,
+browser bindings, `version` and `edit_token`. Send those two values with
+`action` (`add`, `edit` or `remove`) and the `connection` binding to
+`POST /api/connections/preview`. Send the same
+draft plus the returned `preview_token` to `POST /api/connections/save`.
+For removal, send the current binding and set `confirm_remove` to its name
+on save. All three endpoints require administrator access and operator
+opt-in. Both POSTs require `X-CSRF-Token` for session authentication.
+Use JSON bodies up to 64 KiB. On HTTP 409, read the current configuration
+and preview again.
+
+Choose **Refresh status** under **Discovery across all connections** to
+check queue retries, discovery, retirement and cleanup. A deferred
+submission retries automatically. Check **Repos** for indexing progress
+and [reload status](#checking-reconciliation-and-recovering-a-reload) for
+failed listings and cleanup retries. If a save response was lost, reload
+the list and verify the active binding before retrying. A durability
+warning means the change is live but syncing the directory failed.
+Check storage and back up the current state before restarting.
+
+#### Returning connections to YAML
+
+Phebs saves browser bindings in the private `$DATA/managed-connections.json`
+file, up to 4 MiB per installation. Leave it under server control. Direct
+saves preserve the operator YAML and signal reloads preserve browser
+bindings.
+
+1. On **Manage connections**, reload the list, expand **Export current
+   connections as YAML** and choose **Copy YAML**. This exports the saved
+   bindings with source aliases, filters and watch settings. Keep the
+   operator's source definitions and credentials separately.
+2. Under `managed_connections`, merge the exported `bindings` list with
+   any existing YAML bindings. Preserve their order and keep the combined
+   list within 256 entries. Set `enabled: false` in the same change. For
+   example, keep the existing `sources` alongside these keys.
+
+   ```yaml
+   enabled: false
+   bindings:
+     - name: api
+       source: work
+       exclude_forks: true
+     - name: local-catalog
+       source: catalog
+       watch: true
+   ```
+
+3. Restart and verify the connections on **Repos**. Disabling the editor
+   without exporting first drops browser bindings from the active set and
+   can trigger orphan cleanup. The file stays dormant while disabled.
+   Before re-enabling, reconcile the saved entries and remove conflicting
+   names from YAML. Re-enabling loads the previous browser bindings again.
 
 #### Drafting revisions on the Repos page
 
@@ -2141,12 +2232,17 @@ fetch the ref through the connection rather than reindexing:
 For PostgreSQL, follow [the paired recovery procedure](#postgresql-recovery).
 The v8 and v9 procedures below apply to supervised SurrealDB.
 
-When `managed-revisions.json` exists, SurrealDB v9 and PostgreSQL v10
-backups include it as a seventh, precious artifact, including dormant
-mappings. Backup serializes with direct saves. Restore verifies the file
-against its recorded size and SHA-256 digest and installs it privately.
-Keep the operator YAML separately to preserve the delegation list. Without
-the file, the six existing artifacts are sufficient.
+SurrealDB v9 and PostgreSQL v10 backups contain six required artifacts
+plus either or both of `managed-revisions.json` and `managed-connections.json`
+when present, in that order. This gives six to eight payloads plus
+`manifest.json`. Both managed files are precious state, even when dormant.
+Backup serializes with direct saves. Restore verifies the exact inventory,
+format, sizes and SHA-256 digests and installs the files privately. Existing
+backups with neither file or only revision mappings remain valid under the
+usual binary and configuration checks.
+
+Keep the exact operator YAML and credentials separately. Restored
+connection bindings refer to the source aliases defined in that YAML.
 
 Manifest v9 omits managed typed-index requests, attempts, plan bindings, current
 pointers, active-attempt state and jobs, plus restartable generation schedules.
@@ -2158,8 +2254,8 @@ navigation. Managed generation remains unregistered in this build. The exact
 v8 manifest recipe remains recognized under the existing binary/configuration
 compatibility requirements.
 
-Precious state is `$DATA/db`, `$DATA/.surreal-child-pass`, and the exact
-config file — the users, OIDC
+Precious state includes `$DATA/db`, `$DATA/.surreal-child-pass`, the optional
+managed files and the exact config file — the users, OIDC
 links, API-key hashes, sessions, permission edges, audit/analytics history,
 evidence, extraction outcomes, and proof pins that cannot be rebuilt (repo
 rows and job state ride along but are derivable). The password file holds the
@@ -2362,7 +2458,8 @@ historical-generation scan. A different config that only points at the same
 `$DATA` is refused. The command publishes a private directory
 containing `database.surql`, `focused-index.tar`, `resolver-catalog.tar`,
 `caller-publication.tar`, `observation-publication.tar`,
-`relationship-publication.tar`, and `manifest.json`. The
+`relationship-publication.tar`, any managed files listed above and
+`manifest.json`. The
 focused archive contains only complete, revalidated focused manifests,
 sidecars, and shard members; it never includes whole-repository shards. A
 stale marker is omitted but cannot hide an otherwise complete valid
@@ -2374,8 +2471,8 @@ proves the exact canonical tar inventory in one bounded streaming pass; it
 does not extract the archive into a second temporary tree. Restore's
 pre-import verification and final installation still perform the complete
 structural extraction and semantic publication validation. The
-`phebs-backup-manifest-v8` manifest
-binds all six artifacts' sizes and SHA-256 digests, the exact raw config digest,
+`phebs-backup-manifest-v9` manifest
+binds every artifact's size and SHA-256 digest, the exact raw config digest,
 phebs version/binary digest, SurrealDB version/binary digest, database
 identity, store-writer/evidence/migration versions, and the derived-state
 exclusions, including `$DATA/candidates` and invalid or incomplete caller
@@ -5613,7 +5710,7 @@ publication may wait. The command checks ownership again after copying.
 Table exports run until completion or cancellation without a fixed
 statement timeout. The v10 manifest binds the source installation,
 epoch, schema, configuration digest, binary and all file digests, including
-the optional [managed revision file](#backup--restore). Backup
+the optional [managed revision and connection files](#backup--restore). Backup
 checks the archive readers before publishing the directory. Each artifact
 is limited to 1 TiB and a single database row to 128 MiB. No cluster roles,
 schema SQL, server configuration or connection credentials are exported.
@@ -5627,8 +5724,8 @@ Use the backup binary and original configuration file, including comments
 and whitespace. Copy the source configuration to `target-migrate.yaml`.
 Change only `storage`, `server.data_dir` and optionally `server.addr`.
 Point storage at the new database using the migrator's password variable.
-Allow space next to the new data directory for a private copy of the six
-payloads plus their extracted files. Keep the source intact.
+Allow space next to the new data directory for a private copy of all six
+to eight payloads plus their extracted files. Keep the source intact.
 
 ```sh
 phebs migrate-postgres -config target-migrate.yaml
@@ -5711,8 +5808,8 @@ backup. Keep the original installation authoritative.
 Keep writes stopped throughout backup, rehearsal and transfer. Use a
 dedicated target. Protect its parent directory and allow space beside
 the target for a cold copy of SurrealKV, another database export, five
-file archives and their extracted contents. Preflight, rehearsal and
-transfer check free bytes on the parent volume against the cold files
+file archives, their extracted contents and any managed files. Preflight,
+rehearsal and transfer check free bytes on the parent volume against the cold files
 and all backup inventory sizes. This lower bound excludes extraction,
 filesystem overhead and concurrent growth. Check those separately.
 Check the PostgreSQL host separately too. Budget for the complete
@@ -5727,8 +5824,10 @@ phebs preflight-postgres-transfer -config source.yaml \
   -rehearse > rehearsal.json
 ```
 
-Rehearsal and transfer start a private SurrealDB copy and require its
-fresh database export to match the backup byte for byte. If it differs,
+Rehearsal and transfer check that the stopped installation's managed
+revision and connection files still match the backup inventory, including
+any dormant entries. They start a private SurrealDB copy and require its
+fresh database export to match the backup byte for byte. On any mismatch,
 repeat backup and clean shutdown after quiescing writes. This check
 cannot detect changes to excluded tables or independently establish
 filesystem freshness. The copied archives are rehashed before extraction.

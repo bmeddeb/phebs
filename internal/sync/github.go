@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -47,14 +46,15 @@ type ghUser struct {
 	Login string `json:"login"`
 }
 
-func syncGitHub(ctx context.Context, st store.Store, dataDir string, conn config.Connection, acl store.PermissionStore) ([]string, error) {
-	c := &hostClient{base: ghAPIBase, accept: "application/vnd.github+json"}
+func (d *hostedDiscovery) gitHub(ctx context.Context, conn config.Connection) ([]string, error) {
+	c := &d.client
+	c.base, c.accept = ghAPIBase, "application/vnd.github+json"
 	// token precedence: App installation token when configured, else PAT,
 	// else anonymous (public repos only). gitToken is what git fetches use.
 	gitToken := conn.Token
 	appMode := !conn.App.IsZero()
 	if appMode {
-		tok, err := appToken(ctx, ghAPIBase, conn.App)
+		tok, err := c.appToken(ctx, conn.App)
 		if err != nil {
 			return nil, fmt.Errorf("connection %s: %w", conn.Name, err)
 		}
@@ -170,11 +170,11 @@ func syncGitHub(ctx context.Context, st store.Store, dataDir string, conn config
 			ExternalHostType: "github",
 			ExternalHostURL:  "https://github.com",
 		}
-		if err := mirrorAndUpsert(ctx, st, dataDir, repo, gitCfg...); err != nil {
+		if err := d.publish(ctx, repo, gitCfg...); err != nil {
 			return names, fmt.Errorf("connection %s: %w", conn.Name, err)
 		}
 		names = append(names, name)
-		if acl != nil && r.Private {
+		if d.acl != nil && r.Private {
 			// affiliation=all includes owner, direct, outside, and
 			// org/team-derived collaborators.
 			collaborators, err := listPages[ghUser](ctx, c,
@@ -185,7 +185,7 @@ func syncGitHub(ctx context.Context, st store.Store, dataDir string, conn config
 					identities = append(identities, hostIdentity("github.com", u.Login))
 				}
 			}
-			mirrorACL(ctx, acl, name, identities, err)
+			mirrorACL(ctx, d.acl, name, identities, err)
 		}
 	}
 	return names, nil
@@ -228,10 +228,11 @@ func excluded(fullName string, archived, fork bool, ex config.Exclude) bool {
 // Gitea all speak RFC 5988 Link + Retry-After). auth is the full
 // Authorization header value ("Bearer x", "token x"); empty sends none.
 type hostClient struct {
-	base   string
-	auth   string
-	accept string // Accept header; empty means "application/json"
-	client *http.Client
+	base    string
+	auth    string
+	accept  string // Accept header; empty means "application/json"
+	client  *http.Client
+	preview *previewBudget
 }
 
 // listPages follows Link rel="next" pagination until exhausted.
@@ -257,6 +258,9 @@ func listPages[T any](ctx context.Context, c *hostClient, p string) ([]T, error)
 		if err != nil {
 			return nil, err
 		}
+		if err := c.countRows(len(page)); err != nil {
+			return nil, err
+		}
 		all = append(all, page...)
 		current = next
 		pages++
@@ -274,6 +278,12 @@ func (c *hostClient) getJSON(ctx context.Context, rawURL string, v any) (next st
 	client := c.requestClient()
 	rateLimitRetries := 0
 	for {
+		if c.preview != nil {
+			if c.preview.requests == 0 {
+				return "", errPreview
+			}
+			c.preview.requests--
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 		if err != nil {
 			return "", err
@@ -311,7 +321,7 @@ func (c *hostClient) getJSON(ctx context.Context, rawURL string, v any) (next st
 			_ = resp.Body.Close()
 			return "", fmt.Errorf("API GET returned HTTP %d", resp.StatusCode)
 		}
-		err = json.NewDecoder(resp.Body).Decode(v)
+		err = c.decode(resp.Body, v)
 		_ = resp.Body.Close()
 		if err != nil {
 			return "", fmt.Errorf("decode API response: %w", err)

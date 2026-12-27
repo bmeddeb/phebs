@@ -157,7 +157,7 @@ func TestSyncGitLabRejectsTraversal(t *testing.T) {
 	defer srv.Close()
 
 	conn := config.Connection{Name: "gl", Type: "gitlab", URL: srv.URL, Users: []string{"x"}}
-	_, err := syncGitLab(context.Background(), nil, t.TempDir(), conn, nil)
+	_, err := SyncConnection(context.Background(), nil, t.TempDir(), conn, nil)
 	if err == nil || !strings.Contains(err.Error(), "unsafe repo name") {
 		t.Fatalf("want unsafe-repo-name error, got %v", err)
 	}

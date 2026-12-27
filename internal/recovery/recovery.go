@@ -1,6 +1,6 @@
 // Package recovery implements the version-bound live backup and fail-closed
-// restore path. It preserves database and managed revision state. Normal phebs
-// startup remains responsible for rebuilding mirrors, indexes, and extraction.
+// restore path. It preserves database and managed configuration state.
+// Normal startup rebuilds mirrors, indexes, and extraction.
 package recovery
 
 import (
@@ -22,7 +22,6 @@ import (
 
 	"github.com/bmeddeb/phebs/internal/archiveevidence"
 	"github.com/bmeddeb/phebs/internal/callerpublication"
-	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/custodybytes"
 	"github.com/bmeddeb/phebs/internal/dispatchadmission"
 	"github.com/bmeddeb/phebs/internal/focusedindex"
@@ -696,13 +695,11 @@ func Create(ctx context.Context, opts BackupOptions) (_ Manifest, retErr error) 
 		},
 		DerivedExclusions: slices.Clone(derivedExclusions),
 	}
-	managed, err := captureManagedRevisions(dataDir, stage)
+	managed, err := captureManagedFiles(dataDir, stage)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("back up managed revisions: %w", err)
+		return Manifest{}, fmt.Errorf("back up managed files: %w", err)
 	}
-	if managed.Path != "" {
-		manifest.Inventory = append(manifest.Inventory, managed)
-	}
+	manifest.Inventory = append(manifest.Inventory, managed.artifacts()...)
 	manifest.ManifestSHA256, err = manifestDigest(manifest)
 	if err != nil {
 		return Manifest{}, err
@@ -764,7 +761,7 @@ func Restore(ctx context.Context, opts RestoreOptions) (_ Manifest, retErr error
 	if err != nil {
 		return Manifest{}, err
 	}
-	managed, err := verifiedManagedRevisions(backup, manifest.Inventory)
+	managed, err := verifiedManagedFiles(backup, manifest.Inventory)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -802,8 +799,8 @@ func Restore(ctx context.Context, opts RestoreOptions) (_ Manifest, retErr error
 	); err != nil {
 		return Manifest{}, fmt.Errorf("restore observation publications: %w", err)
 	}
-	if err := installManagedRevisions(target, managed); err != nil {
-		return Manifest{}, fmt.Errorf("restore managed revisions: %w", err)
+	if err := managed.install(target); err != nil {
+		return Manifest{}, fmt.Errorf("restore managed files: %w", err)
 	}
 	var runtime store.LocalRuntime
 	var stop func()
@@ -1041,8 +1038,10 @@ func VerifyContext(
 	}
 	expected := []string{DatabaseName, ManifestName, FocusedIndexName, ResolverCatalogName,
 		CallerPublicationName, ObservationPublicationName, RelationshipPublicationName}
-	if slices.Contains(names, config.ManagedRevisionsFile) {
-		expected = append(expected, config.ManagedRevisionsFile)
+	for _, file := range managedFiles {
+		if slices.Contains(names, file.name) {
+			expected = append(expected, file.name)
+		}
 	}
 	slices.Sort(expected)
 	if !slices.Equal(names, expected) {
@@ -1056,7 +1055,7 @@ func VerifyContext(
 		return Manifest{}, err
 	}
 	if len(names) != len(manifest.Inventory)+1 {
-		return Manifest{}, errors.New("backup inventory is missing or has undeclared managed revisions")
+		return Manifest{}, errors.New("backup inventory is missing or has undeclared managed files")
 	}
 	wantDigest, err := manifestDigest(manifest)
 	if err != nil {
@@ -1068,7 +1067,7 @@ func VerifyContext(
 	if manifest.ConfigSHA256 != ConfigDigest(opts.Config) {
 		return Manifest{}, errors.New("backup config digest differs from the supplied config")
 	}
-	if _, err := verifiedManagedRevisions(backup, manifest.Inventory); err != nil {
+	if _, err := verifiedManagedFiles(backup, manifest.Inventory); err != nil {
 		return Manifest{}, err
 	}
 	phebs, err := inspectPhebs(ctx, opts.PhebsBinary, opts.PhebsVersion)

@@ -8,9 +8,8 @@ webhook, watch, and orphan-cleanup behavior. The exhaustive commented schema is
 
 ## Configuration reference
 
-Config is a single YAML file, validated strictly at startup: unknown fields,
-type mismatches, and semantic errors **fail fast with line numbers**. The
-annotated example lives at [config.example.yaml](../config.example.yaml).
+The operator supplies one YAML file. Unknown fields, type mismatches and
+invalid values stop startup.
 `server.data_dir` must be a literal path without glob metacharacters.
 Every referenced environment variable in a secret field must exist and be
 non-empty; this applies to legacy API/webhook secrets, bootstrap passwords,
@@ -18,8 +17,9 @@ OIDC client secrets, PATs, inline App keys, and Git HTTP credentials. A
 missing variable stops startup rather than silently weakening authentication.
 With PostgreSQL or supervised SurrealDB, a server started with `-config`
 can reload `connections` and `revisions` on `SIGHUP`. Use one complete YAML
-mapping. To remove all configured connections, write `connections: []`
-explicitly. Restart for changes to any other section, including `storage`.
+mapping. To clear the inline list, write `connections: []` explicitly.
+This leaves [managed connections](#managed-connections) in place. Restart
+for changes to any other YAML section, including `storage`.
 Administrators can check `GET /api/reload-status` for the accepted
 generation, discovery, cleanup retries and revision edits. Use
 [Edit revisions](OPERATIONS.md#drafting-revisions-on-the-repos-page)
@@ -131,6 +131,7 @@ service_catalogs:
 | `experimental.typed_scope_reservations`     | `false`          | deprecated (PHEBS-36): superseded by `indexing.typed_scope_reservations`; ordinary serve ignores `false`, and `true` is refused together with an explicit `indexing.typed_scope_reservations: false` |
 | `permissions`                               | *(none)*         | presence enables permission-aware search (see [Permission-aware search](./OPERATIONS.md#permission-aware-search)); omit to keep every authenticated user seeing everything       |
 | `connections[].url`                         | *(required by type)* | generic Git accepts remote clone URLs, absolute local paths, `file://`, or a quoted exact `~/...` path; local wildcards are never expanded                      |
+| `managed_connections`                       | *(disabled)*     | [Approved sources and bindings](#managed-connections) for the administrator connection editor. Requires a file-backed server and a restart. |
 | `revisions`                                 | `{}`             | repo name → `rev:` selector → full `refs/heads/*` or `refs/tags/*`; at most 7 additional refs per repo (8 including implicit HEAD)                              |
 | `managed_revisions`                         | `[]`             | Exact repository names whose revision mappings administrators can save from Repos. Requires a restart and a file-backed server. |
 | `analysis_units`                            | `{}`             | repo name → one strict service scope; omitted repositories keep whole-repository behavior; restart after changing it                                           |
@@ -943,6 +944,65 @@ repository visibility, audit and analytics attribution
 (`AuthMethod: "oidc_token"`), and authenticate nothing outside `/api/mcp`.
 Browser sessions and API keys behave as before everywhere.
 
+### Managed connections
+
+To let administrators add, edit and remove connections from **Repos**, add
+`managed_connections` to the private server YAML and restart an ordinary
+server started with `phebs serve -config server.yaml` on PostgreSQL or
+supervised SurrealDB.
+For example, replace the sample repository and path with the ones you
+intend to offer, and supply `GITHUB_TOKEN` to the server process.
+
+```yaml
+managed_connections:
+  enabled: true
+  sources:
+    - name: work
+      type: github
+      repos: [acme/api]
+      token: "${GITHUB_TOKEN}"
+      exclude:
+        archived: true
+    - name: catalog
+      type: git
+      url: /srv/git/catalog
+```
+
+Each source name is an alias for one fixed target, discovery scope,
+set of exclusions and optional credentials. Defining a source alone starts no sync.
+An administrator can select any approved alias and see its target,
+including an absolute local path, and its scope. Credentials stay on the
+server. Approve only sources suitable for this installation's
+[repository visibility policy](OPERATIONS.md#permission-aware-search).
+Without `permissions`, all authenticated users can search indexed repositories.
+
+- Use the provider fields below for GitHub, GitLab, Gitea or Git. For managed
+  sources, remote URLs require HTTPS. Keep credentials in the provider
+  fields. Omit URL user information, queries, fragments and percent escapes.
+  Use repository names such as `acme/api` in selectors. Selectors and
+  exclusion patterns reject URLs, `@`, `$`, control characters and blank values.
+- A local Git source must name one clean absolute path, optionally with
+  `file://`. Omit home shortcuts, wildcards and the filesystem root.
+  Set `watch: true` only on a local Git **binding**. Leave it off the source.
+- A binding pairs a unique connection `name` with a `source` alias. For
+  hosted repositories, `exclude_archived`, `exclude_forks` and `exclude_repos`
+  can add to the source exclusions. They cannot override them. Use up to
+  32 additional `path.Match` globs of 256 bytes each on repository paths,
+  for example `acme/legacy-*`. A single `*` does not cross a slash.
+- With editing enabled, specify 1–256 sources. Source aliases and binding
+  names use 1–64 lowercase ASCII letters, digits or hyphens. Each binding
+  list (YAML and browser) holds up to 256 entries. Connection names must be
+  unique across inline `connections`, `managed_connections.bindings` and
+  browser entries. That is also their order of precedence for fetches.
+
+The operator owns the sources, inline connections and YAML bindings.
+The editor lists only browser bindings. Changing any part of the
+`managed_connections` YAML requires a restart. Keep every source alias
+referenced by an active binding. An unknown alias or overlapping ownership
+prevents startup. See
+[Managing connections on the Repos page](OPERATIONS.md#managing-connections-on-the-repos-page)
+for previews, direct saves and the handoff back to YAML.
+
 ### `type: github` connections
 
 ```yaml
@@ -1201,8 +1261,10 @@ and for an administrator **Reindex**.
 
 A repo no connection claims (you removed the connection or narrowed its
 filters) is flagged **orphaned** on the Repos page and in `/api/repo-status`.
-By default orphans are kept; set `sync.cleanup_orphans: true` to delete their
-rows, mirrors, and index shards after each sync. Every startup audits repo
+By default orphans are kept. Set `sync.cleanup_orphans: true` to delete their
+rows, mirrors and index shards after discovery confirms ownership. Review
+[cleanup and retries](OPERATIONS.md#checking-reconciliation-and-recovering-a-reload)
+before enabling deletion. Every startup audits repo
 rows, mirror configs, and shard metadata even when deletion is disabled. It
 scrubs legacy URL credentials, hides invalid/unsafe legacy rows, and repairs
 DB/shard revision mismatches by forcing a new index. Any audit, quarantine, or

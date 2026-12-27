@@ -1,39 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { useStyletron } from 'baseui'
+import { useEditorStyles } from './useEditorStyles'
 import {
   fetchRepoRevisions, MAX_EXTRA_REVISIONS, previewRepoRevisions, RevisionError,
   sameRevisionMappings, saveRepoRevisions, validRevisionIndex,
   type RepoRevisions, type RepoStatus, type RevisionMapping, type SavedRepoRevisions,
 } from '../api'
 import { ErrorNotice, LoadingBlock, StateNotice } from '../components/kit'
-import { FONTS, TYPE, focusRing, usePhebsTokens } from '../theme'
+import { FONTS, TYPE } from '../theme'
 import { useCopy } from '../useCopy'
 
 const branchPrefix = 'refs/heads/'
 const tagPrefix = 'refs/tags/'
-
-function useEditorStyles() {
-  const [css] = useStyletron()
-  const tok = usePhebsTokens()
-  const control = {
-    ...TYPE.small, fontWeight: 600, padding: '7px 12px', borderRadius: '6px', border: 'none',
-    cursor: 'pointer', ':focus-visible': focusRing(tok), ':disabled': { opacity: 0.6, cursor: 'default' },
-  }
-  return {
-    css, tok,
-    button: css({ ...control, backgroundColor: tok.fill, color: tok.textPrimary, ':hover': { backgroundColor: tok.kbdBorder } }),
-    primary: css({ ...control, backgroundColor: tok.textPrimary, color: tok.pageBg }),
-    actions: css({ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }),
-    heading: css({ ...TYPE.heading, color: tok.textPrimary, margin: 0 }),
-    panel: css({ minWidth: 0, border: `1px solid ${tok.cardBorder}`, borderRadius: '8px', padding: '16px', display: 'grid', gap: '14px' }),
-    input: css({
-      ...TYPE.body, color: tok.textPrimary, fontFamily: FONTS.MONO, width: '100%', minWidth: 0,
-      padding: '7px 8px', border: `1px solid ${tok.gutter}`, borderRadius: '5px', boxSizing: 'border-box',
-      backgroundColor: tok.pageBg, ':focus-visible': focusRing(tok),
-    }),
-    label: css({ display: 'grid', minWidth: 0, gap: '4px', ...TYPE.small, fontWeight: 500 }),
-  }
-}
 
 // Mount by exact repository name. Only an explicit reload should replace the
 // draft when a fresh index status arrives on the three-second poll.

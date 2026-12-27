@@ -58,6 +58,7 @@ type serveDeps struct {
 	// reload.
 	snapshots      *config.Snapshots
 	managed        managedRevisions
+	connections    connectionEditor
 	connectionSync connectionSyncQueue
 	revisionSync   revisionSyncQueue
 	reloadMonitor  reloadMonitor

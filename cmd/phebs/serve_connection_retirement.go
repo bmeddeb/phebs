@@ -16,8 +16,8 @@ import (
 
 // A mirror and its membership are published in separate steps. Serialize
 // that entire interval with retirement, but never hold the reload lock
-// during network discovery. Only the retirement worker takes both locks,
-// in the order discovery then reload, before it touches the store.
+// during network discovery. Retirement and managed edits take these locks
+// in the order discovery then reload to protect membership decisions.
 type connectionRetirement struct {
 	mu        sync.Mutex
 	progress  api.ReconciliationStatus

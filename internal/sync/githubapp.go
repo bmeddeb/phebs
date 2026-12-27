@@ -26,6 +26,10 @@ import (
 // its remaining fetches and heals on the next run; cache + mid-run refresh
 // if that ever bites.
 func appToken(ctx context.Context, apiBase string, app config.GitHubApp) (string, error) {
+	return (&hostClient{base: apiBase}).appToken(ctx, app)
+}
+
+func (c *hostClient) appToken(ctx context.Context, app config.GitHubApp) (string, error) {
 	key, err := loadAppKey(app)
 	if err != nil {
 		return "", err
@@ -35,7 +39,6 @@ func appToken(ctx context.Context, apiBase string, app config.GitHubApp) (string
 		return "", err
 	}
 
-	c := &hostClient{base: apiBase}
 	tokenURL, err := c.endpoint(fmt.Sprintf("/app/installations/%d/access_tokens", app.InstallationID))
 	if err != nil {
 		return "", fmt.Errorf("create installation token: %w", err)
@@ -57,7 +60,7 @@ func appToken(ctx context.Context, apiBase string, app config.GitHubApp) (string
 	var out struct {
 		Token string `json:"token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := c.decode(resp.Body, &out); err != nil {
 		return "", fmt.Errorf("create installation token: decode: %w", err)
 	}
 	if out.Token == "" {
@@ -139,6 +142,9 @@ func listInstallationRepos(ctx context.Context, c *hostClient) ([]ghRepo, error)
 		}
 		next, err := c.getJSON(ctx, current, &page)
 		if err != nil {
+			return nil, err
+		}
+		if err := c.countRows(len(page.Repositories)); err != nil {
 			return nil, err
 		}
 		all = append(all, page.Repositories...)

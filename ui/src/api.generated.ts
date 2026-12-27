@@ -161,6 +161,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list-connections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connections/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview-connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connections/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["save-connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/contract_atlas": {
         parameters: {
             query?: never;
@@ -863,6 +911,63 @@ export interface components {
             commit: components["schemas"]["GitCommit"];
             revision: string;
         };
+        ConnectionAdmin: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ConnectionAdmin.json
+             */
+            readonly $schema?: string;
+            cleanup_orphans: boolean;
+            connections: components["schemas"]["ManagedConnection"][];
+            edit_token: string;
+            sources: components["schemas"]["ConnectionSource"][];
+            /** Format: int64 */
+            version: number;
+            yaml: string;
+        };
+        ConnectionEdit: {
+            /** @enum {string} */
+            action: "add" | "edit" | "remove";
+            confirm_remove?: string;
+            connection: components["schemas"]["ManagedConnection"];
+            edit_token: string;
+            preview_token?: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ConnectionPreview: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/ConnectionPreview.json
+             */
+            readonly $schema?: string;
+            /** @enum {string} */
+            action: "add" | "edit" | "remove";
+            cleanup_orphans: boolean;
+            discovered: string[];
+            name: string;
+            preview_token: string;
+            released: string[];
+            shared: string[];
+            /** Format: int64 */
+            version: number;
+            /** @enum {string} */
+            watcher: "start" | "stop" | "restart" | "unchanged";
+        };
+        ConnectionSource: {
+            authenticated: boolean;
+            exclude_archived: boolean;
+            exclude_forks: boolean;
+            exclude_repos: string[];
+            local: boolean;
+            name: string;
+            scope: string[];
+            target: string;
+            /** @enum {string} */
+            type: "git" | "github" | "gitlab" | "gitea";
+        };
         ContractCatalogAuthority: {
             commit: string;
             domain: string;
@@ -1297,6 +1402,14 @@ export interface components {
             repo: string;
             revision: string;
         };
+        ManagedConnection: {
+            exclude_archived?: boolean;
+            exclude_forks?: boolean;
+            exclude_repos?: string[] | null;
+            name: string;
+            source: string;
+            watch?: boolean;
+        };
         OwnerStatus: {
             /** Format: date-time */
             attempted_at?: string;
@@ -1625,6 +1738,22 @@ export interface components {
             edit_token: string;
             repo: string;
             revisions: components["schemas"]["RevisionMapping"][];
+            /** Format: int64 */
+            version: number;
+        };
+        SavedConnection: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/schemas/SavedConnection.json
+             */
+            readonly $schema?: string;
+            /** @enum {string} */
+            action: "add" | "edit" | "remove";
+            durability_uncertain: boolean;
+            name: string;
+            /** @enum {string} */
+            scheduling: "scheduled" | "deferred" | "retiring" | "configured" | "unchanged";
             /** Format: int64 */
             version: number;
         };
@@ -2268,6 +2397,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CommitListResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAdmin"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionEdit"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionPreview"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "save-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionEdit"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedConnection"];
                 };
             };
             /** @description Error */

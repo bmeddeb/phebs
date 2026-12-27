@@ -415,7 +415,7 @@ func startServeSyncRunners(d *serveDeps) error {
 	runner := &store.Runner{Store: st, Kind: store.JobSync, Owners: owners,
 		Handle:   d.syncConnection,
 		Interval: cfg.Sync.Interval(), Diagnostics: cfg.Diagnostics.Jobs}
-	fetchRunner := &store.Runner{Store: st, Kind: store.JobFetch, Handle: phebssync.FetchHandler(d.snapshots, st), Owners: owners,
+	fetchRunner := &store.Runner{Store: st, Kind: store.JobFetch, Handle: d.fetchHandler(), Owners: owners,
 		Interval: cfg.Sync.Interval(), Diagnostics: cfg.Diagnostics.Jobs}
 	bindT4013ExactReports(d.exactReports, d.exact.failReport, nil, runner, fetchRunner)
 	configureT422SelectedJobLeases(d.semanticLaunch != nil, runner, fetchRunner)

@@ -71,25 +71,33 @@ func ReadManagedRevisionBytes(dataDir string) ([]byte, error) {
 }
 
 func ReadManagedRevisions(dataDir string) ([]byte, RevisionAllowlist, error) {
-	f, err := os.OpenFile(filepath.Join(dataDir, ManagedRevisionsFile), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("open managed revisions: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > MaxManagedRevisionsBytes {
-		return nil, nil, errors.New("managed revisions require a private regular file within the size limit")
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, MaxManagedRevisionsBytes+1))
-	if err != nil {
-		return nil, nil, fmt.Errorf("read managed revisions: %w", err)
+	raw, err := readManagedFile(dataDir, ManagedRevisionsFile, MaxManagedRevisionsBytes)
+	if err != nil || raw == nil {
+		return nil, nil, err
 	}
 	refs, err := DecodeManagedRevisions(raw)
 	if err != nil {
 		return nil, nil, err
 	}
 	return raw, refs, nil
+}
+
+func readManagedFile(dataDir, name string, limit int64) ([]byte, error) {
+	f, err := os.OpenFile(filepath.Join(dataDir, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open managed configuration: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > limit {
+		return nil, errors.New("managed configuration requires a private regular file within the size limit")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read managed configuration: %w", err)
+	}
+	return raw, nil
 }

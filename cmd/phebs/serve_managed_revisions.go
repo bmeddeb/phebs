@@ -164,34 +164,11 @@ func (d *serveDeps) applyRevisionEdit(ctx context.Context, req revisionEditReque
 		return result, err
 	}
 	changes := config.Diff(active.Config, &candidate)
-	file, err := os.CreateTemp(dir, ".managed-revisions-*")
-	if err != nil {
+	published, err := publishManagedFile(work, reload, &candidate, config.ManagedRevisionsFile, raw)
+	if published == nil {
 		return result, err
 	}
-	defer func() { _ = os.Remove(file.Name()) }()
-	_, err = file.Write(raw)
-	if err == nil {
-		err = file.Sync()
-	}
-	if err = errors.Join(err, file.Close()); err != nil {
-		return result, err
-	}
-	published, err := reload.PublishPrepared(&candidate, func() error {
-		if err := work.Err(); err != nil {
-			return err
-		}
-		return os.Rename(file.Name(), filepath.Join(dir, config.ManagedRevisionsFile))
-	})
-	if err != nil {
-		return result, err
-	}
-	// Rename committed the save. A directory-sync warning must not cause
-	// callers to retry an edit that has already gone live.
 	m.raw, m.refs = raw, next
-	parent, err := os.Open(dir)
-	if err == nil {
-		err = errors.Join(parent.Sync(), parent.Close())
-	}
 	result.DigestErr = err
 	release()
 	release = nil
@@ -209,4 +186,38 @@ func withRevision(current config.RevisionAllowlist, repo string, refs map[string
 		next[repo] = maps.Clone(refs)
 	}
 	return next
+}
+
+// The caller owns both the reload transition and backup exclusion. A non-nil
+// snapshot means the write committed even if syncing the directory failed.
+func publishManagedFile(ctx context.Context, reload *config.Reload, candidate *config.Config, name string, raw []byte) (*config.Snapshot, error) {
+	dir := candidate.Server.DataDir
+	file, err := os.CreateTemp(dir, "."+name+"-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	_, err = file.Write(raw)
+	if err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return nil, err
+	}
+	published, err := reload.PublishPrepared(candidate, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return os.Rename(file.Name(), filepath.Join(dir, name))
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Rename committed the save. A directory-sync warning must not cause
+	// callers to retry an edit that has already gone live.
+	parent, err := os.Open(dir)
+	if err == nil {
+		err = errors.Join(parent.Sync(), parent.Close())
+	}
+	return published, err
 }

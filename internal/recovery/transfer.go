@@ -130,8 +130,8 @@ func WithTransferSource(ctx context.Context, source, target string, m Manifest, 
 	if m.Schema != ManifestSchema || !validManagedInventory(m) || m.Inventory[0].Path != DatabaseName {
 		return errOfflineCopy
 	}
-	if _, err := verifiedManagedRevisions(source, m.Inventory); err != nil {
-		return errors.New("stopped managed revisions differ from backup, take a fresh backup after quiescing writes")
+	if _, err := verifiedManagedFiles(source, m.Inventory); err != nil {
+		return errors.New("stopped managed files differ from backup, take a fresh backup after quiescing writes")
 	}
 	dir, err := os.MkdirTemp(filepath.Dir(target), ".phebs-transfer-")
 	if err != nil {

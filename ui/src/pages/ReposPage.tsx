@@ -15,8 +15,9 @@ import { isAbortError, relTime, repoFilter } from '../util'
 // transitions and the reindex buttons' effects show up within one cycle.
 const POLL_MS = 3000
 
-export default function ReposPage({ isAdmin = false, serviceDirectoryAvailable = false, revisionRepo }: {
+export default function ReposPage({ isAdmin = false, canManageConnections = false, serviceDirectoryAvailable = false, revisionRepo }: {
   isAdmin?: boolean
+  canManageConnections?: boolean
   serviceDirectoryAvailable?: boolean
   revisionRepo?: string | null
 }) {
@@ -117,7 +118,11 @@ export default function ReposPage({ isAdmin = false, serviceDirectoryAvailable =
       </div>
     )}
     <div className={css({ border: `1px solid ${tok.cardBorder}`, borderRadius: '8px', overflow: 'hidden' })}>
-      <div className={css({ height: '38px', display: 'flex', alignItems: 'center', gap: '10px', padding: '0 12px', backgroundColor: tok.bandBg, borderBottom: `1px solid ${tok.cardBorder}` })}>
+      <div className={css({
+        height: '38px', display: 'flex', alignItems: 'center', gap: '10px',
+        padding: '0 12px', backgroundColor: tok.bandBg, borderBottom: `1px solid ${tok.cardBorder}`,
+        ...(isAdmin && canManageConnections ? { '@media screen and (max-width: 720px)': { height: 'auto', padding: '8px 12px', flexWrap: 'wrap' } } : {}),
+      })}>
         <span className={css({ fontSize: '14px', lineHeight: '18px', fontWeight: 600, color: tok.textPrimary })}>
           Repositories
         </span>
@@ -125,6 +130,11 @@ export default function ReposPage({ isAdmin = false, serviceDirectoryAvailable =
           {repos.length} · {indexed} indexed · {indexingStateUnavailable ? 'indexing status unavailable' : `${running} indexing`}
         </span>
         <span className={css({ flex: 1 })} />
+        {isAdmin && canManageConnections && (
+          <a href={href('/repos/connections')} className={css({ fontSize: '12px', color: tok.selectedText, ':focus-visible': focusRing(tok) })}>
+            Manage connections
+          </a>
+        )}
         {isAdmin && (
           <button
             type="button"
@@ -153,7 +163,9 @@ export default function ReposPage({ isAdmin = false, serviceDirectoryAvailable =
 
       {repos.length === 0 ? (
         <div className={css({ color: tok.textTertiary, padding: '28px 12px', fontSize: '13px' })}>
-          {isAdmin ? (
+          {isAdmin && canManageConnections ? (
+            'No repositories yet. Choose Manage connections to add an approved source or check discovery.'
+          ) : isAdmin ? (
             <>
               No repositories yet. Add a connection to the YAML file passed to <code>phebs serve -config</code>.
               {' '}Send <code>SIGHUP</code> to the server, then check <code>/api/reload-status</code> for discovery progress.

@@ -1265,7 +1265,7 @@ export type HoverInfo = Schemas['HoverInfo']
 
 export type HoverResult = Schemas['HoverResult']
 
-async function request(url: string, init: RequestInit = {}): Promise<Response> {
+export async function request(url: string, init: RequestInit = {}): Promise<Response> {
   const res = await fetch(url, { credentials: 'same-origin', ...init })
   if (res.status === 401) notifyAuthRequired()
   return res
@@ -1483,7 +1483,7 @@ export const fetchAudit = (offset: number, limit = 50, signal?: AbortSignal) =>
     return page as AuditPage
   })
 
-function isSafeCount(value: unknown): value is number {
+export function isSafeCount(value: unknown): value is number {
   return isCount(value) && Number.isSafeInteger(value)
 }
 
@@ -1927,7 +1927,7 @@ function parseEvent(data: string): unknown {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 

@@ -47,7 +47,7 @@ func capturePostgresFiles(ctx context.Context, dir, stage string, selectors []st
 	if _, err := relationshippublication.CreateArchiveWithSelections(ctx, dir, filepath.Join(stage, RelationshipPublicationName), relationships); err != nil {
 		return err
 	}
-	_, err := captureManagedRevisions(dir, stage)
+	_, err := captureManagedFiles(dir, stage)
 	return err
 }
 
@@ -137,7 +137,7 @@ func CreatePostgres(ctx context.Context, opts BackupOptions, cfg config.Storage)
 	return m, nil
 }
 
-func extractPostgresFiles(ctx context.Context, backup, stage string, managed []byte) error {
+func extractPostgresFiles(ctx context.Context, backup, stage string, managed managedContents) error {
 	if err := observationpublication.RestoreArchive(ctx, filepath.Join(backup, ObservationPublicationName), filepath.Join(stage, "observations")); err != nil {
 		return err
 	}
@@ -153,7 +153,7 @@ func extractPostgresFiles(ctx context.Context, backup, stage string, managed []b
 	if err := relationshippublication.RestoreArchive(ctx, filepath.Join(backup, RelationshipPublicationName), stage); err != nil {
 		return err
 	}
-	return installManagedRevisions(stage, managed)
+	return managed.install(stage)
 }
 
 // An interruption can occur between the directory rename and the database
@@ -189,14 +189,17 @@ func compareRestoreTrees(ctx context.Context, stage, target string) error {
 			if !d.Type().IsRegular() {
 				return mismatch
 			}
-			if rel == config.ManagedRevisionsFile {
+			for _, file := range managedFiles {
+				if rel != file.name {
+					continue
+				}
 				// The resumed target must retain both the exact bytes and
 				// private file permissions of the verified staging copy.
-				a, err := config.ReadManagedRevisionBytes(dir)
+				a, err := file.read(dir)
 				if err != nil || a == nil {
 					return mismatch
 				}
-				b, err := config.ReadManagedRevisionBytes(other)
+				b, err := file.read(other)
 				if err != nil || !slices.Equal(a, b) {
 					return mismatch
 				}
@@ -264,18 +267,18 @@ func publishTransferFiles(ctx context.Context, stage, target string, resume bool
 
 // PostgreSQL restore and offline transfer share the publication archives.
 // Transfer checks the stopped SurrealDB source separately. Keep the bounded
-// revision file in memory so a later substitution cannot reach the target.
-func stagePostgresInputs(ctx context.Context, backup, dir string, inventory []Artifact) ([]byte, error) {
-	managed, err := verifiedManagedRevisions(backup, inventory)
+// managed files in memory so a later substitution cannot reach the target.
+func stagePostgresInputs(ctx context.Context, backup, dir string, inventory []Artifact) (managedContents, error) {
+	managed, err := verifiedManagedFiles(backup, inventory)
 	if err != nil {
-		return nil, err
+		return managedContents{}, err
 	}
-	for _, a := range inventory {
-		if a.Path == DatabaseName || a.Path == config.ManagedRevisionsFile {
+	for _, a := range inventory[:baseArtifactCount] {
+		if a.Path == DatabaseName {
 			continue
 		}
 		if err := stagePostgresInput(ctx, backup, dir, a); err != nil {
-			return nil, err
+			return managedContents{}, err
 		}
 	}
 	return managed, nil

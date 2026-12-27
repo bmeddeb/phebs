@@ -837,6 +837,17 @@ disabling both relationship-capable extraction packs refuses startup rather
 than leaving a requested reverse transition permanently pending.
 
 
+### Managing connections
+
+When your operator [approves sources](CONFIGURATION.md#managed-connections),
+sign in as an administrator and open **Repos → Manage connections**.
+Choose **Add connection** and select a source. You can watch a local Git
+checkout or narrow the results from a code host. [Preview the changes
+and save](OPERATIONS.md#managing-connections-on-the-repos-page), then
+check the indexed commit on **Repos** before searching. Before removing a
+connection, check which repositories may lose their last connection and
+whether the server will delete unclaimed repositories.
+
 ### Revision scopes
 
 Administrators can [draft revisions on the Repos page](OPERATIONS.md#drafting-revisions-on-the-repos-page)

@@ -44,8 +44,9 @@ type Config struct {
 	// repositories their mapped code-host identities grant, and
 	// always_visible matches. Omit the block to keep every authenticated
 	// user seeing everything (the single-tenant default).
-	Permissions *Permissions `yaml:"permissions"`
-	Connections []Connection `yaml:"connections"`
+	Permissions        *Permissions             `yaml:"permissions"`
+	Connections        []Connection             `yaml:"connections"`
+	ManagedConnections *ManagedConnectionPolicy `yaml:"managed_connections,omitempty"`
 	// Contexts are named repo sets for `context:<name>` search filters
 	// (T8.1): name → glob patterns matched against full repo names
 	// ("github.com/acme/api-*"; `*` does not cross `/`).
@@ -679,6 +680,9 @@ func parse(data []byte, expandSecrets, literal bool) (*Config, error) {
 	if err := cfg.applyDefaults(expandSecrets); err != nil {
 		return nil, err
 	}
+	if err := cfg.prepareConnectionPolicy(expandSecrets); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }
 
@@ -980,135 +984,7 @@ func (c *Config) validate(lines []int) error {
 		}
 	}
 
-	seen := map[string]bool{}
-	for i, conn := range c.Connections {
-		switch {
-		case conn.Name == "":
-			fail(i, "name is required")
-		case !nameRE.MatchString(conn.Name):
-			fail(i, "name %q must match %s", conn.Name, nameRE)
-		case seen[conn.Name]:
-			fail(i, "duplicate name %q", conn.Name)
-		}
-		seen[conn.Name] = true
-
-		if hasDisallowedURLCredentials(conn.URL) {
-			if conn.Type == "git" {
-				fail(i, "url must not contain credentials; move the username and password to http_auth")
-			} else {
-				fail(i, "url must not contain credentials")
-			}
-		}
-		if conn.Type != "git" && !conn.HTTPAuth.IsZero() {
-			fail(i, "http_auth is only valid for type git")
-		}
-
-		switch conn.Type {
-		case "github":
-			// app-authed connections may omit selectors: they default to
-			// everything the installation was granted
-			if len(conn.Orgs)+len(conn.Users)+len(conn.Repos) == 0 && conn.App.IsZero() {
-				fail(i, "github connection needs at least one of orgs, users, repos (or an app block)")
-			}
-			if !conn.App.IsZero() {
-				if conn.Token != "" {
-					fail(i, "app and token are mutually exclusive")
-				}
-				if conn.App.ID <= 0 || conn.App.InstallationID <= 0 {
-					fail(i, "app requires id and installation_id")
-				}
-				if (conn.App.PrivateKeyPath == "") == (conn.App.PrivateKey == "") {
-					fail(i, "app requires exactly one of private_key_path, private_key")
-				}
-			}
-			if len(conn.Groups) > 0 {
-				fail(i, "groups is only valid for type gitlab (github uses orgs)")
-			}
-			if conn.URL != "" {
-				fail(i, "url is not valid for type github")
-			}
-			if conn.Watch {
-				fail(i, "watch is only valid for local git connections")
-			}
-			validateExcludes(fail, i, conn.Exclude)
-		case "gitlab":
-			if len(conn.Groups)+len(conn.Users)+len(conn.Repos) == 0 {
-				fail(i, "gitlab connection needs at least one of groups, users, repos")
-			}
-			if !conn.App.IsZero() {
-				fail(i, "app is only valid for type github")
-			}
-			if len(conn.Orgs) > 0 {
-				fail(i, "orgs is only valid for type github/gitea (gitlab uses groups)")
-			}
-			if conn.URL != "" && !isHTTPBase(conn.URL) {
-				fail(i, "gitlab url must be an http(s) base URL")
-			}
-			if httpURLHasQueryOrFragment(conn.URL) {
-				fail(i, "gitlab url must not contain a query or fragment")
-			}
-			if conn.Watch {
-				fail(i, "watch is only valid for local git connections")
-			}
-			validateExcludes(fail, i, conn.Exclude)
-		case "gitea":
-			if len(conn.Orgs)+len(conn.Users)+len(conn.Repos) == 0 {
-				fail(i, "gitea connection needs at least one of orgs, users, repos")
-			}
-			if !conn.App.IsZero() {
-				fail(i, "app is only valid for type github")
-			}
-			if len(conn.Groups) > 0 {
-				fail(i, "groups is only valid for type gitlab (gitea uses orgs)")
-			}
-			if !isHTTPBase(conn.URL) {
-				fail(i, "gitea connection requires an http(s) base url")
-			}
-			if httpURLHasQueryOrFragment(conn.URL) {
-				fail(i, "gitea url must not contain a query or fragment")
-			}
-			if conn.Watch {
-				fail(i, "watch is only valid for local git connections")
-			}
-			validateExcludes(fail, i, conn.Exclude)
-		case "git":
-			if conn.URL == "" {
-				fail(i, "git connection requires url")
-			}
-			if strings.HasPrefix(conn.URL, "~") {
-				if _, _, err := ResolveHomeRelativePath(conn.URL); err != nil {
-					fail(i, "invalid home-relative git url: %v", err)
-				}
-			}
-			if strings.HasPrefix(strings.ToLower(conn.URL), "file://~") {
-				fail(i, "file:// does not expand '~'; use a quoted ~/ path instead")
-			}
-			if looksHTTPURL(conn.URL) && !isHTTPURL(conn.URL) {
-				fail(i, "git HTTP(S) url is invalid")
-			}
-			if isHTTPURL(conn.URL) && httpURLHasQueryOrFragment(conn.URL) {
-				fail(i, "git HTTP(S) url must not contain a query or fragment; move credentials to http_auth")
-			}
-			if !conn.HTTPAuth.IsZero() {
-				if !isHTTPURL(conn.URL) {
-					fail(i, "http_auth requires an HTTP(S) git url")
-				}
-				if conn.HTTPAuth.Username == "" || conn.HTTPAuth.Password == "" {
-					fail(i, "http_auth requires both username and password")
-				}
-			}
-			if len(conn.Orgs)+len(conn.Groups)+len(conn.Users)+len(conn.Repos) > 0 || conn.Token != "" || !conn.Exclude.isZero() || !conn.App.IsZero() {
-				fail(i, "orgs/groups/users/repos/token/exclude/app are only valid for code-host types")
-			}
-			if conn.Watch && !IsLocalURL(conn.URL) {
-				fail(i, "watch requires a local url (absolute path, quoted ~/ path, or file://)")
-			}
-		case "":
-			fail(i, "type is required (github, gitlab, gitea, or git)")
-		default:
-			fail(i, "unknown type %q (want github, gitlab, gitea, or git)", conn.Type)
-		}
-	}
+	validateConnections(c.Connections, fail)
 
 	seenKeyIDs := map[string]bool{}
 	for i, key := range c.ReleaseSelection.Keys {
@@ -1366,6 +1242,138 @@ func httpURLHasQueryOrFragment(s string) bool {
 	return err == nil && (u.RawQuery != "" || u.ForceQuery || u.Fragment != "")
 }
 
+func validateConnections(connections []Connection, fail func(int, string, ...any)) {
+	seen := map[string]bool{}
+	for i, conn := range connections {
+		switch {
+		case conn.Name == "":
+			fail(i, "name is required")
+		case !nameRE.MatchString(conn.Name):
+			fail(i, "name %q must match %s", conn.Name, nameRE)
+		case seen[conn.Name]:
+			fail(i, "duplicate name %q", conn.Name)
+		}
+		seen[conn.Name] = true
+
+		if hasDisallowedURLCredentials(conn.URL) {
+			if conn.Type == "git" {
+				fail(i, "url must not contain credentials; move the username and password to http_auth")
+			} else {
+				fail(i, "url must not contain credentials")
+			}
+		}
+		if conn.Type != "git" && !conn.HTTPAuth.IsZero() {
+			fail(i, "http_auth is only valid for type git")
+		}
+
+		switch conn.Type {
+		case "github":
+			// app-authed connections may omit selectors: they default to
+			// everything the installation was granted
+			if len(conn.Orgs)+len(conn.Users)+len(conn.Repos) == 0 && conn.App.IsZero() {
+				fail(i, "github connection needs at least one of orgs, users, repos (or an app block)")
+			}
+			if !conn.App.IsZero() {
+				if conn.Token != "" {
+					fail(i, "app and token are mutually exclusive")
+				}
+				if conn.App.ID <= 0 || conn.App.InstallationID <= 0 {
+					fail(i, "app requires id and installation_id")
+				}
+				if (conn.App.PrivateKeyPath == "") == (conn.App.PrivateKey == "") {
+					fail(i, "app requires exactly one of private_key_path, private_key")
+				}
+			}
+			if len(conn.Groups) > 0 {
+				fail(i, "groups is only valid for type gitlab (github uses orgs)")
+			}
+			if conn.URL != "" {
+				fail(i, "url is not valid for type github")
+			}
+			if conn.Watch {
+				fail(i, "watch is only valid for local git connections")
+			}
+			validateExcludes(fail, i, conn.Exclude)
+		case "gitlab":
+			if len(conn.Groups)+len(conn.Users)+len(conn.Repos) == 0 {
+				fail(i, "gitlab connection needs at least one of groups, users, repos")
+			}
+			if !conn.App.IsZero() {
+				fail(i, "app is only valid for type github")
+			}
+			if len(conn.Orgs) > 0 {
+				fail(i, "orgs is only valid for type github/gitea (gitlab uses groups)")
+			}
+			if conn.URL != "" && !isHTTPBase(conn.URL) {
+				fail(i, "gitlab url must be an http(s) base URL")
+			}
+			if httpURLHasQueryOrFragment(conn.URL) {
+				fail(i, "gitlab url must not contain a query or fragment")
+			}
+			if conn.Watch {
+				fail(i, "watch is only valid for local git connections")
+			}
+			validateExcludes(fail, i, conn.Exclude)
+		case "gitea":
+			if len(conn.Orgs)+len(conn.Users)+len(conn.Repos) == 0 {
+				fail(i, "gitea connection needs at least one of orgs, users, repos")
+			}
+			if !conn.App.IsZero() {
+				fail(i, "app is only valid for type github")
+			}
+			if len(conn.Groups) > 0 {
+				fail(i, "groups is only valid for type gitlab (gitea uses orgs)")
+			}
+			if !isHTTPBase(conn.URL) {
+				fail(i, "gitea connection requires an http(s) base url")
+			}
+			if httpURLHasQueryOrFragment(conn.URL) {
+				fail(i, "gitea url must not contain a query or fragment")
+			}
+			if conn.Watch {
+				fail(i, "watch is only valid for local git connections")
+			}
+			validateExcludes(fail, i, conn.Exclude)
+		case "git":
+			if conn.URL == "" {
+				fail(i, "git connection requires url")
+			}
+			if strings.HasPrefix(conn.URL, "~") {
+				if _, _, err := ResolveHomeRelativePath(conn.URL); err != nil {
+					fail(i, "invalid home-relative git url: %v", err)
+				}
+			}
+			if strings.HasPrefix(strings.ToLower(conn.URL), "file://~") {
+				fail(i, "file:// does not expand '~'; use a quoted ~/ path instead")
+			}
+			if looksHTTPURL(conn.URL) && !isHTTPURL(conn.URL) {
+				fail(i, "git HTTP(S) url is invalid")
+			}
+			if isHTTPURL(conn.URL) && httpURLHasQueryOrFragment(conn.URL) {
+				fail(i, "git HTTP(S) url must not contain a query or fragment; move credentials to http_auth")
+			}
+			if !conn.HTTPAuth.IsZero() {
+				if !isHTTPURL(conn.URL) {
+					fail(i, "http_auth requires an HTTP(S) git url")
+				}
+				if conn.HTTPAuth.Username == "" || conn.HTTPAuth.Password == "" {
+					fail(i, "http_auth requires both username and password")
+				}
+			}
+			if len(conn.Orgs)+len(conn.Groups)+len(conn.Users)+len(conn.Repos) > 0 || conn.Token != "" || !conn.Exclude.isZero() || !conn.App.IsZero() {
+				fail(i, "orgs/groups/users/repos/token/exclude/app are only valid for code-host types")
+			}
+			if conn.Watch && !IsLocalURL(conn.URL) {
+				fail(i, "watch requires a local url (absolute path, quoted ~/ path, or file://)")
+			}
+		case "":
+			fail(i, "type is required (github, gitlab, gitea, or git)")
+		default:
+			fail(i, "unknown type %q (want github, gitlab, gitea, or git)", conn.Type)
+		}
+	}
+}
+
 func validateExcludes(fail func(int, string, ...any), i int, ex Exclude) {
 	for _, pat := range ex.Repos {
 		if _, err := path.Match(pat, "x/y"); err != nil {
@@ -1389,6 +1397,26 @@ func validateAuthURL(field, raw string) error {
 	return fmt.Errorf("auth.oidc.%s must use HTTPS (HTTP is allowed only for loopback testing)", field)
 }
 
+func expandConnectionSecrets(section string, connections []Connection) error {
+	var err error
+	for i := range connections {
+		conn := &connections[i]
+		if conn.Token, err = expandSecret(fmt.Sprintf("%s[%d].token", section, i), conn.Token); err != nil {
+			return err
+		}
+		if conn.App.PrivateKey, err = expandSecret(fmt.Sprintf("%s[%d].app.private_key", section, i), conn.App.PrivateKey); err != nil {
+			return err
+		}
+		if conn.HTTPAuth.Username, err = expandSecret(fmt.Sprintf("%s[%d].http_auth.username", section, i), conn.HTTPAuth.Username); err != nil {
+			return err
+		}
+		if conn.HTTPAuth.Password, err = expandSecret(fmt.Sprintf("%s[%d].http_auth.password", section, i), conn.HTTPAuth.Password); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *Config) applyDefaults(expandSecrets bool) error {
 	// Secret expansion is strict: a referenced variable that is absent or
 	// empty is a configuration error, even when other literal text would keep
@@ -1408,20 +1436,8 @@ func (c *Config) applyDefaults(expandSecrets bool) error {
 		if c.Webhook.Secret, err = expandSecret("webhook.secret", c.Webhook.Secret); err != nil {
 			return err
 		}
-		for i := range c.Connections {
-			conn := &c.Connections[i]
-			if conn.Token, err = expandSecret(fmt.Sprintf("connections[%d].token", i), conn.Token); err != nil {
-				return err
-			}
-			if conn.App.PrivateKey, err = expandSecret(fmt.Sprintf("connections[%d].app.private_key", i), conn.App.PrivateKey); err != nil {
-				return err
-			}
-			if conn.HTTPAuth.Username, err = expandSecret(fmt.Sprintf("connections[%d].http_auth.username", i), conn.HTTPAuth.Username); err != nil {
-				return err
-			}
-			if conn.HTTPAuth.Password, err = expandSecret(fmt.Sprintf("connections[%d].http_auth.password", i), conn.HTTPAuth.Password); err != nil {
-				return err
-			}
+		if err := expandConnectionSecrets("connections", c.Connections); err != nil {
+			return err
 		}
 	}
 	if c.Server.Addr == "" {

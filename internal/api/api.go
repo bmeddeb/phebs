@@ -79,6 +79,7 @@ type Options struct {
 	RetentionStatusSource RetentionStatusSource
 	// ReloadStatusSource reads the running server’s in-memory reload monitor.
 	ReloadStatusSource func() ReloadStatus
+	ConnectionAdmin    ConnectionAdministration
 	// RepoRevisionsSource reads a single repo's configured selectors and the
 	// process-local generation together, without exposing the rest of the config.
 	RepoRevisionsSource func(string) (generation uint64, refs map[string]string)
@@ -326,6 +327,10 @@ func New(opts Options) http.Handler {
 		out.Body.Version = opts.Version
 		if opts.Principal != nil && strings.TrimSpace(opts.Principal(ctx)) != "" {
 			out.Body.Capabilities = apiCapabilities(opts)
+			if opts.ConnectionAdmin != nil && opts.IsAdmin != nil && opts.IsAdmin(ctx) {
+				out.Body.Capabilities = append(out.Body.Capabilities, "managed_connections")
+				slices.Sort(out.Body.Capabilities)
+			}
 		}
 		return out, nil
 	})
@@ -548,6 +553,7 @@ func New(opts Options) http.Handler {
 	registerLifecycleStatus(api, opts)
 	registerReloadStatus(api, opts)
 	registerRepoRevisions(api, opts)
+	registerConnections(api, opts)
 	registerEvidence(api, opts)
 	registerContractCatalogAPI(api, opts)
 	registerCallerMapAPI(api, opts)

@@ -40,12 +40,26 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	fixture.ManagedRevisions = []string{managedRepo}
 	managed, err := config.EncodeManagedRevisions(config.RevisionAllowlist{managedRepo: {"stable": "refs/heads/release/1"}})
 	requireACL(t, err)
+	// The only source is delegated. Both initial discovery and rebuilding
+	// the restored repository depend on the managed connection document.
+	approved := fixture.Connections[0]
+	binding := config.ManagedConnection{Name: approved.Name, Source: "project"}
+	approved.Name = binding.Source
+	fixture.Connections = nil
+	fixture.ManagedConnections = &config.ManagedConnectionPolicy{Enabled: true, Sources: []config.Connection{approved}}
+	connections, err := config.EncodeManagedConnections([]config.ManagedConnection{binding})
+	requireACL(t, err)
 	checkManaged := func(dir string) {
 		t.Helper()
 		got, err := config.ReadManagedRevisionBytes(dir)
 		requireACL(t, err)
 		if !bytes.Equal(got, managed) {
 			t.Fatal("managed revisions missing or changed")
+		}
+		got, err = config.ReadManagedConnectionBytes(dir)
+		requireACL(t, err)
+		if !bytes.Equal(got, connections) {
+			t.Fatal("managed connections missing or changed")
 		}
 	}
 	configured := func(db string) config.Config {
@@ -70,6 +84,7 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	}
 	source := configured("phebs_export")
 	requireACL(t, os.WriteFile(filepath.Join(source.Server.DataDir, config.ManagedRevisionsFile), managed, 0600))
+	requireACL(t, os.WriteFile(filepath.Join(source.Server.DataDir, config.ManagedConnectionsFile), connections, 0600))
 	server := startProfile(t, source)
 	proof := checkProfile(t, server, repo, "postgresql")
 	browser, key, _ := loginWithKey(t, server.base, profileEmail)
@@ -124,7 +139,7 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	_, err = src.Exec(ctx, "SELECT pg_advisory_unlock(94001)")
 	requireACL(t, err)
 	checkManaged(out)
-	t.Log("published live backup including managed revisions during forced reindex")
+	t.Log("published live backup including managed revisions and connections during forced reindex")
 	server.stop(t, false)
 	cfg := configured("phebs_interrupted")
 	dest := configFile(cfg)
@@ -237,6 +252,12 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 		t.Fatal("resumed with changed managed revisions")
 	}
 	requireACL(t, os.WriteFile(sidecar, managed, 0600))
+	sidecar = filepath.Join(cfg.Server.DataDir, config.ManagedConnectionsFile)
+	requireACL(t, os.WriteFile(sidecar, bytes.ReplaceAll(connections, []byte(binding.Name), []byte("changed")), 0600))
+	if err := load(dest, true); err == nil {
+		t.Fatal("resumed with changed managed connections")
+	}
+	requireACL(t, os.WriteFile(sidecar, connections, 0600))
 	requireACL(t, load(dest, true))
 	checkManaged(cfg.Server.DataDir)
 	if err := load(dest, true); !errors.Is(err, postgres.ErrAlreadyRestored) {
@@ -316,6 +337,11 @@ func TestPostgresRecoveryRoundTrip(t *testing.T) {
 	requireACL(t, db.Close(ctx))
 	t.Log("authenticated proof and HTTP/MCP search retained, typed intent fenced, old index lease and derived candidate unavailable before rebuild")
 	restored := startProfile(t, cfg)
+	var admin api.ConnectionAdmin
+	requireACL(t, json.Unmarshal(restored.wait(t, browser, api.ConnectionsPath, "edit_token"), &admin))
+	if len(admin.Connections) != 1 || admin.Connections[0].Name != binding.Name || admin.Connections[0].Source != binding.Source {
+		t.Fatal("restored connection lost its source binding")
+	}
 	for _, client := range []*http.Client{browser, key} {
 		var got api.ProofBundleEnvelope
 		requireACL(t, json.Unmarshal(restored.wait(t, client, "/api/proof_bundles/"+url.PathEscape(proof.ID), proof.ID), &got))

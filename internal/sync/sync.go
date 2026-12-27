@@ -210,18 +210,40 @@ func checkCloneURL(conn config.Connection, cloneURL string) error {
 // A non-nil acl additionally mirrors private repos' host ACLs into
 // permission edges (T10.3); type git has no ACL source and ignores it.
 func SyncConnection(ctx context.Context, st store.Store, dataDir string, conn config.Connection, acl store.PermissionStore) ([]string, error) {
-	switch conn.Type {
-	case "git":
+	if conn.Type == "git" {
 		return syncGeneric(ctx, st, dataDir, conn)
+	}
+	discovery := hostedDiscovery{st: st, dataDir: dataDir, acl: acl}
+	return discovery.list(ctx, conn)
+}
+
+// hostedDiscovery owns one code-host client per traversal. A preview has a
+// request budget and no mirror, store, or permission sink.
+type hostedDiscovery struct {
+	client  hostClient
+	st      store.Store
+	dataDir string
+	acl     store.PermissionStore
+}
+
+func (d *hostedDiscovery) list(ctx context.Context, conn config.Connection) ([]string, error) {
+	switch conn.Type {
 	case "github":
-		return syncGitHub(ctx, st, dataDir, conn, acl)
+		return d.gitHub(ctx, conn)
 	case "gitlab":
-		return syncGitLab(ctx, st, dataDir, conn, acl)
+		return d.gitLab(ctx, conn)
 	case "gitea":
-		return syncGitea(ctx, st, dataDir, conn, acl)
+		return d.gitea(ctx, conn)
 	default:
 		return nil, fmt.Errorf("connection %s: unsupported type %q", conn.Name, conn.Type)
 	}
+}
+
+func (d *hostedDiscovery) publish(ctx context.Context, repo store.Repo, gitCfg ...string) error {
+	if d.client.preview != nil {
+		return d.client.checkPreviewName(repo.Name, repo.CloneURL)
+	}
+	return mirrorAndUpsert(ctx, d.st, d.dataDir, repo, gitCfg...)
 }
 
 // syncGeneric mirrors the single repo a generic-git connection points at.

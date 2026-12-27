@@ -32,8 +32,10 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
   adds [revision editing on Repos](./guides/OPERATIONS.md#drafting-revisions-on-the-repos-page).
   YAML owns revisions by default. Operators can enable direct browser
   saves per repository.
-  [Connection administration](https://kite.meddeb.me/phebs/browse/PHEBS-120/)
-  remains follow-up work.
+  [PHEBS-120](https://kite.meddeb.me/phebs/browse/PHEBS-120/) adds an opt-in
+  [connection editor](./guides/WORKFLOWS.md#managing-connections) for
+  approved sources. The operator controls the host, repository scope,
+  local path and credentials for each source.
 - **Large-repository freshness.** [PHEBS-116](https://kite.meddeb.me/phebs/browse/PHEBS-116/)
   found a [search outage during reader loading](./BACKLOG.md#search-outage-after-publication)
   on Dave with v0.3.30 and SurrealDB. After the one-file update,

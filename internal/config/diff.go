@@ -345,6 +345,7 @@ var restartSections = []struct {
 	{"experimental", func(c *Config) any { return c.Experimental }},
 	{"indexing", func(c *Config) any { return c.Indexing }},
 	{"lifecycle", func(c *Config) any { return c.Lifecycle }},
+	{"managed_connections", func(c *Config) any { return c.ManagedConnections.operatorPolicy() }},
 	{"managed_revisions", func(c *Config) any { return c.ManagedRevisions }},
 	{"managed_scip", func(c *Config) any { return c.ManagedSCIP }},
 	{"permissions", func(c *Config) any { return c.Permissions }},

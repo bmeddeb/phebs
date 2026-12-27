@@ -11,7 +11,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bmeddeb/phebs/internal/config"
 	"github.com/bmeddeb/phebs/internal/store/postgres"
 )
 
@@ -57,7 +56,7 @@ func postgresInventory(ctx context.Context, dir string, sealed bool) ([]Artifact
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	entries, err := root.ReadDir(count + 2) // one optional artifact plus an overflow sentinel
+	entries, err := root.ReadDir(count + len(managedFiles) + 1) // optional artifacts plus an overflow sentinel
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
@@ -65,8 +64,10 @@ func postgresInventory(ctx context.Context, dir string, sealed bool) ([]Artifact
 	for _, entry := range entries {
 		regular[entry.Name()] = entry.Type().IsRegular()
 	}
-	if regular[config.ManagedRevisionsFile] {
-		count++
+	for _, file := range managedFiles {
+		if regular[file.name] {
+			count++
+		}
 	}
 	if len(entries) != count {
 		return nil, errors.New("unexpected PostgreSQL backup inventory")
@@ -79,7 +80,16 @@ func postgresInventory(ctx context.Context, dir string, sealed bool) ([]Artifact
 			return nil, errors.New("missing or special PostgreSQL backup artifact")
 		}
 	}
-	inventory := make([]Artifact, 0, len(names))
+	managed, err := readManagedFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	for i, file := range managedFiles {
+		if regular[file.name] != (managed[i] != nil) {
+			return nil, errors.New("managed files changed during PostgreSQL backup verification")
+		}
+	}
+	inventory := make([]Artifact, 0, count)
 	for _, name := range names {
 		class, media := "derived-byte-exact", "application/x-tar"
 		if name == postgresDataName {
@@ -91,19 +101,13 @@ func postgresInventory(ctx context.Context, dir string, sealed bool) ([]Artifact
 		}
 		inventory = append(inventory, a)
 	}
-	if regular[config.ManagedRevisionsFile] {
-		data, err := config.ReadManagedRevisionBytes(dir)
-		if err != nil || data == nil {
-			return nil, errors.New("invalid managed revision artifact")
-		}
-		inventory = append(inventory, managedArtifact(data))
-	}
-	return inventory, nil
+	return append(inventory, managed.artifacts()...), nil
 }
 
 // SealPostgresInventory operates only on a private staging directory. It
 // verifies bytes and provenance, leaving content validation and publication
-// to the backup coordinator. No connection settings or snapshot token persist.
+// to the backup coordinator. Operator credentials and the snapshot token
+// stay out of the manifest.
 func SealPostgresInventory(ctx context.Context, dir string, opts Options, src postgres.BackupSource, now time.Time) (PostgresManifest, error) {
 	if err := ctx.Err(); err != nil {
 		return PostgresManifest{}, err

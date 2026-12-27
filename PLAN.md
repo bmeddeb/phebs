@@ -24169,3 +24169,36 @@ failed retries followed by success.
   saves during backup and bind this optional precious artifact to the v9
   SurrealDB or v10 PostgreSQL inventory. Validate and preserve it across
   restore and transfer. The six-artifact layout still applies when absent.
+
+### PHEBS-120 connection administration
+
+- **2026-12-26 — Delegate named sources to administrators.** A file-backed
+  server can opt into `managed_connections` at restart. Each source fixes
+  the provider, HTTPS origin or exact local Git path, selectors and
+  credentials together. A binding chooses one source, adds exclusions or
+  enables a local watcher. YAML keeps its own names. Export browser bindings
+  for an operator to adopt with browser management disabled. Keep credential
+  material and environment lookups confined to the server.
+- Protect inventory, preview and save through the administrator API. Use
+  CSRF and audit middleware for writes and previews. Seal each preview for
+  five minutes against the process, generation, action, binding and existing
+  claims. Recheck claims under discovery exclusion before the reload loop
+  commits an edit or confirmed removal. Use the existing atomic publication,
+  watcher, sync retry and retirement paths. Reconcile against actual listings
+  after publication. A preview cannot promise the remote will stay unchanged.
+- A stored claim names a connection and can outlive its source. For single
+  repository fetches on opted-in servers, check up to 256 browser bindings
+  against successful discovery before reading claims. Recheck the snapshot
+  after reading. A newly selected hosted credential must never rely on
+  membership from a different source. Generic Git still requires an exact
+  clone target. Keep the ordinary fetch path when management is off.
+- Read one optional private document at startup and replace it under backup
+  exclusion on change. Preserve both managed documents independently in
+  local and PostgreSQL backups, restores and transfers. No schema change.
+  Bound each document to 4 MiB and browser connections to 256. Admit one
+  preview at a time. Hosted listings have a 30-second budget, 256 requests,
+  32 MiB of responses and 25,000 candidate rows. Limit each affected list
+  to 10,000 repositories. Generic Git previews resolve one identity locally.
+  An edit or removal reads repository status once at preview and again at
+  save, with cost proportional to the installation's inventory. No extra
+  background worker or search query is needed.

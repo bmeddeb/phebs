@@ -487,6 +487,9 @@ func newServeAPIOptions(d *serveDeps) (api.Options, error) {
 			return api.Options{}, errors.New("configure exact relationship readers")
 		}
 	}
+	if cfg.ManagesConnections() {
+		apiOpts.ConnectionAdmin = d
+	}
 	return apiOpts, nil
 }
 

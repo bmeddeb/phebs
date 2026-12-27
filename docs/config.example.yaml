@@ -226,6 +226,53 @@ contexts:
 managed_revisions: []
 # managed_revisions:
 #   - github.com/acme/widgets
+
+# Optional admin connection editor. Each source name binds one approved
+# host or exact absolute local repository and its credentials. Choose a
+# subset of these examples. Changes to this section require a restart.
+# managed_connections:
+#   enabled: true
+#   sources:
+#     - name: work
+#       type: github
+#       orgs: [acme]
+#       users: []
+#       repos: []
+#       token: "${GITHUB_TOKEN}"
+#       exclude:
+#         archived: true
+#         forks: false
+#         repos: ["acme/internal-*"]
+#     - name: installed
+#       type: github
+#       app:
+#         id: 12345
+#         installation_id: 67890
+#         private_key_path: /etc/phebs/app.pem
+#         # Use private_key instead of private_key_path for inline keys.
+#         private_key: ""
+#     - name: projects
+#       type: gitlab
+#       url: https://git.example.com
+#       groups: [acme]
+#     - name: protected
+#       type: git
+#       url: https://git.example.com/team/private.git
+#       http_auth:
+#         username: "${GIT_USER}"
+#         password: "${GIT_PASSWORD}"
+#     - name: local
+#       type: git
+#       url: /srv/git/catalog
+#       watch: false
+#   bindings:
+#     - name: owned-by-yaml
+#       source: work
+#       watch: false
+#       exclude_archived: true
+#       exclude_forks: true
+#       exclude_repos: ["acme/old-*"]
+
 revisions: {}
 # revisions:
 #   github.com/acme/api:

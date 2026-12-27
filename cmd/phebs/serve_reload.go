@@ -81,6 +81,14 @@ func reloadLoop(ctx context.Context, d *serveDeps, signals <-chan os.Signal, rel
 		select {
 		case <-ctx.Done():
 			return
+		case req := <-d.connections.requests:
+			result, err := d.applyConnectionEdit(ctx, req)
+			if err == nil && result.Generation != 0 {
+				d.reloadMonitor.saved(result)
+				report(result.syncs, result.revisions)
+			}
+			req.respond(result, err, d.connectionSync)
+			continue
 		case edit := <-d.managed.requests:
 			// Serialize browser saves with signals and timer retries. Only a
 			// published edit runs a submission pass or changes the retry timer.
@@ -155,11 +163,26 @@ func reloadServeConfig(ctx context.Context, d *serveDeps) (reloadResult, error) 
 		result.reason = "invalid_config"
 		return result, errors.New("load: could not read or validate configuration")
 	}
-	if err := validateReloadDocument(raw, len(active.Connections) > 0 && len(candidate.Connections) == 0); err != nil {
+	// The explicit empty-list guard applies to operator connections only.
+	inline := func(c *config.Config) int {
+		n := len(c.Connections)
+		if p := c.ManagedConnections; p != nil {
+			n -= len(p.Entries()) + len(p.Bindings)
+		}
+		return n
+	}
+	if err := validateReloadDocument(raw, inline(active) > 0 && inline(candidate) == 0); err != nil {
 		result.reason = "invalid_config"
 		return result, err
 	}
 	d.managed.overlay(candidate)
+	if candidate.ManagesConnections() {
+		candidate, err = candidate.WithManagedConnections(active.ManagedConnections.Entries())
+		if err != nil {
+			result.reason = "invalid_config"
+			return result, errors.New("load: invalid managed connection ownership")
+		}
+	}
 	changes := config.Diff(active, candidate)
 	if len(changes.Restart) > 0 {
 		result.reason = "restart_required"

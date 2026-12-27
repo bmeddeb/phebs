@@ -31,9 +31,10 @@ unchanged. A failed ref resolution must keep the last good index searchable.
   Compare configured and indexed selectors, validate drafts and export one
   YAML entry. An operator can delegate individual repositories for direct
   saves. These edits share the reload queue and survive restart and restore.
-- [PHEBS-120](https://kite.meddeb.me/phebs/browse/PHEBS-120/) covers adding,
-  editing and removing connections after operator-approved hosts, local
-  roots and credential aliases are defined.
+- [PHEBS-120](https://kite.meddeb.me/phebs/browse/PHEBS-120/) lets an
+  administrator [manage connections](guides/WORKFLOWS.md#managing-connections)
+  from approved sources. Preview discovery, watcher changes and shared
+  repositories before saving. Export the bindings to return control to YAML.
 
 ## Large-repository freshness
 

@@ -17,6 +17,7 @@ import LoginPage from './pages/LoginPage'
 const SearchPage = lazy(() => import('./pages/SearchPage'))
 const FilePage = lazy(() => import('./pages/FilePage'))
 const ReposPage = lazy(() => import('./pages/ReposPage'))
+const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'))
 const ServiceDirectoryPage = lazy(() => import('./pages/ServiceDirectoryPage'))
 const RelationshipExplorerPage = lazy(() => import('./pages/RelationshipExplorerPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
@@ -124,6 +125,7 @@ export default function App() {
   const compatibilityAvailable = currentCapabilities.includes('contract-compatibility')
   const topicsAvailable = currentCapabilities.includes('kafka-topic-usage')
   const servicesAvailable = currentCapabilities.includes('service-catalog-v2')
+  const canManageConnections = status.user?.is_admin === true && currentCapabilities.includes('managed_connections')
   const serviceRelationshipsAvailable = currentCapabilities.includes('service-relationships-v1')
   // Capability-gated prefixes never fall through to Search: absent capability
   // renders a terminal boundary page under the original URL. A failed read is
@@ -162,7 +164,10 @@ export default function App() {
   else if (path.startsWith('/history')) page = <HistoryPage params={params} />
   else if (path.startsWith('/blame')) page = <BlamePage params={params} />
   else if (path.startsWith('/commit')) page = <CommitPage params={params} />
-  else if (path.startsWith('/repos')) page = <ReposPage isAdmin={status.user?.is_admin === true} serviceDirectoryAvailable={servicesAvailable} revisionRepo={params.get('revisions')} />
+  else if (path === '/repos/connections') page = status.user?.is_admin === true
+    ? gate(canManageConnections, 'Connection management', () => <ConnectionsPage params={params} />)
+    : <ErrorNotice>Administrator access is required to manage connections.</ErrorNotice>
+  else if (path.startsWith('/repos')) page = <ReposPage isAdmin={status.user?.is_admin === true} canManageConnections={canManageConnections} serviceDirectoryAvailable={servicesAvailable} revisionRepo={params.get('revisions')} />
   else if (path.startsWith('/services')) page = gate(servicesAvailable, 'The service directory', () => <ServiceDirectoryPage params={params} relationshipsAvailable={serviceRelationshipsAvailable} />)
   else if (path.startsWith('/relationships')) page = gate(serviceRelationshipsAvailable, 'The relationship explorer', () => <RelationshipExplorerPage params={params} />)
   else if (path.startsWith('/audit')) page = <AuditPage isAdmin={status.user?.is_admin === true} />
@@ -219,6 +224,7 @@ export default function App() {
 }
 
 function routeTitle(path: string): string {
+  if (path === '/repos/connections') return 'Manage connections'
   if (path.startsWith('/repos')) return 'Repositories'
   if (path.startsWith('/services')) return 'Service directory'
   if (path.startsWith('/relationships')) return 'Relationship explorer'
