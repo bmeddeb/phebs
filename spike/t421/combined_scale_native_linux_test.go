@@ -159,6 +159,7 @@ type combinedScaleRun struct {
 	client    *http.Client
 	result    combinedScaleResult
 	server    *combinedScaleServer
+	full      *fullControl
 }
 
 func TestLinuxCombinedScaleRequiredNative(t *testing.T) {
@@ -196,6 +197,10 @@ func TestLinuxCombinedScaleRequiredNative(t *testing.T) {
 		}
 		t.Logf("PHEBS60 result %s", encoded)
 	}()
+	run.full, err = newFullControl(request)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := run.execute(context.Background()); err != nil {
 		run.result.Failure = err.Error()
 		t.Fatal(err)
@@ -278,6 +283,9 @@ func (run *combinedScaleRun) execute(ctx context.Context) error {
 		"PHEBS_FOCUSED_INDEX=" + filepath.Join(request.Runtime, "bin", "phebs-focused-index"),
 		"PHEBS_BUF=" + filepath.Join(request.Runtime, "bin", "buf"),
 		"PHEBS_SURREAL=" + request.Surreal}
+	if run.full != nil && run.full.ctags != "" {
+		run.env[0] = "PATH=" + run.full.ctags + ":/usr/bin:/bin"
+	}
 	run.client = &http.Client{Timeout: 60 * time.Second}
 	defer func() {
 		if run.server != nil {
@@ -415,7 +423,17 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 			return err
 		}
 	}
+	record := run.fullEpoch(index, logical)
 	importStarted := time.Now()
+	if err := record.publish("import", importStarted, time.Time{}); err != nil {
+		return err
+	}
+	if live && index > 0 {
+		if err := record.monitor(ctx, run, importStarted); err != nil {
+			return err
+		}
+		defer record.stop()
+	}
 	commit, err := run.importRevision(ctx, index)
 	if err != nil {
 		return err
@@ -431,11 +449,20 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 			return err
 		}
 		convergeStarted = time.Now()
+		if err := record.publish("launch", importStarted, convergeStarted); err != nil {
+			return err
+		}
+		if err := record.monitor(ctx, run, convergeStarted); err != nil {
+			return err
+		}
+		defer record.stop()
 		run.server, err = run.start(ctx, configPath, filepath.Join(run.request.Work, fmt.Sprintf("server-%d.log", index+1)))
 		result.StartupHealthSeconds = time.Since(convergeStarted).Seconds()
 		if err != nil {
 			return err
 		}
+	} else if err := record.publish("launch", importStarted, convergeStarted); err != nil {
+		return err
 	}
 	server := run.server
 	version := map[string]string{"a": combinedAuthorityA, "b": combinedAuthorityB, "a-return": combinedAuthorityAReturn}[logical]
@@ -495,6 +522,19 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 	if result.RenamedDisplayName != wantName {
 		return fmt.Errorf("service %s display name %q, want %q", run.renamedKey, result.RenamedDisplayName, wantName)
 	}
+	if record != nil {
+		if err := record.references(ctx, run, ready, result); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2500 * time.Millisecond):
+		}
+		if err := record.stop(); err != nil {
+			return err
+		}
+	}
 	if !live || logical == "a-return" {
 		run.server = nil
 		if err := server.stop(); err != nil {
@@ -535,7 +575,7 @@ func (run *combinedScaleRun) epoch(ctx context.Context, index int, logical strin
 	if index > 0 && (result.ChangedAtMoved < 0 || result.ChangedAtMoved > 1) {
 		return fmt.Errorf("delta epoch moved changed_at on %d service rows, want at most 1", result.ChangedAtMoved)
 	}
-	return nil
+	return record.complete(ctx)
 }
 
 type combinedScaleServer struct {

@@ -27,6 +27,10 @@ type rpcCredentials struct {
 }
 
 func newRPCCredentials(t testing.TB, id string) (coordinator, worker rpcCredentials) {
+	return credentialsFor(t, id, time.Hour)
+}
+
+func credentialsFor(t testing.TB, id string, lifetime time.Duration) (coordinator, worker rpcCredentials) {
 	t.Helper()
 	cert := func(name string, usage x509.ExtKeyUsage) rpcCredentials {
 		public, private, err := ed25519.GenerateKey(rand.Reader)
@@ -35,7 +39,7 @@ func newRPCCredentials(t testing.TB, id string) (coordinator, worker rpcCredenti
 		}
 		template := &x509.Certificate{
 			Subject: pkix.Name{CommonName: name}, DNSNames: []string{name},
-			NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+			NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(lifetime),
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
 		}
 		der, err := x509.CreateCertificate(rand.Reader, template, template, public, private)

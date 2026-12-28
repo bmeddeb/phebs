@@ -24698,6 +24698,80 @@ HEAD answers from failures and time to the first current result. The
 [earlier replay](https://github.com/bmeddeb/phebs/pull/272) supplies
 historical context. Use the fresh direct run for the comparison.
 
+#### Full monorepo result and repeat procedure
+
+- **2026-12-28 — Retain direct indexing and revise P6B before adoption.**
+  [PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/) ran the
+  [full comparison](./docs/BACKLOG.md#p6-full-monorepo-results) on Dave,
+  Mia and Rose. Both live edits reached current all-code results in
+  about 28 seconds and reused the previous physical shards. Each worker
+  stored roughly half the index. Current service hits still took
+  487–499 seconds. The test retained the full direct reader on Dave for
+  verified service authority, evidence and rollback. Decouple those costs
+  and repeat the service and restart measurements before reconsidering
+  deployment. The standalone profile remains unchanged.
+
+The [Linux test](./spike/p6a/full_coordinator_test.go) accepts only the
+[frozen V4 history](./spike/p6a/full_source_test.go). The test harness
+adds a segmented [authority check](./internal/servicequery/full_partition.go)
+and captures [native references](./spike/t421/combined_scale_full_linux_test.go).
+These require explicit build tags. No product flag enables the experiment.
+
+1. Use the same private host inventory, SSH pins and network checks as
+   [PHEBS-126](#three-host-result-and-repeat-procedure). Use three new
+   mode-0700 directories under `$HOME/.cache/phebs127.XXXXXXXX` and a
+   private `bin` subdirectory on each host. Use cgroup v2 and an active
+   systemd user manager. Budget 240 GiB on Dave and 100 GiB on each worker
+   for mirrors, staging, old and new generations, recovery and logs. Stop
+   below 20 GiB free, on OOM, any incomplete publication, incorrect
+   receipt, mixed result or unauthorized disclosure. Set 90 minutes per
+   distributed generation, 15 minutes per recovery and four hours per
+   sequence. Each host here had 12 logical CPUs and 14.9 GiB physical RAM.
+2. Copy the [full runner](./spike/p6a/testdata/full/launch.py) directory's
+   scripts to Dave's scratch root. The [build script](./spike/p6a/testdata/full/build.sh)
+   takes a commit, clone source and optional branch. Run it with Bash and
+   an absolute script path. Use the pinned Go and Node tools, system Git,
+   SurrealDB in `$HOME/.local/bin`, and Ubuntu Universal Ctags 6.2.1-1.
+   The measured clean candidate was `22a883e6d210662ddeb76f4aa336dab43f76d1a1`.
+   Build and smoke-test the release before adding test instrumentation.
+   The private package uses a disposable signing key and the same 222
+   artifacts from 16 packs. Keep those keys and selections off the workers.
+3. Overlay the tagged files in Dave's `src` from the ticket branch. Use
+   `spike/t421/combined_scale_{native,continuous,full}_linux_test.go`,
+   `spike/p6a/{rpc,full_*}_test.go` and
+   `internal/servicequery/full_partition.go`. Run
+   [compile.sh](./spike/p6a/testdata/full/compile.sh) by absolute path
+   with Bash. The release stays fixed. The workers receive identical
+   test and Ctags binaries, separate pinned TLS credentials and bounded
+   input pages. Dave retains the complete Git mirror. Never copy the
+   coordinator's private client file to a worker.
+4. From a new private results directory on the controller with
+   `hosts.json`, run this sequence. Set `runner` to the absolute
+   `spike/p6a/testdata/full` directory in this checkout. Keep OS caches,
+   give each combination a fresh data root and let each command finish
+   before starting the next one.
+
+```sh
+set -eu
+for layout in direct remote
+do
+  for mode in continuous restart
+  do
+    python3 "$runner/launch.py" --layout "$layout" "$mode"
+    python3 "$runner/collect.py" "$layout-$mode"
+    python3 "$runner/summarize.py" "$layout-$mode"
+  done
+done
+python3 "$runner/assert_summaries.py"
+python3 "$runner/tables.py"
+```
+
+5. Check the per-process exit codes, resource events, transport logs and
+   checkpoint digests. Keep the redacted logs and checksums with the
+   result. Verify that the transient jobs and worker supervisors stopped,
+   then remove only the three disposable directories. Keep the deployment
+   and its data roots outside this experiment.
+
 #### Evidence and decisions
 
 For both tickets, record target latency, throughput, freshness, recovery

@@ -403,11 +403,8 @@ while moving workers, then increases the size of the repository.
 
 - [PHEBS-126](https://kite.meddeb.me/phebs/browse/PHEBS-126/) completed
   the [bounded three-host comparison](#p6-three-host-results).
-- [PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/) compares
-  direct and partitioned search on all 2,031,604 files and 10,000
-  services. Prepare bounded transfers, multi-shard ranking and segmented
-  catalog support alongside PHEBS-126. Use its tested remote runner for
-  the full A → B → A-return sequence.
+- [PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/) completed
+  the [full monorepo comparison](#p6-full-monorepo-results).
 
 ### P6 three-host results
 
@@ -478,7 +475,131 @@ An interrupted stream emitted one result then an error with no successful
 receipt. Recovery took 1.85 s and 1.08 s. Manual coordinator restarts
 took 1.22 s and 2.59 s including invalid checkpoint checks. Stale
 replies were rejected, unaffected scopes stayed readable and both
-direct rollbacks passed. Full-size behavior remains open in PHEBS-127.
+direct rollbacks passed. PHEBS-127 below extends the P6B result.
+
+### P6 full monorepo results
+
+**2026-12-28 · [PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/).**
+Retain direct indexing for deployment. The
+[three-host experiment](../PLAN.md#full-monorepo-result-and-repeat-procedure)
+made the changed file searchable much sooner and cut shard storage per
+owner nearly in half. It still used Dave's entire direct index to verify
+service authority. A service query could return a correctly cited previous
+commit for more than eight minutes. Removing that dependency and improving
+service freshness are the next design questions.
+
+The same Linux candidate ran continuous and restart controls on Dave,
+then paired runs on Dave, Mia and Rose. Each used a fresh data root with
+OS caches retained. LAN median RTT to Mia and Rose was 0.72 and 0.56 ms.
+Measured throughput in both directions was 2,257/2,289 and 935/930 Mbit/s.
+The one observation per mode includes differences in host and cache load.
+It does not establish production capacity.
+
+#### Time to a verified current hit
+
+Seconds from launch after import for cold and restart, from import start
+for live updates. Root, changed file and unchanged file first hits were
+within 0.2 s of each other. Evidence and catalog are Dave's native clocks.
+The service clock includes the selected reader's separate verification
+and, for P6B, a checked mapping from direct V3 authority to the partition
+root. The service remains pinned to the previous complete generation
+until then. Never combine files or authority from two commits in a result.
+
+| Mode | Epoch | Direct root | P6B root | Direct service | P6B service | Evidence direct / paired | Catalog direct / paired |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Continuous | A | 500.10 | 242.15 | 738.00 | 756.43 | 525 / 538 | 631 / 639 |
+| Continuous | B | 261.43 | 28.12 | 485.73 | 486.95 | 278 / 278 | 374 / 375 |
+| Continuous | A-return | 253.55 | 28.10 | 488.34 | 499.02 | 284 / 289 | 380 / 385 |
+| Restart | A | 487.47 | 242.18 | 729.70 | 738.43 | 518 / 528 | 623 / 624 |
+| Restart | B | 460.46 | 52.90 | 676.10 | 691.18 | 475 / 480 | 566 / 577 |
+| Restart | A-return | 463.20 | 52.41 | 689.45 | 694.69 | 471 / 487 | 578 / 578 |
+
+**Availability.** Four independent HTTP probes paused two seconds after
+each response. The [probe table](../spike/p6a/testdata/full/probes.csv)
+includes every attempt, valid previous and current hits, first completion,
+nearest-rank p95, and responses and hits per second. Capped search results
+had to verify the exact path, revision, content and receipt. Live totals
+across B and A-return follow.
+
+| Layout | Previous | Current | Failed | All probes p95 B / return | Service p95 B / return |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct | 1,131 | 703 | 18 | 73 / 79 ms | 3,996 / 3,682 ms |
+| P6B | 574 | 1,400 | 0 | 11 / 11 ms | 18 / 20 ms |
+
+Direct all-code had no live failures. Direct service returned nine
+warming conflicts per update. P6B met the zero live failure and subsecond
+p95 targets. Both layouts completed at least 0.4 root probes/s in each
+epoch, including unsuccessful requests. Both missed the 300 s live
+service target. All cold and restart hits met 900 s. During cold start
+the direct reader also returned empty HTTP 200s before indexing, counted
+as failures. Restart B and return had 193 and 198 failed direct probes
+and 423 and 425 P6B warming conflicts. The latter include an unavailable
+service until current authority arrives. The restart coordinator never
+served an old checkpoint as the new commit.
+
+**Work and storage.** All three trees had 2,031,604 paths and
+9,232,703,542 logical bytes. The 32,116 / 32,117 / 32,116 unique blobs
+make these transfer sizes specific to the repeated fixture. The
+[stage table](../spike/p6a/testdata/full/stages.csv) records the census,
+overlapping queue waits, receive time, build, verification, admission,
+publication, service binding and recovery. Per-owner queue time sums page
+waits from enqueue until dispatch. It overlaps build time. Durations are
+seconds. Prepared, Published, Bound and Final are elapsed timestamps.
+Repeated Dave values are shared by both owner rows.
+
+- Four buckets, 89 cold shards and six verified pages per checkpoint
+  covered the full tree. Cold input was 387,379,218 bytes. The largest
+  bucket reached 4,896,566,246 bytes after both updates. In continuous
+  mode 5.21 s of census preceded parallel builds. Mia spent 185.39 s
+  building and 48.30 s verifying. Rose spent 176.22 and 47.31 s.
+  Full publication took 240.98 s.
+- Each edit sent one 4,770-byte input, built one 12,582–12,585 byte shard
+  and reused all preceding index bytes after checking physical hashes,
+  branch, policy and the new metadata. Verification took about 23 s on
+  each owner and dominated the delta. Restart added about 24 s to reopen
+  the prior checkpoint. Direct continuous indexing kept 19,045,212,555
+  cold shard bytes at the same inodes and added 12,621 bytes per edit.
+- Measured two-way worker TLS traffic was 390.79, 3.35 and 26.69 MB
+  in continuous mode, 390.70, 3.29 and 26.58 MB on restart. The final
+  epoch includes the deliberate 23,042,602-byte interrupted build.
+  These counts include queries, renewals and protocol overhead through
+  each statistics sample. SSH provisioning, shutdown, IP and TCP overhead
+  are excluded.
+- [Resource counters](../spike/p6a/testdata/full/resources.csv) cover
+  cgroup CPU, peaks including file cache, final logical space and
+  ten-second samples of allocated space. Dave's native and coordinator
+  scopes share a directory counted once. Continuous direct versus P6B
+  used 2,703 versus 3,437 CPU seconds, 9.04 versus 27.94 GiB in summed
+  memory peaks and 20.19 versus 38.31 GiB on disk. Restart used 3,702
+  versus 4,520 CPU seconds, 8.79 versus 27.43 GiB in summed peaks and
+  20.20 versus 38.32 GiB on disk. Peaks can occur at different times.
+  Mia reached the 10 GiB cgroup limit on restart. No OOM events occurred.
+  The scope totals exclude release builds, diagnostic attempts, shared
+  tools, the controller and the external inode sampler.
+
+**Correctness and recovery.** Each epoch verified all 10,000 service
+rows, the rename and return of `svc.load-05000`, evidence settlement
+and the expected two field-reference refusals without SCIP. The
+standalone and paired native HTTP and MCP results agreed after accounting
+for the scratch repository name. P6B used the same handlers on Dave
+via loopback HTTP/SSE and the in-memory MCP SDK, with pinned mutual TLS
+to both workers. The ten paired cases included explicit HEAD, symbols,
+service overlap and four equal scores at a three-file cap. The paired
+run added the numeric tie case after the nine standalone cases.
+SSE could emit a different valid subset of a capped candidate pool.
+Both workers still had to acknowledge every shard. Revocation invalidated
+a stream after emission. No mixed or unauthorized hits or silent partial
+successes were accepted.
+
+After A-return, Mia exited during a speculative rebuild of shard zero.
+The coordinator refused incomplete answers, fenced its old grant,
+rejected a bad metadata digest and reopened the verified checkpoint.
+The current root and both file probes recovered in 24.82 s continuous
+and 24.69 s on restart, meeting the 120 s target. All ten reference
+cases then passed again. The first diagnostic attempt had stopped at
+a warming service conflict. The final sequences logged all probes while
+retrying only that explicit conflict for reference capture, without
+changing the product timeout.
 
 ## Earlier acceptance criteria and outcomes
 

@@ -36,6 +36,9 @@ func (run *combinedScaleRun) epochConfig(index int, logical string) (string, err
 		// operator's off switch keeps exactly the plan's extraction domains.
 		raw = append(raw, []byte("release_selection:\n  package_default: \"off\"\n")...)
 	}
+	if run.full != nil {
+		raw = append(append(raw, '\n'), run.full.selection...)
+	}
 	configPath := filepath.Join(run.request.Work, fmt.Sprintf("config-%d.yaml", index+1))
 	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
 		return "", err

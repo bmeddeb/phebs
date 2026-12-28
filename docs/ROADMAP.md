@@ -6423,11 +6423,13 @@ bucket. The direct delta was faster and rebuilt fewer bytes.
 verified both workloads across Dave, Mia and Rose, including worker
 loss during publication and streaming. [Both decisions](./BACKLOG.md#p6-three-host-results)
 retain direct indexing for the bounded fixtures. The remote harness
-is available for the full-size comparison.
-[PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/) tests
-verified reuse, multi-shard ranking and freshness on the complete
-monorepo. Remote database placement and multiple writers remain
-separate decisions.
+also ran the [full monorepo comparison](./BACKLOG.md#p6-full-monorepo-results)
+for [PHEBS-127](https://kite.meddeb.me/phebs/browse/PHEBS-127/).
+Partitioning brought both live all-code updates down to about 28 seconds.
+Dave still needed a full index and current service hits missed the
+five-minute target. Retain direct indexing while separating service
+authority and evidence from the direct reader. Remote database placement
+and multiple writers remain separate decisions.
 
 Standalone remains the supported development and small-deployment profile.
 
