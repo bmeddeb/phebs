@@ -57,14 +57,14 @@ in the [active backlog](./BACKLOG.md), completed implementation history lives in
 - **Scheduled maintenance.** [PHEBS-110](https://kite.meddeb.me/phebs/browse/PHEBS-110/)
   targets March 12, 2027 for the next renewal. All v0.3.30 records expire
   on March 20, 2027 at 23:59:59 UTC.
-- **Horizontal scaling.** [P6](#on-demand) now covers
-  [many repositories](https://kite.meddeb.me/phebs/browse/PHEBS-124/) and
-  [one partitioned monorepo](https://kite.meddeb.me/phebs/browse/PHEBS-125/).
-  The [P6A comparison](./BACKLOG.md#p6a-comparison-on-dave--2026-12-27)
-  retained standalone. The [P6B comparison](./BACKLOG.md#p6b-comparison-on-dave--2026-12-27)
-  retained direct indexing for the tested workload. The
-  [next tests](../PLAN.md#p6-follow-up-tests) cover three physical hosts
-  and the full 2,031,604-file monorepo. Deployment remains unscheduled.
+- **Horizontal scaling.** The [three-host tests](./BACKLOG.md#p6-three-host-results)
+  and [full monorepo comparison](./BACKLOG.md#p6-full-monorepo-results)
+  are complete. [PHEBS-134](https://kite.meddeb.me/phebs/browse/PHEBS-134/)
+  addresses service availability during standalone updates. The next
+  [P6B experiment](../PLAN.md#remaining-p6-work) removes the full direct
+  index from the coordinator. [P6A](#on-demand)
+  awaits measured contention or an ownership need. Deployment remains
+  unscheduled.
 
 ## Historical planning notes
 
@@ -6430,6 +6430,15 @@ Dave still needed a full index and current service hits missed the
 five-minute target. Retain direct indexing while separating service
 authority and evidence from the direct reader. Remote database placement
 and multiple writers remain separate decisions.
+
+**2026-12-28 · [Remaining P6 tickets](./BACKLOG.md#remaining-p6-tickets).**
+Start independent service publication (PHEBS-128) and general bucket
+placement (PHEBS-131) in parallel. PHEBS-128 enables the service freshness
+and recovery work (PHEBS-129 and PHEBS-130). Combine publication and
+placement for mixed search (PHEBS-132) before comparing the full layouts again
+(PHEBS-133). The standalone service fix (PHEBS-134) can proceed immediately.
+Only revisit whole-repository placement (PHEBS-135) when the P6A condition
+above holds.
 
 Standalone remains the supported development and small-deployment profile.
 

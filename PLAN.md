@@ -24315,6 +24315,10 @@ failed retries followed by success.
 
 ### P6 horizontal scaling
 
+**Current decision.** Keep standalone for deployment. The three-host and
+full monorepo tests are complete. See [remaining P6 work](#remaining-p6-work)
+for the next experiments and the conditions for revisiting placement.
+
 - **2026-12-27 — Evaluate whole repositories and partitions of one
   repository separately.** [P6A](https://kite.meddeb.me/phebs/browse/PHEBS-124/)
   can shorten the queue behind other repositories. Only
@@ -24792,3 +24796,97 @@ adopt it for the measured workload. If a host or resource budget prevents
 completion, record the limiting resource and the untested cases. These
 opt-in tests leave the deployment, database ownership and release gates
 unchanged.
+
+### Remaining P6 work
+
+- **2026-12-28 — Keep direct indexing and test whether a partitioned
+  repository can stand on its own.** The [three-host tests](./docs/BACKLOG.md#p6-three-host-results)
+  found no reason to distribute either small workload. On the
+  [full monorepo](./docs/BACKLOG.md#p6-full-monorepo-results), partitioning
+  improved code freshness and cut shard storage per worker nearly in half.
+  Dave still built a complete direct index. Keep standalone as the
+  supported profile and evaluate P6A and P6B independently.
+
+| Observation | Consequence |
+| --- | --- |
+| P6A lowered queue p95 from 686 to 423 ms. Staging took 524 ms before the 564 ms remote update. Direct took 840 ms. | Include source staging in the clock. Reopen placement only for a measured bottleneck or a concrete ownership requirement. |
+| P6B returned current code in 28.12 and 28.10 s on the two live edits. Current service hits took 486.95 and 499.02 s. | Measure code and service freshness separately. A fast response citing the previous commit counts toward availability only. |
+| The paired continuous run used 38.31 GiB of logical disk across the hosts versus 20.19 GiB direct. Mia reached its 10 GiB memory limit on restart. | Remove the duplicate index and measure peak cost during overlap and restore before claiming a resource saving. |
+
+#### Independent service publication
+
+Start with [PHEBS-128](https://kite.meddeb.me/phebs/browse/PHEBS-128/).
+Keep one coordinator, its local store and the complete Git mirror. Replace
+the [test harness's readiness signal](./spike/p6a/full_coordinator_test.go)
+with a verified binding between one partition manifest and its exact source,
+revision, policy, observation and extraction roots, and segmented v3 catalog.
+The coordinator must be able to publish and serve with no direct shard tree.
+Use the direct control only for an independent comparison or an explicit
+rollback on a capable host.
+
+Advance the code reader when every expected bucket is ready. Advance the
+service reader only when the matching evidence, service rows and scope are
+also verified. During handoff a service query can pin a previous complete
+snapshot while its permissions, source and grants remain valid. Cite its
+actual commit. If any check fails, report unavailability. Never combine a
+new catalog with old code or turn missing coverage into an empty success.
+Drain readers before retiring data.
+
+Two experiments can then proceed independently.
+
+- [PHEBS-129](https://kite.meddeb.me/phebs/browse/PHEBS-129/) traces the
+  path from import through evidence settlement, catalog convergence,
+  verification and admission to the first current service hit. Optimize
+  the measured delay and account for overlapping work and no-op retries.
+- [PHEBS-130](https://kite.meddeb.me/phebs/browse/PHEBS-130/) restores
+  code and services from a verified checkpoint after exclusive coordinator
+  restart. Measure a replacement with empty storage separately. The
+  roughly 25 s recovery in PHEBS-127 reopened existing data. Keep the
+  memory limit in view and refuse work that cannot fit safely.
+
+#### General placement and search
+
+In parallel, [PHEBS-131](https://kite.meddeb.me/phebs/browse/PHEBS-131/)
+keeps the [V4 fixture](./spike/p6a/full_source_test.go) reproducible and
+implements the [path placement design](#p6b-distributed-monorepo) for
+other histories. The fixture assigns cold pages by ordinal and sends
+each edit to bucket zero. Check deletions, renames across buckets, skew,
+less repetitive content and revision changes before generalizing its
+one-shard deltas.
+
+After PHEBS-128 and PHEBS-131,
+[PHEBS-132](https://kite.meddeb.me/phebs/browse/PHEBS-132/) extends the
+[full comparison reader](./spike/p6a/full_query_test.go) beyond HEAD and
+preselected expressions. Mix whole and partitioned repositories. Compare
+HTTP and MCP ranking with direct search and test progressive SSE under
+its own contract. Require complete coverage even after the display cap.
+
+#### Decision after the next comparison
+
+[PHEBS-133](https://kite.meddeb.me/phebs/browse/PHEBS-133/) follows
+PHEBS-129, PHEBS-130 and PHEBS-132. Repeat the full A → B → A-return
+comparison on Dave, Mia and Rose with fresh, separate direct and
+partitioned roots on the same candidate. Give the partitioned run no
+direct reader, answers or readiness signal. Compare outputs offline.
+Keep the [original clocks](./docs/BACKLOG.md#time-to-a-verified-current-hit)
+and [decision criteria](./docs/BACKLOG.md#remaining-p6-tickets).
+
+Consider adoption for this workload only if the independent reader
+preserves correctness, meets the declared targets and shows a useful
+resource or freshness benefit after counting every host. Otherwise
+record the limiting stage and revise or retain direct indexing. A
+partial run leaves the decision open. This comparison does not schedule
+fleet deployment, change database placement or add coordinator failover.
+
+#### Independent standalone and P6A work
+
+- [PHEBS-134](https://kite.meddeb.me/phebs/browse/PHEBS-134/) addresses
+  the supported direct reader now. Service probes returned nine warming
+  conflicts on each live edit while all-code stayed available. Preserve a
+  valid previous service snapshot when safe and measure necessary refusals
+  separately. Record the direct revision used in the next comparison.
+- [PHEBS-135](https://kite.meddeb.me/phebs/browse/PHEBS-135/) stays on
+  demand. If a representative repository mix misses a standalone target
+  or needs separate owners, resolve ties across cold rebuilds and compare
+  local concurrency with remote ownership, including staging, query cost
+  and recovery. A monorepo result cannot trigger this decision.

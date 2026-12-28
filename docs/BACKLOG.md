@@ -186,11 +186,10 @@ whole interval to catalog processing.
 
 ## P6 horizontal scaling
 
-The [P6 decision](../PLAN.md#p6-horizontal-scaling) proposes two tracks.
-Both start from the current standalone server and follow the
-[roadmap criteria](./ROADMAP.md#on-demand). Each numbered step is a
-separate change. Evaluate the two layouts independently using one worker
-protocol.
+The [P6 decision](../PLAN.md#remaining-p6-work) retains standalone.
+Start with the [remaining tickets](#remaining-p6-tickets). The original
+comparisons below evaluated each layout independently using one worker
+protocol and the [roadmap criteria](./ROADMAP.md#on-demand).
 
 ### P6A · Many repositories
 
@@ -600,6 +599,46 @@ cases then passed again. The first diagnostic attempt had stopped at
 a warming service conflict. The final sequences logged all probes while
 retrying only that explicit conflict for reference capture, without
 changing the product timeout.
+
+### Remaining P6 tickets
+
+**2026-12-28.** PHEBS-126 and PHEBS-127 are complete. The
+[next design](../PLAN.md#remaining-p6-work) separates the supported
+standalone fix from the opt-in P6B work. Use bounded integration tests
+for each change and keep the [shared acceptance criteria](#acceptance-for-each-track).
+The full comparison is a separate experiment.
+
+| Ticket | Prerequisites | Acceptance |
+| --- | --- | --- |
+| [PHEBS-128](https://kite.meddeb.me/phebs/browse/PHEBS-128/) · Service publication | Ready | Publish code, evidence and v3 services from verified partitions with no direct index or native ready marker. Reject stale, incomplete and mixed bindings. |
+| [PHEBS-129](https://kite.meddeb.me/phebs/browse/PHEBS-129/) · Service freshness | 128 | Trace each stage through the first current service hit. Reduce the measured delay, verify reuse and preserve authorized previous answers during rename and return. |
+| [PHEBS-130](https://kite.meddeb.me/phebs/browse/PHEBS-130/) · Recovery | 128 | Restore without a direct fallback. Test checkpoint corruption, coordinator restart, lost worker storage, fenced rejoin and insufficient space. Measure headroom and time to valid service and code hits. |
+| [PHEBS-131](https://kite.meddeb.me/phebs/browse/PHEBS-131/) · General deltas | Ready | Verify path placement across two unrelated histories, configured revisions, changed page sizes and worker moves. Compare inventories and bytes rebuilt on edits, deletes and cross-bucket renames. |
+| [PHEBS-132](https://kite.meddeb.me/phebs/browse/PHEBS-132/) · Query parity | 128, 131 | Exercise mixed repositories, service expressions, explicit revisions, ties and progressive SSE on both coordinator stores. Reject missing coverage and revoke access during delivery. |
+| [PHEBS-133](https://kite.meddeb.me/phebs/browse/PHEBS-133/) · Full comparison | 129, 130, 132 | Compare fresh standalone and independent P6B runs on Dave, Mia and Rose. Record an adoption, revision or retention decision for this workload. |
+| [PHEBS-134](https://kite.meddeb.me/phebs/browse/PHEBS-134/) · Standalone availability | Ready | Reproduce the warming conflicts on both stores. Eliminate avoidable live gaps while retaining explicit refusals for unsafe snapshots. Protect all-code availability. |
+| [PHEBS-135](https://kite.meddeb.me/phebs/browse/PHEBS-135/) · Whole repositories | Named contention or ownership need | Resolve cold rebuild ties. Compare local concurrency and remote placement under skew, counting source staging and verification from the start. |
+
+**PHEBS-133 measurement criteria.** Fix the candidate, cache policy,
+host limits and stop conditions before testing. Verify all 2,031,604
+paths and 10,000 service rows at each [V4 commit](../PLAN.md#phebs-127-full-monorepo-comparison).
+Use the [PHEBS-127 probes](../spike/p6a/testdata/full/probes.csv) for
+comparison. Record these targets separately for both layouts.
+
+- First verified current code and service hits in under 300 s from
+  import on **each** live edit, and under 900 s from launch after import
+  on cold start and restart. Time intact checkpoint recovery against
+  120 s. Declare a separate budget for rebuilding an empty replacement.
+- Zero failures during ordinary live edits. Count warming conflicts and
+  empty responses to known-hit probes as failures. Report valid previous
+  and current hits separately. Isolate deliberate faults and revocations.
+  Target live query p95 below 1 s and at least 0.4 completed root probes/s
+  at the same two-second cadence. This rate describes the client schedule.
+- Verify every required acknowledgement and citation. Reject unauthorized
+  hits, mixed generations and silent partial success. Report per-host
+  and aggregate CPU, memory peaks, disk overlap, transfer and rebuild
+  bytes. Preserve checksummed results, remove disposable data and list
+  all misses. These targets describe the experiment only.
 
 ## Earlier acceptance criteria and outcomes
 
